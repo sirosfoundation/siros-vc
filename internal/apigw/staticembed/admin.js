@@ -286,7 +286,10 @@ window.adminApp = function () {
             };
         },
 
-        /** POST body to path. A failure shows while current() holds. */
+        /** POST body to path. A failure shows while current() holds. The
+            caller clears hc.busy, once it has read the reply body: apiFetch
+            resolves when the headers arrive, so clearing it here would unlock
+            both forms while the body was still being read. */
         async commitmentCall(path, body, current = () => true) {
             this.hc.busy = true;
             this.hc.message = null;
@@ -299,8 +302,6 @@ window.adminApp = function () {
             } catch (e) {
                 if (current()) this.hc.message = { kind: 'error', text: e.message };
                 return null;
-            } finally {
-                this.hc.busy = false;
             }
         },
 
@@ -310,32 +311,45 @@ window.adminApp = function () {
             const generation = ++this.hc.generation;
             const current = () => generation === this.hc.generation;
             this.hc.found = null;
-            const resp = await this.commitmentCall('/api/v1/auxiliary_data/lookup', this.commitmentQuery(), current);
-            if (!resp || !current()) return;
-            if (resp.ok) {
-                const body = await resp.json();
-                if (current()) this.hc.found = { recordedAt: new Date(body.recorded_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) };
-            } else if (resp.status === 404) {
-                this.nothingRecorded();
-            } else {
-                const text = await errorMessage(resp);
-                if (current()) this.hc.message = { kind: 'error', text };
+            try {
+                const resp = await this.commitmentCall('/api/v1/auxiliary_data/lookup', this.commitmentQuery(), current);
+                if (!resp || !current()) return;
+                if (resp.ok) {
+                    const body = await resp.json();
+                    if (current()) this.hc.found = { recordedAt: new Date(body.recorded_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) };
+                } else if (resp.status === 404) {
+                    if (current()) this.nothingRecorded();
+                } else {
+                    const text = await errorMessage(resp);
+                    if (current()) this.hc.message = { kind: 'error', text };
+                }
+            } finally {
+                this.hc.busy = false;
             }
         },
 
-        /** Reset the commitment the lookup found. */
+        /** Reset the commitment the lookup found. The reply applies while the
+            form still holds the values it was sent for: a delayed error would
+            otherwise land on the next person's key. */
         async resetCommitment(form) {
             if (!await this.commitmentFormValid(form)) return;
-            const resp = await this.commitmentCall('/api/v1/auxiliary_data/reset',
-                { ...this.commitmentQuery(), evidence_ref: this.hc.evidence });
-            if (!resp) return;
-            if (resp.ok) {
-                this.clearCommitmentForm();
-                this.hc.message = { kind: 'done', text: 'Commitment reset.' };
-            } else if (resp.status === 404) {
-                this.nothingRecorded();
-            } else {
-                this.hc.message = { kind: 'error', text: await errorMessage(resp) };
+            const generation = ++this.hc.generation;
+            const current = () => generation === this.hc.generation;
+            try {
+                const resp = await this.commitmentCall('/api/v1/auxiliary_data/reset',
+                    { ...this.commitmentQuery(), evidence_ref: this.hc.evidence }, current);
+                if (!resp || !current()) return;
+                if (resp.ok) {
+                    this.clearCommitmentForm();
+                    this.hc.message = { kind: 'done', text: 'Commitment reset.' };
+                } else if (resp.status === 404) {
+                    this.nothingRecorded();
+                } else {
+                    const text = await errorMessage(resp);
+                    if (current()) this.hc.message = { kind: 'error', text };
+                }
+            } finally {
+                this.hc.busy = false;
             }
         },
 

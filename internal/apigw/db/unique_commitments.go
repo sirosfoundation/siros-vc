@@ -13,6 +13,20 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
+// settlementTimeout bounds a settlement that outlives its request. Keeping
+// and releasing a reservation must not be stopped by the client hanging up,
+// but context.WithoutCancel drops the deadline along with the cancellation,
+// and no SQL backend here sets an operation timeout of its own - so a
+// stalled database would hold the settlement open with nothing to end it.
+const settlementTimeout = 20 * time.Second
+
+// settling returns a context that no longer cancels with ctx and is bounded
+// on its own. Each call gets its own deadline, so one slow settlement does
+// not eat another's budget.
+func settling(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settlementTimeout)
+}
+
 // UniqueCommitments is the UniqueCommitmentStore. Its protocol is the same
 // on every backend, which provides the row operations.
 type UniqueCommitments struct {
@@ -167,8 +181,11 @@ func (r *reservation) keep(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return r.store.refuse(ctx, r.rows, r.call, err)
 	}
-	// The keep decides the batch, so a cancelled request cannot stop it.
-	if err := r.store.keep(context.WithoutCancel(ctx), r.rows); err != nil {
+	// The keep decides the batch, so a cancelled request cannot stop it -
+	// but it is bounded, so a stalled database cannot hold it open.
+	settle, cancel := settling(ctx)
+	defer cancel()
+	if err := r.store.keep(settle, r.rows); err != nil {
 		return r.store.refuse(ctx, r.rows, r.call, err)
 	}
 	return nil
@@ -270,7 +287,8 @@ func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitment
 // remove. It runs when ctx is cancelled as well: a cancelled request is
 // refused too.
 func (h *UniqueCommitments) release(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	for _, row := range rows {
 		if err := h.backend.releaseCommitment(ctx, row.key(), call); err != nil {
 			return fmt.Errorf("removing the commitments of a refused reservation: %w", err)

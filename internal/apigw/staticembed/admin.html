@@ -84,10 +84,10 @@
                     <div class="mt-2 small text-secondary">logged in as: <span x-text="subject"></span></div>
                 </template>
             </div>
-            <a class="nav-link" :class="{'active': view === 'datastore'}" @click="switchView('datastore'); sidebarOpen = false">Datastore</a>
-            <a class="nav-link" :class="{'active': view === 'identity'}" @click="switchView('identity'); sidebarOpen = false">Identity Mapping</a>
-            <a class="nav-link" x-show="uniqueCommitmentEntries.length > 0" :class="{'active': view === 'commitments'}" @click="switchView('commitments'); sidebarOpen = false">Commitments</a>
-            <a class="nav-link logout" @click="logout()">Logout</a>
+            <a class="nav-link" :class="{'active': view === 'datastore'}" href="#" @click.prevent="switchView('datastore'); sidebarOpen = false">Datastore</a>
+            <a class="nav-link" :class="{'active': view === 'identity'}" href="#" @click.prevent="switchView('identity'); sidebarOpen = false">Identity Mapping</a>
+            <a class="nav-link" x-show="uniqueCommitmentEntries.length > 0" :class="{'active': view === 'commitments'}" href="#" @click.prevent="switchView('commitments'); sidebarOpen = false">Commitments</a>
+            <a class="nav-link logout" href="#" @click.prevent="logout()">Logout</a>
         </nav>
 
         <!-- Main content -->
