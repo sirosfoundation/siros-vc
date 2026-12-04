@@ -1,10 +1,18 @@
-# VC
+# siros-vc
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/SUNET/vc.svg)](https://pkg.go.dev/github.com/SUNET/vc)
+A Go-based microservices backend for issuing and verifying digital credentials, maintained by the [SIROS Foundation](https://siros.org).
 
-A Go-based microservices backend for issuing and verifying digital credentials, originally created within the [DC4EU](https://www.dc4eu.eu/) (Digital Credentials for Europe) project.
+The platform implements the OpenID4VCI and OpenID4VP protocols to issue and verify credentials in SD-JWT VC, W3C Verifiable Credentials 2.0, and ISO/IEC 18013-5 mdoc formats. It was originally created within the [DC4EU](https://www.dc4eu.eu/) (Digital Credentials for Europe) project as [SUNET/vc](https://github.com/SUNET/vc).
 
-The platform implements the OpenID4VCI and OpenID4VP protocols to issue and verify credentials in SD-JWT VC, W3C Verifiable Credentials 2.0, and ISO/IEC 18013-5 mdoc formats.
+## About this repository
+
+`sirosfoundation/siros-vc` is the SIROS product line. It is a standalone repository rather than a fork: it carries the history of [SUNET/vc](https://github.com/SUNET/vc) up to the point the two lines split, and develops independently from there. Issues and pull requests for the SIROS line belong here.
+
+[`sirosfoundation/vc`](https://github.com/sirosfoundation/vc) stays a fork of SUNET/vc and is where work destined for upstream is staged. Bug fixes and security fixes that apply to both lines go to [SUNET/vc](https://github.com/SUNET/vc) first.
+
+Changes merged upstream are reviewed for this repository rather than merged automatically, and arrive here as pull requests or issues.
+
+**Status.** The Go module path becomes `github.com/sirosfoundation/siros-vc`, and the first release is tagged v1.0.0, once the outstanding pull requests have landed. Until then the module path remains `github.com/SUNET/vc`.
 
 ## Quick Start
 
