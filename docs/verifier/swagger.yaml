@@ -208,6 +208,17 @@ paths:
         name: nonce
         schema:
           type: string
+      - description: PKCE challenge, base64url(SHA-256(code_verifier)). Required by
+          default, and always for a public client
+        in: query
+        name: code_challenge
+        schema:
+          type: string
+      - description: '`S256`, the only method accepted'
+        in: query
+        name: code_challenge_method
+        schema:
+          type: string
       - description: '`application/json` for the embeddable response'
         in: header
         name: Accept

@@ -134,3 +134,49 @@ func TestAuthorizeStillServesThePageToABrowser(t *testing.T) {
 		})
 	}
 }
+
+// authorizeWithAcceptLines sends Accept as several header field lines, which
+// RFC 9110 section 5.3 makes equivalent to one comma-separated line.
+func authorizeWithAcceptLines(t *testing.T, engine *gin.Engine, lines ...string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/authorize?response_type=code&client_id=rp&redirect_uri=https://rp.example.com/cb&scope=openid", nil)
+	for _, line := range lines {
+		req.Header.Add("Accept", line)
+	}
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, req)
+
+	return recorder
+}
+
+// Reading only the first Accept field line reverses the client's stated
+// preference: these two lines say "HTML, and JSON only if you must", and the
+// first on its own says the opposite.
+func TestAuthorizeReadsEveryAcceptFieldLine(t *testing.T) {
+	recorder := authorizeWithAcceptLines(t, setupAuthorizeEngine(t), "application/json;q=0.5", "text/html;q=1")
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Header().Get("Content-Type"), "text/html")
+}
+
+// The same URL answers in two media types and hands out a presentation
+// session that is good once, so neither answer may be stored: a cache would
+// serve the wrong type to the next caller, or replay a spent session.
+func TestAuthorizeRefusesToBeCached(t *testing.T) {
+	engine := setupAuthorizeEngine(t)
+
+	for name, accept := range map[string]string{
+		"the JSON answer": "application/json",
+		"the page":        "text/html",
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := authorizeWithAccept(t, engine, accept)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+			assert.Contains(t, recorder.Header().Values("Vary"), "Accept")
+		})
+	}
+}

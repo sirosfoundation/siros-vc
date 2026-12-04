@@ -23,9 +23,17 @@ difference: it asks `/authorize` for JSON rather than following the redirect
 into the verifier's page.
 
 ```http
-GET /authorize?response_type=code&client_id=rp&redirect_uri=https://rp.example.com/cb&scope=openid%20profile&state=xyz HTTP/1.1
+GET /authorize?response_type=code&client_id=rp&redirect_uri=https://rp.example.com/cb&scope=openid%20profile&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256 HTTP/1.1
 Accept: application/json
 ```
+
+PKCE is required by default, and always for a public client, so a request
+without `code_challenge` is answered with an OAuth error rather than the JSON
+below. Generate a fresh `code_verifier` for each authorization, send its
+S256 challenge here, and keep the verifier for the `/token` exchange -
+`code_challenge_method=S256` is the only method accepted. The challenge above
+is the worked example from RFC 7636 Appendix B, whose verifier is
+`dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk`; never reuse it.
 
 ```json
 {
@@ -138,14 +146,23 @@ the stream opens, which covers both the initial race and every reconnect:
 
 ```js
 const source = new EventSource(`${verifier}/ui/notify?session_id=${sessionID}`);
-source.addEventListener("open", async () => {
+
+async function reconcile() {
   const r = await fetch(`${verifier}/ui/completion?session_id=${sessionID}`);
   const { status, response_code } = await r.json();
-  if (status === "complete") {
-    const claims = await fetch(`${verifier}/ui/result?response_code=${response_code}`);
-    // …
-  }
-});
+  if (status !== "complete") return;
+  source.close();
+  const claims = await fetch(`${verifier}/ui/result?response_code=${response_code}`);
+  // …
+}
+
+// open covers the race before the listener was subscribed, and every
+// reconnect. message is what a live presentation publishes: without it, a
+// session that was still pending at open completes and nothing notices
+// until the stream happens to reconnect.
+source.addEventListener("open", reconcile);
+source.addEventListener("message", reconcile);
+source.addEventListener("expired", () => source.close());
 ```
 
 `EventSource` firing `open` means the server has already subscribed the
