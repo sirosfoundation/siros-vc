@@ -81,7 +81,7 @@ func setupAuthorizeEngine(t *testing.T) *gin.Engine {
 	return engine
 }
 
-func authorizeRequest(t *testing.T, engine *gin.Engine, accept string) *httptest.ResponseRecorder {
+func authorizeWithAccept(t *testing.T, engine *gin.Engine, accept string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodGet, "/authorize?response_type=code&client_id=rp&redirect_uri=https://rp.example.com/cb&scope=openid", nil)
@@ -99,7 +99,7 @@ func authorizeRequest(t *testing.T, engine *gin.Engine, accept string) *httptest
 // request as data, not as the verifier's page. Everything required to render
 // it is already in the response the endpoint builds for its own template.
 func TestAuthorizeServesJSONWhenItIsAsked(t *testing.T) {
-	recorder := authorizeRequest(t, setupAuthorizeEngine(t), "application/json")
+	recorder := authorizeWithAccept(t, setupAuthorizeEngine(t), "application/json")
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
@@ -126,7 +126,7 @@ func TestAuthorizeStillServesThePageToABrowser(t *testing.T) {
 		"curl's wildcard":            "*/*",
 	} {
 		t.Run(name, func(t *testing.T) {
-			recorder := authorizeRequest(t, engine, accept)
+			recorder := authorizeWithAccept(t, engine, accept)
 
 			require.Equal(t, http.StatusOK, recorder.Code)
 			assert.Contains(t, recorder.Header().Get("Content-Type"), "text/html")
