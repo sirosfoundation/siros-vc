@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/sdjwtvc"
 )
@@ -168,8 +169,18 @@ func (c *Client) verifyCircuitZkScope(
 // binary value we publish is spelled that way.
 func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) sdjwtvc.CredentialCache {
 	claims := map[string]any{
-		"circuit_id":   presentation.SystemID,
-		"proof_system": presentation.SystemID,
+		"circuit_id": presentation.SystemID,
+	}
+	// circuit_id names the catalog entry the proof was made for;
+	// proof_system names the library that checks it, and they are
+	// different strings - urn:circuits:vega:nym_auth:v1 against
+	// vega-v1. Publishing the id under both names told every consumer
+	// that the proof system was the circuit, which is the one thing
+	// this claim exists to say otherwise. Omitted rather than guessed
+	// for a system id this build cannot map, since a wrong proof system
+	// is worse than a missing one.
+	if proofSystem, known := nymauth.ProofSystem(presentation.SystemID); known {
+		claims["proof_system"] = proofSystem
 	}
 	for handle, pseudonym := range verified {
 		claims[handle] = base64.RawURLEncoding.EncodeToString(pseudonym)

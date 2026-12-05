@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/nymauth/verifier"
 	"github.com/SUNET/vc/pkg/openid4vp"
 )
@@ -140,27 +142,91 @@ func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query 
 		SourceFormat: query.Meta.SourceFormat,
 	}
 	if authCtx != nil && authCtx.OfferedZkpReqSystemIDs != nil {
-		request.OfferedSystemIDs = authCtx.OfferedZkpReqSystemIDs
+		request.OfferedSystemIDs = offeredZkpReqIntersection(
+			authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems)
 		return request
 	}
-	request.OfferedSystemIDs = c.offeredZkpReqSystemIDs()
+	request.OfferedSystemIDs = offeredZkpReqIntersection(
+		c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems())
 	return request
+}
+
+// offeredZkpReqIntersection is the system ids a response may actually
+// name: those the offer listed whose proof system the offer also
+// listed.
+//
+// Two filters are advertised, system_id_values and
+// proof_system_values, and a presentation has to satisfy both. Only
+// the first was ever enforced, so an offer of
+// `proof_system_values: []` - which permits no proof system at all -
+// accepted any proof whose system id was listed.
+//
+// Intersecting here rather than at the membership check keeps the
+// check itself a single statement about one list, and keeps what was
+// ADVERTISED recorded separately on the session from what it comes to
+// mean, so a refusal can still be explained from the stored context.
+//
+// A nil proofSystems is an offer that named no proof-system filter,
+// which filters nothing - not an offer of none. An empty non-nil one
+// is an offer of none, and leaves nothing. A system id this build
+// cannot map to a proof system cannot be shown to satisfy the filter,
+// so it does not survive it.
+func offeredZkpReqIntersection(systemIDs, proofSystems []string) []string {
+	if proofSystems == nil {
+		return systemIDs
+	}
+	offered := make([]string, 0, len(systemIDs))
+	for _, systemID := range systemIDs {
+		proofSystem, known := nymauth.ProofSystem(systemID)
+		if known && slices.Contains(proofSystems, proofSystem) {
+			offered = append(offered, systemID)
+		}
+	}
+	return offered
 }
 
 // offeredZkpReqSystemIDs is the zkp_req system id list this node's
 // configuration offers, recorded on a session when its request object is
 // built so that verification can read it back unchanged.
 //
-// nil when nothing is configured, which is what an offer of nothing has to
-// look like: an empty non-nil slice would be indistinguishable from it here
-// but would record "this session offered nothing" on a context, and the two
-// have to stay apart for the fallback above to mean what it says.
+// Never nil, which is the point: a session being opened now records
+// what it offered even when that is nothing, and nil is left to mean
+// one thing only - a session opened before the field existed, which
+// falls back to the configuration.
+//
+// Returning nil for an unconfigured node made those two cases the same
+// string of bytes on a stored context. A session that offered nothing
+// then read back as a pre-migration session, and a replica that had
+// since been configured with a system would verify against its own
+// configuration a presentation this session never offered - the exact
+// failure the field exists to prevent, reachable without any wallet
+// doing anything unusual.
 func (c *Client) offeredZkpReqSystemIDs() []string {
+	formats := c.cfg.Verifier.PreferredVPFormats
+	if formats == nil || formats.ZkpReq == nil {
+		return []string{}
+	}
+	if formats.ZkpReq.SystemIDValues == nil {
+		return []string{}
+	}
+	return formats.ZkpReq.SystemIDValues
+}
+
+// offeredZkpReqProofSystems is the zkp_req proof-system list this
+// node's configuration offers, recorded on a session beside the system
+// ids for the same reason.
+//
+// nil when the configuration names no proof-system filter, which is
+// what "filter by system id alone" has to look like, and is why this
+// one keeps the nil that offeredZkpReqSystemIDs no longer returns: an
+// absent filter and an empty one are opposite instructions, and only
+// an absent one may be read as permissive.
+func (c *Client) offeredZkpReqProofSystems() []string {
 	formats := c.cfg.Verifier.PreferredVPFormats
 	if formats == nil || formats.ZkpReq == nil {
 		return nil
 	}
-	return formats.ZkpReq.SystemIDValues
+	return formats.ZkpReq.ProofSystemValues
 }
 
 // circuitZkRawToken returns the whole vp_token ENVELOPE, as it

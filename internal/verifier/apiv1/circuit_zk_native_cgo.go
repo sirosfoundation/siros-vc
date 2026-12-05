@@ -103,6 +103,31 @@ func (c *Client) verifyCircuitZkPresentation(
 		if err != nil {
 			return nil, err
 		}
+
+		// Checked HERE, before a backend is loaded, because of where
+		// the answer goes.
+		//
+		// Verify runs the same Check as its first act and returns its
+		// error like any other - and the branch below turns anything
+		// Verify returns into zkp_req_proof_did_not_verify, a 400 that
+		// tells the wallet its proof was rejected. But this request is
+		// assembled from THIS verifier's own session and req items: two
+		// age_check items in one query are two contributions from one
+		// function, which Check refuses, and nothing about that is the
+		// wallet's doing. Its author would be sent hunting for a defect
+		// in a proof that was never looked at.
+		//
+		// Unclassified, so it surfaces as 5xx per the doctrine at the
+		// top of circuit_zk_refusal.go: a request this verifier cannot
+		// verify against is a fault of ours. Left where the checks
+		// above it already are, so the refusals they give - a missing
+		// pseudonym, a pseudonym this build cannot hold - still name
+		// what is actually wrong rather than the first thing a
+		// half-built request trips over.
+		if err := request.Check(); err != nil {
+			return nil, fmt.Errorf("zkp_req: this verifier's own request cannot be verified against: %w", err)
+		}
+
 		backend, err := c.circuitZkVerifier(ctx, presentation.SystemID, config)
 		if err != nil {
 			return nil, err

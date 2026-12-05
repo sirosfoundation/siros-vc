@@ -682,13 +682,14 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 		TransactionDataResponseModes: transactionDataModes,
 		// The same rule for the zkp_req offer those objects carry in
 		// client_metadata.vp_formats_supported - see circuitZkRequestFor.
-		OfferedZkpReqSystemIDs: c.offeredZkpReqSystemIDs(),
-		Code:                   "",
-		RequestURI:             "",
-		WalletURI:              "",
-		Forfeited:              false,
-		State:                  state,
-		ClientID:               uiClientID,
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
+		Code:                      "",
+		RequestURI:                "",
+		WalletURI:                 "",
+		Forfeited:                 false,
+		State:                     state,
+		ClientID:                  uiClientID,
 		// How long the user has to complete the presentation.
 		//
 		// This was 0, and isSessionActive reads 0 as "never expires" - so

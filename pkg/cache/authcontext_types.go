@@ -324,6 +324,24 @@ type AuthorizationContext struct {
 	// TestAuthorizationContextKeepsAnEmptyOfferDistinctFromNoneThroughBSON.
 	OfferedZkpReqSystemIDs []string `json:"offered_zkp_req_system_ids" bson:"offered_zkp_req_system_ids"`
 
+	// OfferedZkpReqProofSystems are the zkp_req proof systems this
+	// session's request object offered, in
+	// client_metadata.vp_formats_supported.zkp_req.proof_system_values.
+	//
+	// The second half of the same offer. A system id names a catalog
+	// entry; a proof system names the library that checks it, and the
+	// two are advertised as separate filters. A session that offered
+	// `proof_system_values: []` offered no proof system at all and must
+	// refuse every presentation, however permissive its system id list
+	// reads - so this is recorded beside that list rather than folded
+	// into it, and the two are intersected where the response-side
+	// request is built.
+	//
+	// Absent and empty mean opposite things here too, for the same
+	// reason and with the same consequence, so the tags are written
+	// plainly for the same measured reason as the field above.
+	OfferedZkpReqProofSystems []string `json:"offered_zkp_req_proof_systems" bson:"offered_zkp_req_proof_systems"`
+
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
 	//

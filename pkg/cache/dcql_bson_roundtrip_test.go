@@ -457,9 +457,13 @@ func TestAuthorizationContextKeepsAnEmptyOfferDistinctFromNoneThroughBSON(t *tes
 		{"an ordinary offer", []string{"urn:circuits:longfellow:nym_auth:v1"}, false, []string{"urn:circuits:longfellow:nym_auth:v1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Both halves of the offer, because both carry the same
+			// absent-versus-empty meaning and an omitempty on either
+			// loses it the same way.
 			stored, err := bson.Marshal(&AuthorizationContext{
-				SessionID:              "s",
-				OfferedZkpReqSystemIDs: tc.offered,
+				SessionID:                 "s",
+				OfferedZkpReqSystemIDs:    tc.offered,
+				OfferedZkpReqProofSystems: tc.offered,
 			})
 			require.NoError(t, err)
 
@@ -469,11 +473,16 @@ func TestAuthorizationContextKeepsAnEmptyOfferDistinctFromNoneThroughBSON(t *tes
 			if tc.wantNil {
 				assert.Nil(t, back.OfferedZkpReqSystemIDs,
 					"no offer must read back as no offer, so verification falls back to the configuration")
+				assert.Nil(t, back.OfferedZkpReqProofSystems,
+					"no proof-system filter must read back as no filter, not as a filter of none")
 				return
 			}
 			require.NotNil(t, back.OfferedZkpReqSystemIDs,
 				"an offer that was recorded must not read back as if it never was")
 			assert.Equal(t, tc.wantValue, back.OfferedZkpReqSystemIDs)
+			require.NotNil(t, back.OfferedZkpReqProofSystems,
+				"a proof-system filter that was recorded must not read back as if it never was")
+			assert.Equal(t, tc.wantValue, back.OfferedZkpReqProofSystems)
 		})
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SUNET/vc/internal/verifier/cache"
 	"github.com/SUNET/vc/internal/verifier/db"
 	"github.com/SUNET/vc/pkg/model"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vp"
 
 	"github.com/stretchr/testify/assert"
@@ -84,13 +86,17 @@ func TestASessionRecordsTheZkpReqOfferItWasOpenedWith(t *testing.T) {
 	})
 }
 
-// A verifier that offers no zkp_req records nothing, which is what sends
-// verification to the configuration rather than to an offer of nothing.
+// A verifier that offers no zkp_req records an EMPTY offer, not an absent
+// one, and that session then offers nothing rather than falling back.
 //
-// The distinction matters because an empty recorded offer refuses every
-// response: a deployment with no zkp_req configured at all must not look
-// like one that deliberately offered an empty list.
-func TestASessionWithNoZkpReqOfferRecordsNothing(t *testing.T) {
+// Absent is reserved for a session opened before the field existed. A
+// node with no zkp_req configured used to record absent too, so the two
+// were the same bytes on a stored context: another replica, configured
+// since with a system, read that session back as pre-migration, fell back
+// to its own configuration and would verify a presentation against a
+// system this session never offered - which is the single thing the
+// recorded offer exists to prevent.
+func TestASessionWithNoZkpReqOfferRecordsAnEmptyOffer(t *testing.T) {
 	ctx := t.Context()
 
 	client, _ := CreateTestClientWithMock(t, nil)
@@ -103,10 +109,105 @@ func TestASessionWithNoZkpReqOfferRecordsNothing(t *testing.T) {
 	session, err := client.cacheService.AuthContext.GetByID(ctx, reply.SessionID)
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.Nil(t, session.OfferedZkpReqSystemIDs)
+	require.NotNil(t, session.OfferedZkpReqSystemIDs, "a session opened now must record its offer, even an empty one")
+	assert.Empty(t, session.OfferedZkpReqSystemIDs)
 
-	// And the fallback that absence selects is the configuration.
+	// And it offers nothing, whatever this replica is configured with
+	// by the time the response arrives.
 	var _ *model.Cfg = client.cfg
+	withZkpReqOffer(t, client)
 	request := client.circuitZkRequestFor(session, openid4vp.CredentialQuery{ID: "q"})
-	assert.Empty(t, request.OfferedSystemIDs)
+	assert.Empty(t, request.OfferedSystemIDs,
+		"a session that offered nothing must keep offering nothing")
+}
+
+// Only a session from before the field existed falls back to the
+// configuration, which is the behaviour it had when it was opened.
+func TestAPreMigrationSessionFallsBackToTheConfiguration(t *testing.T) {
+	client, _ := CreateTestClientWithMock(t, nil)
+	withZkpReqOffer(t, client)
+
+	preMigration := &cache.AuthorizationContext{} // no offer recorded at all
+	require.Nil(t, preMigration.OfferedZkpReqSystemIDs)
+
+	request := client.circuitZkRequestFor(preMigration, openid4vp.CredentialQuery{ID: "q"})
+	assert.Equal(t, []string{offeredCircuit}, request.OfferedSystemIDs)
+}
+
+// proof_system_values is the offer's second filter, and a response has to
+// satisfy both.
+//
+// Only system_id_values was ever carried into verification, so an offer
+// of `proof_system_values: []` - which permits no proof system at all -
+// accepted any proof whose system id was listed. Absent and empty are
+// opposite instructions here as everywhere else in this offer: absent
+// filters nothing, empty permits nothing.
+func TestTheOfferedProofSystemsNarrowTheOfferedSystemIDs(t *testing.T) {
+	both := []string{nymauth.SystemLongfellowNymAuth, nymauth.SystemVegaNymAuth}
+
+	for name, tc := range map[string]struct {
+		proofSystems []string
+		want         []string
+	}{
+		"absent names no filter, so every offered circuit stands": {
+			proofSystems: nil,
+			want:         both,
+		},
+		"empty permits no proof system, so nothing is offered": {
+			proofSystems: []string{},
+			want:         []string{},
+		},
+		"one proof system leaves the circuits that belong to it": {
+			proofSystems: []string{nymauth.ProofSystemVega},
+			want:         []string{nymauth.SystemVegaNymAuth},
+		},
+		"both proof systems leave both circuits": {
+			proofSystems: []string{nymauth.ProofSystemLongfellow, nymauth.ProofSystemVega},
+			want:         both,
+		},
+		"a proof system no offered circuit belongs to leaves nothing": {
+			proofSystems: []string{"some-other-system-v1"},
+			want:         []string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _ := CreateTestClientWithMock(t, nil)
+			session := &cache.AuthorizationContext{
+				OfferedZkpReqSystemIDs:    both,
+				OfferedZkpReqProofSystems: tc.proofSystems,
+			}
+
+			request := client.circuitZkRequestFor(session, openid4vp.CredentialQuery{ID: "q"})
+			assert.Equal(t, tc.want, request.OfferedSystemIDs)
+		})
+	}
+}
+
+// Both halves of the offer are recorded, so the intersection a response
+// is checked against is the one the request object advertised.
+func TestASessionRecordsBothHalvesOfTheZkpReqOffer(t *testing.T) {
+	ctx := t.Context()
+
+	client, _ := CreateTestClientWithMock(t, nil)
+	client.cfg.Verifier.PublicURL = "https://verifier.example.com"
+	client.cfg.Verifier.PreferredVPFormats = &openid4vp.VPFormatsSupported{
+		ZkpReq: &openid4vp.ZkpReqFormat{
+			SystemIDValues:    []string{nymauth.SystemLongfellowNymAuth, nymauth.SystemVegaNymAuth},
+			ProofSystemValues: []string{nymauth.ProofSystemVega},
+		},
+	}
+
+	reply, err := client.UIInteraction(ctx, &UIInteractionRequest{DCQLQuery: createTestDCQLForVP(t)})
+	require.NoError(t, err)
+
+	session, err := client.cacheService.AuthContext.GetByID(ctx, reply.SessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, []string{nymauth.SystemLongfellowNymAuth, nymauth.SystemVegaNymAuth}, session.OfferedZkpReqSystemIDs)
+	assert.Equal(t, []string{nymauth.ProofSystemVega}, session.OfferedZkpReqProofSystems)
+
+	// Which is what verification is then held to: Longfellow was
+	// advertised as a circuit but its proof system was not.
+	request := client.circuitZkRequestFor(session, openid4vp.CredentialQuery{ID: "q"})
+	assert.Equal(t, []string{nymauth.SystemVegaNymAuth}, request.OfferedSystemIDs)
 }

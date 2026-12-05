@@ -178,7 +178,8 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// What this session's request object will offer, pinned at the
 		// start so the response is checked against it and not against a
 		// later config - see circuitZkRequestFor.
-		OfferedZkpReqSystemIDs: c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
 	}
 
 	// Save session
