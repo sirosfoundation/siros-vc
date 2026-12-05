@@ -10,7 +10,8 @@ name: Build and Publish Docker Images
 #   - Semver tags (v*.*.*): automatic build and push
 #   - workflow_dispatch: manual build from any git ref
 #
-# Images: ghcr.io/<owner>/vc/{verifier,registry,apigw,issuer}
+# Images: ghcr.io/<owner>/<repo>/{verifier,registry,apigw,issuer}, so this
+# repository publishes ghcr.io/sirosfoundation/siros-vc/<service>.
 
 on:
   push:
