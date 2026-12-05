@@ -143,23 +143,33 @@ func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query 
 	}
 	if authCtx != nil && authCtx.OfferedZkpReqSystemIDs != nil {
 		request.OfferedSystemIDs = offeredZkpReqIntersection(
-			authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems)
+			authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems, request.SourceFormat)
 		return request
 	}
 	request.OfferedSystemIDs = offeredZkpReqIntersection(
-		c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems())
+		c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems(), request.SourceFormat)
 	return request
 }
 
 // offeredZkpReqIntersection is the system ids a response may actually
 // name: those the offer listed whose proof system the offer also
-// listed.
+// listed, and whose circuits prove over the attestation format this
+// request asked for.
 //
 // Two filters are advertised, system_id_values and
 // proof_system_values, and a presentation has to satisfy both. Only
 // the first was ever enforced, so an offer of
 // `proof_system_values: []` - which permits no proof system at all -
 // accepted any proof whose system id was listed.
+//
+// meta.source_format is the third. It reached the response side only as
+// "is proof_time required", and never restricted which circuit could
+// answer - so a request for source_format bbs_cd was satisfied by an
+// mdoc proof that carried a proof_time, and the verifier published a
+// proof over an attestation format it had not asked for. The attestation
+// a proof is made over is the request's statement, like the rest of
+// meta, so it belongs in the same place the other two offers are made
+// to mean something.
 //
 // Intersecting here rather than at the membership check keeps the
 // check itself a single statement about one list, and keeps what was
@@ -168,19 +178,31 @@ func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query 
 //
 // A nil proofSystems is an offer that named no proof-system filter,
 // which filters nothing - not an offer of none. An empty non-nil one
-// is an offer of none, and leaves nothing. A system id this build
-// cannot map to a proof system cannot be shown to satisfy the filter,
-// so it does not survive it.
-func offeredZkpReqIntersection(systemIDs, proofSystems []string) []string {
-	if proofSystems == nil {
+// is an offer of none, and leaves nothing. An empty sourceFormat is a
+// request that constrained no attestation format, which filters
+// nothing in the same way; it cannot come from a response, since
+// meta is the verifier's own. A system id this build cannot map
+// cannot be shown to satisfy either filter, so it does not survive one.
+func offeredZkpReqIntersection(systemIDs, proofSystems []string, sourceFormat string) []string {
+	if proofSystems == nil && sourceFormat == "" {
 		return systemIDs
 	}
 	offered := make([]string, 0, len(systemIDs))
 	for _, systemID := range systemIDs {
 		proofSystem, known := nymauth.ProofSystem(systemID)
-		if known && slices.Contains(proofSystems, proofSystem) {
-			offered = append(offered, systemID)
+		if !known {
+			continue
 		}
+		if proofSystems != nil && !slices.Contains(proofSystems, proofSystem) {
+			continue
+		}
+		if sourceFormat != "" {
+			format, mapped := nymauth.SourceFormat(systemID)
+			if !mapped || format != sourceFormat {
+				continue
+			}
+		}
+		offered = append(offered, systemID)
 	}
 	return offered
 }

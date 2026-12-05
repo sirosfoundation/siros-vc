@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
@@ -150,7 +152,12 @@ func (c *Client) verifyCircuitZkScope(
 		c.log.Info("zkp_req proof verified", "scope", scope,
 			"circuit_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey))
 
-		credentials = append(credentials, circuitZkCredential(scope, presentation, verified))
+		credential, err := circuitZkCredential(scope, presentation, verified)
+		if err != nil {
+			return nil, c.zkpReqError(scope, "the zkp_req request names a handle this verifier publishes itself", err,
+				"system_id", presentation.SystemID)
+		}
+		credentials = append(credentials, credential)
 	}
 
 	c.log.Info("zkp_req presentation verified", "scope", scope,
@@ -167,9 +174,31 @@ func (c *Client) verifyCircuitZkScope(
 //
 // base64url because a pseudonym is 32 opaque bytes and every other
 // binary value we publish is spelled that way.
-func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) sdjwtvc.CredentialCache {
+//
+// Refused rather than rendered when a handle is one of the names this
+// function writes for itself. The handles are the verifier's own
+// configuration, so this is an operator's mistake and not a wallet's -
+// but writing the results after the metadata let a handle named
+// circuit_id publish `circuit_id: true` and a pseudonym named
+// proof_system replace the proof system with 32 bytes of pseudonym,
+// and every consumer downstream reads those two to decide what it is
+// looking at. Config load refuses the same thing by name, so this is
+// the second of two doors rather than the only one; dropping the
+// colliding result instead would publish a credential missing a result
+// the request asked for, with nothing saying so.
+func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) (sdjwtvc.CredentialCache, error) {
+	for _, handle := range slices.Sorted(maps.Keys(verified)) {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
+	for _, handle := range presentation.Satisfied {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
 	claims := map[string]any{
-		"circuit_id": presentation.SystemID,
+		nymauth.ClaimCircuitID: presentation.SystemID,
 	}
 	// circuit_id names the catalog entry the proof was made for;
 	// proof_system names the library that checks it, and they are
@@ -180,7 +209,7 @@ func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, v
 	// for a system id this build cannot map, since a wrong proof system
 	// is worse than a missing one.
 	if proofSystem, known := nymauth.ProofSystem(presentation.SystemID); known {
-		claims["proof_system"] = proofSystem
+		claims[nymauth.ClaimProofSystem] = proofSystem
 	}
 	for handle, pseudonym := range verified {
 		claims[handle] = base64.RawURLEncoding.EncodeToString(pseudonym)
@@ -192,5 +221,5 @@ func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, v
 		Scope:      scope,
 		Credential: claims,
 		Claims:     mapToDisclosers(claims),
-	}
+	}, nil
 }

@@ -238,7 +238,8 @@ func TestCircuitZkCredentialPublishesTheVerifiedPseudonyms(t *testing.T) {
 		Satisfied:  []string{"age-1"},
 	}
 
-	credential := circuitZkCredential("nym_auth", presentation, map[string][]byte{"nym-1": returned})
+	credential, err := circuitZkCredential("nym_auth", presentation, map[string][]byte{"nym-1": returned})
+	require.NoError(t, err)
 
 	encoded, err := json.Marshal(credential.Credential)
 	require.NoError(t, err)

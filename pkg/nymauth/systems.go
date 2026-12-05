@@ -81,3 +81,52 @@ func ProofSystem(systemID string) (string, bool) {
 func ProofSystems() []string {
 	return []string{ProofSystemLongfellow, ProofSystemVega}
 }
+
+// The stored attestation a nym_auth circuit proves over, named the way
+// zkp_req's meta.source_format names it.
+//
+// Spelled here rather than taken from pkg/openid4vp because this package
+// is a leaf: it describes the circuits, and the wire format names the
+// same thing in openid4vp.SourceFormatMsoMdoc.
+const SourceFormatMsoMdoc = "mso_mdoc"
+
+// SourceFormat is the stored attestation the given system_id's circuit
+// is made over, and whether this build knows the system_id at all.
+//
+// Every circuit this build verifies is an mdoc circuit. bbs_cd is a
+// source format the request side can name, and no circuit here proves
+// over one, so a request that asks for bbs_cd must not be answerable by
+// one of these - which is what the false second result is for at the
+// call site.
+func SourceFormat(systemID string) (string, bool) {
+	switch systemID {
+	case SystemLongfellowNymAuth, SystemVegaNymAuth:
+		return SourceFormatMsoMdoc, true
+	default:
+		return "", false
+	}
+}
+
+// Claim names a verified nym_auth presentation is published under,
+// beside the results of the request's own req handles.
+//
+// A req handle names the claim its result is written to, and the
+// handles are the verifier's own configuration, so a handle spelled
+// like one of these would overwrite the metadata rather than sit beside
+// it: an age_check returning under "circuit_id" would publish
+// circuit_id: true, and a pseudonym under "proof_system" would replace
+// the proof system's name with 32 bytes of pseudonym. Every consumer
+// downstream reads those two claims to decide what it is looking at.
+const (
+	ClaimCircuitID   = "circuit_id"
+	ClaimProofSystem = "proof_system"
+)
+
+// ReservedClaims names every claim a verified presentation writes for
+// itself, in a stable order.
+func ReservedClaims() []string { return []string{ClaimCircuitID, ClaimProofSystem} }
+
+// ReservedClaim reports whether handle would land on one of them.
+func ReservedClaim(handle string) bool {
+	return handle == ClaimCircuitID || handle == ClaimProofSystem
+}

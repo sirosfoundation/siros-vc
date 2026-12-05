@@ -28,9 +28,10 @@ func TestAVerifiedPresentationPublishesItsRealProofSystem(t *testing.T) {
 		"vega":       {nymauth.SystemVegaNymAuth, nymauth.ProofSystemVega},
 	} {
 		t.Run(name, func(t *testing.T) {
-			credential := circuitZkCredential("scope", openid4vp.ZkpPresentation{
+			credential, err := circuitZkCredential("scope", openid4vp.ZkpPresentation{
 				SystemID: tc.systemID,
 			}, map[string][]byte{})
+			require.NoError(t, err)
 
 			claims := credential.Credential
 			assert.Equal(t, tc.systemID, claims["circuit_id"])
@@ -44,9 +45,10 @@ func TestAVerifiedPresentationPublishesItsRealProofSystem(t *testing.T) {
 		// Omitted rather than guessed: a wrong proof system is worse
 		// than a missing one, and the circuit id is published either
 		// way, so nothing is lost.
-		credential := circuitZkCredential("scope", openid4vp.ZkpPresentation{
+		credential, err := circuitZkCredential("scope", openid4vp.ZkpPresentation{
 			SystemID: "urn:circuits:something:else:v1",
 		}, map[string][]byte{})
+		require.NoError(t, err)
 
 		claims := credential.Credential
 		assert.Equal(t, "urn:circuits:something:else:v1", claims["circuit_id"])
