@@ -44,3 +44,40 @@ func CheckSystemID(systemID string) error {
 		return fmt.Errorf("nymauth: %q is not a nym_auth system_id; known ones are %v", systemID, Systems())
 	}
 }
+
+// Proof systems a nym_auth circuit build is checked by, named the way
+// the zk-circuits catalog names them in a entry's proofSystem field.
+//
+// A system_id says which catalog entry a presentation was made for; a
+// proof system says which library checks it, and several circuits can
+// share one. They are advertised separately - system_id_values and
+// proof_system_values in a Verifier's zkp_req format - so the two have
+// to be nameable apart from each other here as well.
+const (
+	ProofSystemLongfellow = "longfellow-libzk-v1"
+	ProofSystemVega       = "vega-v1"
+)
+
+// ProofSystem is the proof system the given system_id's circuit
+// belongs to, and whether this build knows the system_id at all.
+//
+// False for an unknown system_id rather than a guess: the answer
+// decides whether a presentation is one the request offered, and a
+// wrong one there either refuses a wallet that did as it was told or
+// accepts a proof system the verifier never advertised.
+func ProofSystem(systemID string) (string, bool) {
+	switch systemID {
+	case SystemLongfellowNymAuth:
+		return ProofSystemLongfellow, true
+	case SystemVegaNymAuth:
+		return ProofSystemVega, true
+	default:
+		return "", false
+	}
+}
+
+// ProofSystems names every proof system this package knows, in the
+// same order as Systems().
+func ProofSystems() []string {
+	return []string{ProofSystemLongfellow, ProofSystemVega}
+}
