@@ -210,6 +210,118 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	require.NoError(t, err)
 	_, err = store.backend.resetPrevious(ctx, k, sameRef.EvidenceRef)
 	assert.NoError(t, err, "the approval of the reset that succeeded stays")
+
+	testAFailedKeepLeavesNothingBehind(t, store, keyOf, first, second, now)
+}
+
+// A keep that made its rows permanent and then failed must not leave them.
+//
+// keepCommitments clears releasable_by and release removes a row BY its
+// releasable_by, so between the two there was a window in which a refusal
+// had nothing left to remove: the rows stayed, permanent, holding a
+// commitment no credential was ever issued for, and the next wallet to
+// present it was refused until an operator reset them by hand. Both ways
+// into that window are here.
+func testAFailedKeepLeavesNothingBehind(
+	t *testing.T,
+	store *UniqueCommitments,
+	keyOf func(string) UniqueCommitmentKey,
+	first, second []byte,
+	now time.Time,
+) {
+	ctx := t.Context()
+
+	// The row is free again if a later reservation of a DIFFERENT
+	// commitment is accepted: a row left behind would refuse it.
+	freeAgain := func(t *testing.T, key UniqueCommitmentKey) {
+		t.Helper()
+		_, err := store.Find(ctx, key)
+		assert.ErrorIs(t, err, ErrNoDocuments, "a refused keep must leave nothing on record")
+		assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now),
+			"another commitment for the same key must still be acceptable")
+	}
+
+	t.Run("the confirming read fails after the rows were kept", func(t *testing.T) {
+		key := keyOf("unconfirmed keep")
+		faulty := &UniqueCommitments{Service: store.Service, backend: &unreadableAfterKeep{uniqueCommitmentBackend: store.backend}}
+
+		err := reserveAndKeep(ctx, faulty, []UniqueCommitment{{key, first}}, now)
+		require.ErrorIs(t, err, errRecordUnreadable, "the keep must fail")
+		freeAgain(t, key)
+	})
+
+	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
+		key := keyOf("reset mid-keep")
+		reset := func() {
+			assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{
+				ApprovedBy: "operator", EvidenceRef: "case-reset-mid-keep", At: now,
+			}))
+			assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now),
+				"the reset lets another commitment take the row")
+		}
+		faulty := &UniqueCommitments{Service: store.Service, backend: &resetAfterKeep{uniqueCommitmentBackend: store.backend, during: reset}}
+
+		err := reserveAndKeep(ctx, faulty, []UniqueCommitment{{key, first}}, now)
+		require.Error(t, err, "a row that no longer holds this commitment must refuse the keep")
+
+		// The row the reset put there is untouched - the refusal removes
+		// only what this call put in - and it is the one that stands:
+		// the commitment accepted after the reset is still accepted, and
+		// the one whose keep failed is now the conflicting one.
+		_, findErr := store.Find(ctx, key)
+		require.NoError(t, findErr, "the commitment accepted after the reset stays")
+		assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now),
+			"the commitment accepted after the reset is still the one on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now), &conflict,
+			"the commitment whose keep failed must not have taken the row")
+	})
+}
+
+// errRecordUnreadable is the failure of unreadableAfterKeep.
+var errRecordUnreadable = errors.New("the record could not be read")
+
+// unreadableAfterKeep lets the keep clear the rows and then fails the read
+// that would confirm them.
+type unreadableAfterKeep struct {
+	uniqueCommitmentBackend
+	kept bool
+}
+
+func (b *unreadableAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows); err != nil {
+		return err
+	}
+	b.kept = true
+	return nil
+}
+
+func (b *unreadableAfterKeep) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
+	if b.kept {
+		return uniqueCommitmentRow{}, errRecordUnreadable
+	}
+	return b.uniqueCommitmentBackend.record(ctx, key)
+}
+
+// resetAfterKeep lets the keep clear the rows and then runs during once,
+// before the read that would confirm them.
+type resetAfterKeep struct {
+	uniqueCommitmentBackend
+	during func()
+	kept   bool
+}
+
+func (b *resetAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows); err != nil {
+		return err
+	}
+	if !b.kept {
+		b.kept = true
+		if during := b.during; during != nil {
+			during()
+		}
+	}
+	return nil
 }
 
 // errKeepFailed is the failure of failedKeepBackend.

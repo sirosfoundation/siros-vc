@@ -46,6 +46,10 @@ type uniqueCommitmentBackend interface {
 	// releaseCommitment removes the row of key whose releasable_by is call,
 	// if there is one.
 	releaseCommitment(ctx context.Context, key storedKey, call string) error
+	// rearmCommitment makes the row of key releasable by call again, if the
+	// row holds commitment and is releasable by nobody. It is how a keep
+	// that made rows permanent and then failed gives them back.
+	rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error
 	insertReset(ctx context.Context, row uniqueCommitmentResetRow) error
 	// resetPrevious returns the previous commitment hash the reset with
 	// evidenceRef recorded for key.
@@ -185,7 +189,7 @@ func (r *reservation) keep(ctx context.Context) error {
 	// but it is bounded, so a stalled database cannot hold it open.
 	settle, cancel := settling(ctx)
 	defer cancel()
-	if err := r.store.keep(settle, r.rows); err != nil {
+	if err := r.store.keep(settle, r.rows, r.call); err != nil {
 		return r.store.refuse(ctx, r.rows, r.call, err)
 	}
 	return nil
@@ -247,17 +251,57 @@ func (h *UniqueCommitments) acceptRow(ctx context.Context, row uniqueCommitmentR
 // row that a failed call's release or a reset removed before the keep is
 // stored again. A different commitment in its place refuses the call, and the
 // rows already kept stay until a reset.
-func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow) error {
+func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
 	for range acceptRounds {
 		if err := h.backend.keepCommitments(ctx, rows); err != nil {
-			return err
+			return h.rearm(ctx, rows, call, err)
 		}
 		kept, err := h.allKept(ctx, rows)
-		if err != nil || kept {
-			return err
+		if kept && err == nil {
+			return nil
+		}
+		if err != nil {
+			return h.rearm(ctx, rows, call, err)
 		}
 	}
-	return errAcceptRounds
+	return h.rearm(ctx, rows, call, errAcceptRounds)
+}
+
+// rearm gives the rows back to call after a keep that failed, and returns
+// the reason it failed.
+//
+// keepCommitments clears releasable_by; release removes a row BY its
+// releasable_by. So between the two, a keep that cleared the rows and then
+// could not confirm them - a reset replacing one of them, or a read that
+// failed after the update - left the refusal with nothing to remove: the
+// rows stayed, permanent, holding a commitment no credential was issued
+// for, and blocking the next wallet to present it until an operator reset
+// them by hand.
+//
+// Neither backend can do the clear and the confirmation as one atomic
+// step. SQL could, but MongoDB needs a replica set for a transaction and
+// nothing else in this deployment assumes one, so the two halves would
+// have different guarantees and the contract tests could no longer say one
+// thing about both. Undoing is the portable half of the same promise: the
+// rows end up releasable by the call that is about to release them, which
+// is where they were before the keep.
+//
+// Scoped to key AND commitment AND "releasable by nobody", so it can only
+// take back a row that still holds what this call put there. The window it
+// does not close is a crash between the keep and here, which is the same
+// bounded loss as a crash anywhere else in this flow, and the reset tool
+// is what answers it.
+func (h *UniqueCommitments) rearm(ctx context.Context, rows []uniqueCommitmentRow, call string, reason error) error {
+	// Its own deadline: the keep's may be spent, and this has to run
+	// precisely when things have already gone wrong.
+	ctx, cancel := settling(ctx)
+	defer cancel()
+	for _, row := range rows {
+		if err := h.backend.rearmCommitment(ctx, row.key(), row.Commitment, call); err != nil {
+			return fmt.Errorf("%w, and the commitments it had kept could not be made releasable again: %v", reason, err)
+		}
+	}
+	return reason
 }
 
 // allKept reports whether each key holds its row with an empty releasable_by.

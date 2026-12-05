@@ -59,6 +59,12 @@ func (s *sqlUniqueCommitments) releaseCommitment(ctx context.Context, key stored
 	return err
 }
 
+func (s *sqlUniqueCommitments) rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error {
+	query := s.dialect.Rebind(`UPDATE unique_commitments SET releasable_by = ? WHERE scope = ? AND path = ? AND key_hash = ? AND commitment = ? AND releasable_by = ''`)
+	_, err := s.db.ExecContext(ctx, query, call, key.Scope, key.Path, key.KeyHash, commitment)
+	return err
+}
+
 func (s *sqlUniqueCommitments) insertReset(ctx context.Context, row uniqueCommitmentResetRow) error {
 	query := s.dialect.Rebind(`INSERT INTO unique_commitment_resets (scope, path, key_hash, evidence_ref, previous_commitment_sha256, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?) ` +
 		s.dialect.UpsertClause([]string{"scope", "path", "key_hash", "evidence_ref"}, nil))

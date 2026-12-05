@@ -73,6 +73,12 @@ func (m *mongoUniqueCommitments) releaseCommitment(ctx context.Context, key stor
 	return err
 }
 
+func (m *mongoUniqueCommitments) rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error {
+	filter := bson.M{"scope": key.Scope, "path": key.Path, "key_hash": key.KeyHash, "commitment": commitment, "releasable_by": ""}
+	_, err := m.records.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"releasable_by": call}})
+	return err
+}
+
 func (m *mongoUniqueCommitments) insertReset(ctx context.Context, row uniqueCommitmentResetRow) error {
 	_, err := m.resets.InsertOne(ctx, row)
 	if mongo.IsDuplicateKeyError(err) {
