@@ -21,7 +21,10 @@ SET @exact_collation = COALESCE(
 SET @exact_table = CONCAT(' ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE ', @exact_collation);
 
 -- releasable_by is the Accept call that may remove the row, or empty once the
--- row stays until a reset.
+-- row stays until a reset. kept_by is the Accept call whose keep made it stay,
+-- or empty while it is still releasable: a keep that failed afterwards gives
+-- back the rows IT made permanent and only those, so a retry and a concurrent
+-- reservation of the same commitment leave the issuance on record.
 SET @s = CONCAT('CREATE TABLE unique_commitments (
     scope         VARCHAR(128) NOT NULL,
     path          VARCHAR(256) NOT NULL,
@@ -29,6 +32,7 @@ SET @s = CONCAT('CREATE TABLE unique_commitments (
     commitment    VARCHAR(128) NOT NULL,
     accepted_at   DATETIME(6) NOT NULL,
     releasable_by VARCHAR(32) NOT NULL,
+    kept_by       VARCHAR(32) NOT NULL,
     PRIMARY KEY (scope, path, key_hash)
 )', @exact_table);
 PREPARE s FROM @s; EXECUTE s; DEALLOCATE PREPARE s;

@@ -10,6 +10,12 @@ CREATE TABLE unique_commitments (
     -- The Accept call that may remove the row, or empty once the row stays
     -- until a reset.
     releasable_by VARCHAR(32) NOT NULL,
+    -- The Accept call whose keep made the row stay, or empty while the row
+    -- is still releasable. It is what lets a keep that failed afterwards
+    -- give back the rows IT made permanent and only those: a retry and a
+    -- concurrent reservation of the same commitment both see a row they did
+    -- not keep, and leave the issuance that keeps it on record.
+    kept_by VARCHAR(32) NOT NULL,
     PRIMARY KEY (scope, path, key_hash)
 );
 

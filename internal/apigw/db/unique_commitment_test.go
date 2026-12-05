@@ -64,7 +64,7 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	require.NoError(t, err)
 	stored := uniqueCommitmentRow{Scope: relied.Scope, Path: relied.Path, KeyHash: relied.KeyHash, Commitment: "c", AcceptedAt: now.UTC(), ReleasableBy: "storer"}
 	require.NoError(t, store.backend.insertCommitment(ctx, stored))
-	require.NoError(t, store.backend.keepCommitments(ctx, []uniqueCommitmentRow{stored}))
+	require.NoError(t, store.backend.keepCommitments(ctx, []uniqueCommitmentRow{stored}, stored.ReleasableBy))
 	require.NoError(t, store.backend.releaseCommitment(ctx, relied, "storer"))
 	_, err = store.backend.record(ctx, relied)
 	require.NoError(t, err, "the kept row stays")
@@ -250,6 +250,50 @@ func testAFailedKeepLeavesNothingBehind(
 		freeAgain(t, key)
 	})
 
+	// A keep gives back only the rows IT made permanent. Both of the ways
+	// a call can find a permanent row it did not keep are here: a retry of
+	// a commitment already issued against, and a concurrent reservation of
+	// the same commitment whose keep won. Undoing either removed the record
+	// of an issued credential and let the key accept a different commitment
+	// with no operator reset.
+	t.Run("a retry whose keep fails leaves the issuance it retried", func(t *testing.T) {
+		key := keyOf("retried keep")
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now),
+			"the first issuance keeps the commitment")
+
+		faulty := &UniqueCommitments{Service: store.Service, backend: &unreadableAfterKeep{uniqueCommitmentBackend: store.backend}}
+		require.ErrorIs(t, reserveAndKeep(ctx, faulty, []UniqueCommitment{{key, first}}, now), errRecordUnreadable,
+			"the retry's keep must fail")
+
+		_, findErr := store.Find(ctx, key)
+		require.NoError(t, findErr, "the commitment the first issuance kept must still be on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
+			"and the key must still refuse a different commitment")
+	})
+
+	t.Run("a keep that fails after another reservation kept the same commitment leaves it", func(t *testing.T) {
+		key := keyOf("shared commitment")
+		faulty := &UniqueCommitments{Service: store.Service, backend: &unreadableAfterKeep{uniqueCommitmentBackend: store.backend}}
+
+		// One reservation stores the row and holds it.
+		reservation, err := faulty.Reserve(ctx, []UniqueCommitment{{key, first}}, now)
+		require.NoError(t, err)
+
+		// Another reserves the same commitment and keeps it: a credential
+		// is issued against this row, by that call.
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now))
+
+		// The first one's keep then fails after its own update ran.
+		require.ErrorIs(t, reservation.Keep(ctx), errRecordUnreadable)
+
+		_, findErr := store.Find(ctx, key)
+		require.NoError(t, findErr, "the commitment the other reservation kept must still be on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
+			"and the key must still refuse a different commitment")
+	})
+
 	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
 		key := keyOf("reset mid-keep")
 		reset := func() {
@@ -288,8 +332,8 @@ type unreadableAfterKeep struct {
 	kept bool
 }
 
-func (b *unreadableAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
-	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows); err != nil {
+func (b *unreadableAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows, call); err != nil {
 		return err
 	}
 	b.kept = true
@@ -311,8 +355,8 @@ type resetAfterKeep struct {
 	kept   bool
 }
 
-func (b *resetAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
-	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows); err != nil {
+func (b *resetAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows, call); err != nil {
 		return err
 	}
 	if !b.kept {
@@ -330,7 +374,7 @@ var errKeepFailed = errors.New("the keep failed")
 // failedKeepBackend fails each keep.
 type failedKeepBackend struct{ uniqueCommitmentBackend }
 
-func (failedKeepBackend) keepCommitments(context.Context, []uniqueCommitmentRow) error {
+func (failedKeepBackend) keepCommitments(context.Context, []uniqueCommitmentRow, string) error {
 	return errKeepFailed
 }
 

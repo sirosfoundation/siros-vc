@@ -41,14 +41,18 @@ type uniqueCommitmentBackend interface {
 	// record returns the row of key, or ErrNoDocuments.
 	record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error)
 	// keepCommitments empties, in one statement, the releasable_by of each
-	// row a key of rows holds with that row's commitment. rows is not empty.
-	keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error
+	// row a key of rows holds with that row's commitment, and names call as
+	// the row's kept_by. A row already kept is left exactly as it is, so a
+	// keep never takes over a row another reservation made permanent.
+	// rows is not empty.
+	keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error
 	// releaseCommitment removes the row of key whose releasable_by is call,
 	// if there is one.
 	releaseCommitment(ctx context.Context, key storedKey, call string) error
 	// rearmCommitment makes the row of key releasable by call again, if the
-	// row holds commitment and is releasable by nobody. It is how a keep
-	// that made rows permanent and then failed gives them back.
+	// row holds commitment and is the one call's own keep made permanent.
+	// It is how a keep that made rows permanent and then failed gives them
+	// back, and the kept_by match is what keeps it to its own.
 	rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error
 	insertReset(ctx context.Context, row uniqueCommitmentResetRow) error
 	// resetPrevious returns the previous commitment hash the reset with
@@ -85,6 +89,11 @@ type uniqueCommitmentRow struct {
 	// the row when it is released. It is empty once a reservation was kept:
 	// the row then stays until a reset.
 	ReleasableBy string `bson:"releasable_by" db:"releasable_by"`
+	// KeptBy names the reservation whose keep made the row stay, and is
+	// empty while the row is still releasable. Only that reservation may
+	// give the row back, so a keep that fails after a DIFFERENT one made
+	// the same commitment permanent leaves the issuance on record.
+	KeptBy string `bson:"kept_by" db:"kept_by"`
 }
 
 // key is the key the row is stored under.
@@ -253,7 +262,7 @@ func (h *UniqueCommitments) acceptRow(ctx context.Context, row uniqueCommitmentR
 // rows already kept stay until a reset.
 func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
 	for range acceptRounds {
-		if err := h.backend.keepCommitments(ctx, rows); err != nil {
+		if err := h.backend.keepCommitments(ctx, rows, call); err != nil {
 			return h.rearm(ctx, rows, call, err)
 		}
 		kept, err := h.allKept(ctx, rows)
@@ -286,11 +295,20 @@ func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow
 // rows end up releasable by the call that is about to release them, which
 // is where they were before the keep.
 //
-// Scoped to key AND commitment AND "releasable by nobody", so it can only
-// take back a row that still holds what this call put there. The window it
-// does not close is a crash between the keep and here, which is the same
-// bounded loss as a crash anywhere else in this flow, and the reset tool
-// is what answers it.
+// Scoped to key AND commitment AND "kept by this call", so it can only take
+// back a row that THIS keep made permanent. Scoping it to "releasable by
+// nobody" alone was not enough, because that is also what a row looks like
+// once somebody else kept it: a retry of a commitment already issued
+// against, and a concurrent reservation of the same commitment whose keep
+// won, both leave a permanent row this call did not make. Rearming one of
+// those and then releasing it removed the record of an issued credential,
+// and the key could then accept a different commitment with no operator
+// reset - the fail-open this whole store exists to prevent, reached by
+// undoing a keep that never happened.
+//
+// The window it does not close is a crash between the keep and here, which
+// is the same bounded loss as a crash anywhere else in this flow, and the
+// reset tool is what answers it.
 func (h *UniqueCommitments) rearm(ctx context.Context, rows []uniqueCommitmentRow, call string, reason error) error {
 	// Its own deadline: the keep's may be spent, and this has to run
 	// precisely when things have already gone wrong.

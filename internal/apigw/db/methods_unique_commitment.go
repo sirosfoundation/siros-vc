@@ -58,12 +58,17 @@ func (m *mongoUniqueCommitments) record(ctx context.Context, key storedKey) (uni
 
 // keepCommitments writes each document atomically: a server failure during
 // the update can leave some rows kept.
-func (m *mongoUniqueCommitments) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
+//
+// A row whose releasable_by is already empty is one somebody else's keep
+// made permanent, and is left alone - including its kept_by, which is what
+// says whose keep that was.
+func (m *mongoUniqueCommitments) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
 	match := make(bson.A, 0, len(rows))
 	for _, row := range rows {
 		match = append(match, bson.M{"scope": row.Scope, "path": row.Path, "key_hash": row.KeyHash, "commitment": row.Commitment})
 	}
-	_, err := m.records.UpdateMany(ctx, bson.M{"$or": match}, bson.M{"$set": bson.M{"releasable_by": ""}})
+	filter := bson.M{"releasable_by": bson.M{"$ne": ""}, "$or": match}
+	_, err := m.records.UpdateMany(ctx, filter, bson.M{"$set": bson.M{"releasable_by": "", "kept_by": call}})
 	return err
 }
 
@@ -74,8 +79,8 @@ func (m *mongoUniqueCommitments) releaseCommitment(ctx context.Context, key stor
 }
 
 func (m *mongoUniqueCommitments) rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error {
-	filter := bson.M{"scope": key.Scope, "path": key.Path, "key_hash": key.KeyHash, "commitment": commitment, "releasable_by": ""}
-	_, err := m.records.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"releasable_by": call}})
+	filter := bson.M{"scope": key.Scope, "path": key.Path, "key_hash": key.KeyHash, "commitment": commitment, "releasable_by": "", "kept_by": call}
+	_, err := m.records.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"releasable_by": call, "kept_by": ""}})
 	return err
 }
 

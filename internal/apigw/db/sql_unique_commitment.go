@@ -23,15 +23,15 @@ func NewSQLUniqueCommitmentColl(service *Service, db *sqlx.DB, dialect sqlstore.
 }
 
 func (s *sqlUniqueCommitments) insertCommitment(ctx context.Context, row uniqueCommitmentRow) error {
-	query := s.dialect.Rebind(`INSERT INTO unique_commitments (scope, path, key_hash, commitment, accepted_at, releasable_by) VALUES (?, ?, ?, ?, ?, ?) ` +
+	query := s.dialect.Rebind(`INSERT INTO unique_commitments (scope, path, key_hash, commitment, accepted_at, releasable_by, kept_by) VALUES (?, ?, ?, ?, ?, ?, ?) ` +
 		s.dialect.UpsertClause([]string{"scope", "path", "key_hash"}, nil))
-	_, err := s.db.ExecContext(ctx, query, row.Scope, row.Path, row.KeyHash, row.Commitment, row.AcceptedAt, row.ReleasableBy)
+	_, err := s.db.ExecContext(ctx, query, row.Scope, row.Path, row.KeyHash, row.Commitment, row.AcceptedAt, row.ReleasableBy, row.KeptBy)
 	return err
 }
 
 func (s *sqlUniqueCommitments) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
 	var row uniqueCommitmentRow
-	query := s.dialect.Rebind(`SELECT scope, path, key_hash, commitment, accepted_at, releasable_by FROM unique_commitments WHERE scope = ? AND path = ? AND key_hash = ?`)
+	query := s.dialect.Rebind(`SELECT scope, path, key_hash, commitment, accepted_at, releasable_by, kept_by FROM unique_commitments WHERE scope = ? AND path = ? AND key_hash = ?`)
 	if err := s.db.GetContext(ctx, &row, query, key.Scope, key.Path, key.KeyHash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return row, ErrNoDocuments
@@ -41,14 +41,18 @@ func (s *sqlUniqueCommitments) record(ctx context.Context, key storedKey) (uniqu
 	return row, nil
 }
 
-func (s *sqlUniqueCommitments) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow) error {
+// A row whose releasable_by is already empty is one somebody else's keep
+// made permanent, and is left alone - including its kept_by, which is what
+// says whose keep that was.
+func (s *sqlUniqueCommitments) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
 	match := make([]string, 0, len(rows))
-	args := make([]any, 0, 4*len(rows))
+	args := make([]any, 0, 4*len(rows)+1)
+	args = append(args, call)
 	for _, row := range rows {
 		match = append(match, `(scope = ? AND path = ? AND key_hash = ? AND commitment = ?)`)
 		args = append(args, row.Scope, row.Path, row.KeyHash, row.Commitment)
 	}
-	query := s.dialect.Rebind(`UPDATE unique_commitments SET releasable_by = '' WHERE ` + strings.Join(match, ` OR `))
+	query := s.dialect.Rebind(`UPDATE unique_commitments SET releasable_by = '', kept_by = ? WHERE releasable_by <> '' AND (` + strings.Join(match, ` OR `) + `)`)
 	_, err := s.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -60,8 +64,8 @@ func (s *sqlUniqueCommitments) releaseCommitment(ctx context.Context, key stored
 }
 
 func (s *sqlUniqueCommitments) rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error {
-	query := s.dialect.Rebind(`UPDATE unique_commitments SET releasable_by = ? WHERE scope = ? AND path = ? AND key_hash = ? AND commitment = ? AND releasable_by = ''`)
-	_, err := s.db.ExecContext(ctx, query, call, key.Scope, key.Path, key.KeyHash, commitment)
+	query := s.dialect.Rebind(`UPDATE unique_commitments SET releasable_by = ?, kept_by = '' WHERE scope = ? AND path = ? AND key_hash = ? AND commitment = ? AND releasable_by = '' AND kept_by = ?`)
+	_, err := s.db.ExecContext(ctx, query, call, key.Scope, key.Path, key.KeyHash, commitment, call)
 	return err
 }
 
