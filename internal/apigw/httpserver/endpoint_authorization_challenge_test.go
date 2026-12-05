@@ -225,7 +225,7 @@ func (a *prepareAPI) PrepareIssuance(_ context.Context, req *apiv1.PrepareIssuan
 }
 
 func (a *prepareAPI) PrepareLegacyIssuance(_ context.Context, req *apiv1.LegacyPrepareIssuanceRequest) (*apiv1.PrepareIssuanceReply, error) {
-	a.seen = &apiv1.PrepareIssuanceRequest{Scope: req.Scope, AuthenticSourcePersonID: req.AuthenticSourcePersonID, AuthenticSource: req.AuthenticSource, TTLSeconds: req.TTLSeconds}
+	a.seen = &apiv1.PrepareIssuanceRequest{Scope: req.Scope, AuthenticSourcePersonID: req.AuthenticSourcePersonID, ExternalAPI: req.ExternalAPI, AuthenticSource: req.AuthenticSource, TTLSeconds: req.TTLSeconds}
 	a.legacy = req
 	return &apiv1.PrepareIssuanceReply{IssuerState: "prepared"}, nil
 }
@@ -528,6 +528,38 @@ func TestEndpointPrepareIssuance_RefusesAnEmptyOfferingID(t *testing.T) {
 			w := prepare(block)
 			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.NotNil(t, api.seen)
+		})
+	}
+}
+
+// An external_api block is the offering the issuance is prepared for, and
+// it is kept on the server rather than put in the offer. Both identity_match
+// forms carry it: a request in the earlier release's form that names an
+// offering must prepare for that offering, not silently for none. Dropping
+// it here would also take the offering ids out of reach of their validate
+// tags, so a request naming no offering at all would be prepared instead of
+// refused.
+func TestEndpointPrepareIssuance_BothFormsCarryTheExternalAPIBlock(t *testing.T) {
+	engine, api := newPrepareEngine(t, nil)
+
+	for name, identityMatch := range map[string]string{
+		"the earlier release's form": `{"claims":{"given_name":{"equals":"Alice"}}}`,
+		"the current form":           `{"claims":[{"path":["given_name"],"equals":"Alice"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			api.seen = nil
+			body := `{"scope":"sis","identity_match":` + identityMatch +
+				`,"external_api":{"eduapi":{"education_offering_id":"co-1"}}}`
+			req := httptest.NewRequest(http.MethodPost, "/issuance/prepare", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.NotNil(t, api.seen)
+			require.NotNil(t, api.seen.ExternalAPI, "the external_api block was dropped")
+			require.NotNil(t, api.seen.ExternalAPI.EduAPI)
+			assert.Equal(t, "co-1", api.seen.ExternalAPI.EduAPI.EducationOfferingID)
 		})
 	}
 }

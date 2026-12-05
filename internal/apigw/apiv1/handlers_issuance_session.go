@@ -82,6 +82,7 @@ type LegacyPrepareIssuanceRequest struct {
 	Scope                   string                          `json:"scope" validate:"required"`
 	IdentityMatch           *openid4vci.LegacyIdentityMatch `json:"identity_match" validate:"required"`
 	AuthenticSourcePersonID string                          `json:"authentic_source_person_id,omitempty" validate:"omitempty,max=256,printascii"`
+	ExternalAPI             *cache.ExternalAPIParams        `json:"external_api,omitempty" validate:"omitempty"`
 	AuthenticSource         string                          `json:"authentic_source,omitempty" validate:"omitempty"`
 	TTLSeconds              int                             `json:"ttl_seconds,omitempty" validate:"omitempty,gt=0"`
 }
@@ -177,6 +178,7 @@ func (c *Client) PrepareLegacyIssuance(ctx context.Context, req *LegacyPrepareIs
 		scope:                   req.Scope,
 		authenticSource:         req.AuthenticSource,
 		authenticSourcePersonID: req.AuthenticSourcePersonID,
+		externalAPI:             req.ExternalAPI,
 		ttlSeconds:              req.TTLSeconds,
 		rule:                    req.IdentityMatch.Store(),
 	})
