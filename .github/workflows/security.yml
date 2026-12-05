@@ -1,0 +1,41 @@
+# Security scanning for Go repositories.
+# Runs govulncheck on push/PR and dependency-review on PRs.
+#
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 0 * * 1" # Monday midnight
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The action's default, v1.1.4, builds SSA with x/tools v0.29.0 and
+      # panics ("unexpected expr: *ast.KeyValueExpr") on this tree under the
+      # Go 1.27 toolchain, so it reports nothing at all rather than a clean
+      # scan. Pinned here until the org action's own default moves.
+      - uses: sirosfoundation/.github/actions/govulncheck@main
+        with:
+          govulncheck-version: v1.10.0
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

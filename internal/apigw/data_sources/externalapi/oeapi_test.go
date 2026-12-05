@@ -49,6 +49,7 @@ func fetchOEAPI(t *testing.T, courseStatus int, params *pkgcache.ExternalAPIPara
 
 	docs := newTestDocCache()
 	src, err := NewOEAPI(context.Background(), testRemote(model.RemoteTypeOEAPI, srv.URL, ""), nil,
+		(&model.Cfg{}).DocumentShape,
 		docs, pkgcache.NewMemoryCache[string](time.Hour), newTestLog(t))
 	require.NoError(t, err)
 
