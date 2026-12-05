@@ -199,16 +199,38 @@ For an `x509_san_dns` verifier the published value is derived from
 `verifier.public_url`, and it is `x509_san_dns:` + the URL's **host**, which
 **includes the port** when there is one:
 
-| `verifier.public_url` | configure `verifier_id` as |
+| `verifier.public_url` | published `client_id`, and `verifier_id` |
 |---|---|
 | `https://verifier.example` | `x509_san_dns:verifier.example` |
-| `https://verifier.example:8443` | `x509_san_dns:verifier.example:8443` |
+| `https://verifier.example:8443` | `x509_san_dns:verifier.example:8443` — **unusable** |
 
-The other two schemes do not derive from the URL at all: with
-`client_id_scheme: x509_hash` the published `client_id` is the base64url
-SHA-256 of the signing certificate, and with `did` it is the configured DID.
-A `semantic_id:` verifier publishes whatever its registry says; take the
-value from there, in full.
+A public URL with an explicit port cannot be authenticated this way at all,
+so the second row is not a configuration to copy. A port makes the value
+something other than a DNS name, so it can never appear in a certificate's
+DNS SANs: `Verifier.CheckPublicURLMatchesCertificate` refuses it, fatally
+when `access_certificate.validate` is set and as a startup warning
+otherwise, and a wallet that gets past the warning rejects every request
+object for the same reason. Give an `x509_san_dns` verifier a public URL
+with no explicit port, and put the port behind whatever terminates TLS.
+Stripping the port from `verifier_id` alone does not help: the pseudonym
+would then be scoped to an identifier the verifier does not publish.
+
+**The other schemes publish a `client_id` that is not a `verifier_id`.**
+`nym_auth.verifier_id` takes one of exactly two forms, `x509_san_dns:…` or
+`semantic_id:…`, and `nymauth.CheckVerifierID` refuses anything else — so
+these values cannot be copied into it, and a configuration that does
+refuses to start:
+
+| `client_id_scheme` | published `client_id` | as a `verifier_id` |
+|---|---|---|
+| `x509_san_dns` | `x509_san_dns:` + host | the same value |
+| `x509_hash` | `x509_hash:` + base64url SHA-256 of the DER leaf | refused |
+| `did` | the configured DID | refused |
+
+A verifier on either of those schemes scopes its pseudonyms by a
+`semantic_id:` instead, and publishes that identifier through its registry.
+Take the value from there, in full and unmodified: it is hashed exactly as
+published, prefix and all.
 
 ### The circuit allowlist — nothing outside it is ever loaded
 
@@ -485,9 +507,23 @@ nym_auth requires "direct_post.jwt" there, because a pseudonym sent to
 response_uri in the clear is readable by anything on the path
 ```
 
-The DC API channel is not subject to this: a response returned inside
-`navigator.credentials.get` never crosses the network, and its handover
-takes a null reader-key thumbprint for exactly that case.
+The DC API channel is not subject to this rule, but not because the
+response stays in the browser — in this deployment it does not. The page
+POSTs what `navigator.credentials.get` returned to
+`/verification/direct_post`, and nym_auth requests advertise an encryption
+key and ask for `dc_api.jwt`, so what crosses the network is a JWE and the
+verifier decrypts it. The confidentiality comes from that encryption, not
+from the channel.
+
+It follows that the handover these sessions are verified against takes the
+**thumbprint of the session's own encryption key**, not null:
+`readerKeyThumbprint` returns nil only for a session that advertised no
+key, and a session whose key has been evicted from the cache is refused
+outright rather than verified against a null — a transcript rebuilt with
+the wrong thumbprint fails as an opaque bad proof, which is the one thing
+worth never doing here. The helper does support an unencrypted DC API
+transcript, with a null thumbprint; that is not the flow this
+configuration uses.
 
 ## Reading a refusal
 
@@ -553,11 +589,26 @@ a wallet author its presentation is bad when the fault is ours.
   operation again, needing the holder's own seed, the pseudonym
   configuration and the verifier's published `verifier_id` — which is
   what scopes a pseudonym to one verifier in the first place.
-- **It does not decide policy from the response.** Every input to the check
-  is this verifier's own: the transcript from its session, the age bounds
-  from its request, `verifier_input` from its configuration, the `docType`
-  from its query. The request builder refuses anything taken from the
-  response, which is most of why it exists.
+- **It does not take its policy from the response.** What the check is
+  made *against* is this verifier's own: the transcript from its session,
+  the age bounds from its request, `verifier_input` from its
+  configuration, the `docType` from its query. None of those can be moved
+  by anything a holder sends.
+
+  That is not the same as refusing every value that arrives in the
+  response, and the builder does not do that — two public inputs come from
+  the presentation by design. `proof_time` is the prover's T, bound into
+  the proof bit for bit, so the verifier has to use the one the proof was
+  made with; it is checked against this verifier's own skew and max-age
+  window first, and a presentation outside that window is refused before
+  any work is done for it. The issuer key set likewise arrives in the
+  response and is resolved and judged by the PDP under the request's
+  `docType` before a proof is checked against it.
+
+  So: holder-supplied values are bounded by verifier-owned policy and then
+  used, while the statement being proved is never taken from the response.
+  `Request.Check` enforces the shape and the values of the assembled
+  request — it does not, and cannot, tell where a value came from.
 - **It does not accept a predicate-only request.** The proof is one proof
   over the whole request, and the only verification path is a pseudonym
   item's check — so a request asking only for an age predicate has nothing
