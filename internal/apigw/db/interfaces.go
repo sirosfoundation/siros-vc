@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/model"
 )
 
@@ -115,8 +116,8 @@ type UniqueCommitmentReservation interface {
 // UniqueCommitmentKey names the commitment of one key value for one entry.
 type UniqueCommitmentKey struct {
 	Scope string
-	// Path is the claims path of the entry.
-	Path []string
+	// Path is the claims path pointer of the entry.
+	Path claimpath.Pointer
 	// KeyHash is the hash of the key values.
 	KeyHash []byte
 }

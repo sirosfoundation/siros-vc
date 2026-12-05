@@ -210,15 +210,95 @@ func TestEndpointOAuthAuthorizationChallenge_RateLimited(t *testing.T) {
 		"a rate limited request must not reach OAuthAuthorizationChallenge")
 }
 
-// prepareAPI records the request the transport layer built.
+// prepareAPI records the request the transport layer built. A request in
+// the earlier release's form is recorded in seen without its rule, and in
+// legacy.
 type prepareAPI struct {
 	unimplementedApiv1
-	seen *apiv1.PrepareIssuanceRequest
+	seen   *apiv1.PrepareIssuanceRequest
+	legacy *apiv1.LegacyPrepareIssuanceRequest
 }
 
 func (a *prepareAPI) PrepareIssuance(_ context.Context, req *apiv1.PrepareIssuanceRequest) (*apiv1.PrepareIssuanceReply, error) {
 	a.seen = req
 	return &apiv1.PrepareIssuanceReply{IssuerState: "prepared"}, nil
+}
+
+func (a *prepareAPI) PrepareLegacyIssuance(_ context.Context, req *apiv1.LegacyPrepareIssuanceRequest) (*apiv1.PrepareIssuanceReply, error) {
+	a.seen = &apiv1.PrepareIssuanceRequest{Scope: req.Scope, AuthenticSourcePersonID: req.AuthenticSourcePersonID, ExternalAPI: req.ExternalAPI, AuthenticSource: req.AuthenticSource, TTLSeconds: req.TTLSeconds}
+	a.legacy = req
+	return &apiv1.PrepareIssuanceReply{IssuerState: "prepared"}, nil
+}
+
+// The earlier release's identity_match, an object of dotted claim names,
+// reaches PrepareLegacyIssuance and is answered with the RFC 9745
+// Deprecation header. The list of claims path pointers reaches
+// PrepareIssuance without it, and a malformed pointer inside the list is
+// refused with invalid_claims_path, whatever JSON type it has. A form body
+// is read as Binding.Request reads it. Both forms carry
+// authentic_source_person_id.
+func TestEndpointPrepareIssuance_ReadsBothIdentityMatchForms(t *testing.T) {
+	ctx := t.Context()
+	log, err := logger.New("prepare-forms-test", t.TempDir(), true)
+	require.NoError(t, err)
+	tracer, err := trace.NewForTesting(ctx, "prepare-forms-test", log)
+	require.NoError(t, err)
+	cfg := &model.Cfg{Common: &model.Common{}, APIGW: &model.APIGW{}}
+	helpers, err := httphelpers.New(ctx, tracer, cfg, log)
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		claims      string
+		form        bool
+		status      int
+		legacy      bool
+		deprecation string
+		title       string
+	}{
+		"object of dotted names":                {`{"given_name":{"equals":"Alice"}}`, false, http.StatusOK, true, "@1793836800", ""},
+		"list of pointers":                      {`[{"path":["given_name"],"equals":"Alice"}]`, false, http.StatusOK, false, "", ""},
+		"dotted string in the list":             {`[{"path":"given_name","equals":"Alice"}]`, false, http.StatusBadRequest, false, "", "invalid_claims_path"},
+		"number in the list":                    {`[{"path":7,"equals":"Alice"}]`, false, http.StatusBadRequest, false, "", "invalid_claims_path"},
+		"null in the list":                      {`[{"path":null,"equals":"Alice"}]`, false, http.StatusBadRequest, false, "", "invalid_claims_path"},
+		"null after a pointer in the list":      {`[{"path":["given_name"],"path":null,"equals":"Alice"}]`, false, http.StatusBadRequest, false, "", "invalid_claims_path"},
+		"object of dotted names in a form body": {`{"given_name":{"equals":"Alice"}}`, true, http.StatusOK, true, "@1793836800", ""},
+		"list of pointers in a form body":       {`[{"path":["given_name"],"equals":"Alice"}]`, true, http.StatusOK, false, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &prepareAPI{}
+			s := &Service{cfg: cfg, log: log.New("httpserver"), apiv1: api, tracer: tracer, httpHelpers: helpers}
+			engine := gin.New()
+			helpers.Server.RegEndpoint(ctx, engine.Group(""), http.MethodPost, "issuance/prepare", http.StatusOK, s.endpointPrepareIssuance)
+
+			match := `{"claims":` + tc.claims + `}`
+			body, contentType := `{"identity_match":`+match+`,"scope":"allowed_scope","authentic_source_person_id":"p-1"}`, "application/json"
+			if tc.form {
+				body = url.Values{"IdentityMatch": {match}, "Scope": {"allowed_scope"}, "AuthenticSourcePersonID": {"p-1"}}.Encode()
+				contentType = "application/x-www-form-urlencoded"
+			}
+			req := httptest.NewRequest(http.MethodPost, "/issuance/prepare", strings.NewReader(body))
+			req.Header.Set("Content-Type", contentType)
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+
+			require.Equal(t, tc.status, w.Code, "body: %s", w.Body.String())
+			assert.Equal(t, tc.deprecation, w.Header().Get("Deprecation"))
+			assert.Equal(t, tc.legacy, api.legacy != nil)
+			assert.Equal(t, tc.status == http.StatusOK, api.seen != nil)
+			if api.seen != nil {
+				assert.Equal(t, "p-1", api.seen.AuthenticSourcePersonID)
+			}
+			if tc.title != "" {
+				var refusal struct {
+					Error struct {
+						Title string `json:"title"`
+					} `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &refusal), "body: %s", w.Body.String())
+				assert.Equal(t, tc.title, refusal.Error.Title, "body: %s", w.Body.String())
+			}
+		})
+	}
 }
 
 // The Authorization Challenge Endpoint speaks JSON in both directions,
@@ -448,6 +528,38 @@ func TestEndpointPrepareIssuance_RefusesAnEmptyOfferingID(t *testing.T) {
 			w := prepare(block)
 			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.NotNil(t, api.seen)
+		})
+	}
+}
+
+// An external_api block is the offering the issuance is prepared for, and
+// it is kept on the server rather than put in the offer. Both identity_match
+// forms carry it: a request in the earlier release's form that names an
+// offering must prepare for that offering, not silently for none. Dropping
+// it here would also take the offering ids out of reach of their validate
+// tags, so a request naming no offering at all would be prepared instead of
+// refused.
+func TestEndpointPrepareIssuance_BothFormsCarryTheExternalAPIBlock(t *testing.T) {
+	engine, api := newPrepareEngine(t, nil)
+
+	for name, identityMatch := range map[string]string{
+		"the earlier release's form": `{"claims":{"given_name":{"equals":"Alice"}}}`,
+		"the current form":           `{"claims":[{"path":["given_name"],"equals":"Alice"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			api.seen = nil
+			body := `{"scope":"sis","identity_match":` + identityMatch +
+				`,"external_api":{"eduapi":{"education_offering_id":"co-1"}}}`
+			req := httptest.NewRequest(http.MethodPost, "/issuance/prepare", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.NotNil(t, api.seen)
+			require.NotNil(t, api.seen.ExternalAPI, "the external_api block was dropped")
+			require.NotNil(t, api.seen.ExternalAPI.EduAPI)
+			assert.Equal(t, "co-1", api.seen.ExternalAPI.EduAPI.EducationOfferingID)
 		})
 	}
 }

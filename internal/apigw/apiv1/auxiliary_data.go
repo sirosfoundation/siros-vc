@@ -14,6 +14,7 @@ import (
 
 	"github.com/SUNET/vc/internal/apigw/db"
 	"github.com/SUNET/vc/pkg/cache"
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/mdoc"
 	"github.com/SUNET/vc/pkg/model"
@@ -25,15 +26,33 @@ import (
 // (openid-4-verifiable-credential-issuance-auxiliary-data.md in
 // sirosfoundation/nym_auth_rulebook).
 
+// derivationSource is the derivations of the data source an issuance
+// uses, with the claims they read and the shape that holds those claims.
+type derivationSource struct {
+	derivations []primitives.Derivation
+	claims      map[string]any
+	shape       claimpath.Shape
+}
+
 // sourceDerivations returns the derivations of the data source this
 // issuance uses, and the claims they read: the verified presented claims
 // for a presentation source, source otherwise.
-func (c *Client) sourceDerivations(scope string, authContext *cache.AuthorizationContext, source map[string]any) ([]primitives.Derivation, map[string]any) {
-	if authContext.DataSource == string(model.DataSourcePresentation) {
-		accepted := c.cfg.APIGW.DataSources.Presentation.Scopes[scope].From[authContext.PresentedScope]
-		return accepted.Derivations, storedClaims(authContext.VerifiedClaims)
+func (c *Client) sourceDerivations(scope string, authContext *cache.AuthorizationContext, source map[string]any) (derivationSource, error) {
+	src := model.SourceScope{Source: model.DataSourceType(authContext.DataSource), Scope: scope}
+	out := derivationSource{claims: source}
+	if src.Source == model.DataSourcePresentation {
+		src.Presented = authContext.PresentedScope
+		out.derivations = c.cfg.APIGW.DataSources.Presentation.Scopes[scope].From[src.Presented].Derivations
+		out.claims = storedClaims(authContext.VerifiedClaims)
+	} else {
+		out.derivations = c.cfg.APIGW.DataSources.DerivationsForSource(scope, src.Source)
 	}
-	return c.cfg.APIGW.DataSources.DerivationsForSource(scope, model.DataSourceType(authContext.DataSource)), source
+	shapes, err := c.cfg.DerivationShapes(src)
+	if err != nil {
+		return derivationSource{}, err
+	}
+	out.shape = shapes.Source
+	return out, nil
 }
 
 // openingSourceClaims returns the claims an opening reads for a source other
@@ -49,7 +68,8 @@ func openingSourceClaims(authContext *cache.AuthorizationContext, document *mode
 }
 
 // storedClaims is claims as plain maps and slices: a Mongo-backed store
-// returns nested objects as bson.D, which dotted claim paths cannot walk.
+// returns nested objects as bson.D, which a claims path pointer cannot
+// walk.
 func storedClaims(claims map[string]any) map[string]any {
 	normalised, _ := normalizeBSONValue(claims).(map[string]any)
 	return normalised
@@ -81,8 +101,8 @@ func (noReservation) Release(context.Context) error { return nil }
 // applyAuxiliaryData writes the commitments of scope's auxiliary_data into
 // the document data. A to_issuer path holds the commitment the wallet sent,
 // or nothing.
-func (c *Client) applyAuxiliaryData(ctx context.Context, scope string, derivations []primitives.Derivation, sourceClaims map[string]any, documentData []byte, fromWallet []openid4vci.AuxiliaryDataEntry) (appliedAuxiliaryData, error) {
-	supported := c.cfg.GetCredentialMetadata(scope).AuxiliaryDataSupported()
+func (c *Client) applyAuxiliaryData(ctx context.Context, scope string, source derivationSource, documentData []byte, fromWallet []openid4vci.AuxiliaryDataEntry) (appliedAuxiliaryData, error) {
+	supported := c.scopeAuxiliaryData(scope)
 	commitments, err := walletCommitments(supported.ToIssuer, fromWallet)
 	if err != nil {
 		return appliedAuxiliaryData{}, err
@@ -94,15 +114,17 @@ func (c *Client) applyAuxiliaryData(ctx context.Context, scope string, derivatio
 	if err != nil {
 		return appliedAuxiliaryData{}, fmt.Errorf("scope %q: %w", scope, err)
 	}
-	toWallet, err := deliverOpenings(ctx, doc, supported.ToWallet, derivations, sourceClaims)
+	toWallet, err := deliverOpenings(ctx, doc, supported.ToWallet, source)
 	if err != nil {
 		return appliedAuxiliaryData{}, fmt.Errorf("scope %q: %w", scope, err)
 	}
 	if err := writeCommitments(doc, commitments); err != nil {
 		return appliedAuxiliaryData{}, err
 	}
-	clearUnsent(doc, supported.ToIssuer, fromWallet)
-	unique, err := uniqueCommitments(scope, derivations, supported, doc)
+	if err := clearUnsent(doc, supported.ToIssuer, fromWallet); err != nil {
+		return appliedAuxiliaryData{}, fmt.Errorf("scope %q: %w", scope, err)
+	}
+	unique, err := uniqueCommitments(scope, source.derivations, supported, doc)
 	if err != nil {
 		return appliedAuxiliaryData{}, err
 	}
@@ -119,8 +141,8 @@ func (c *Client) applyAuxiliaryData(ctx context.Context, scope string, derivatio
 // concurrent requests for one key value the store admits one. The caller
 // keeps the reservation once the credential is issued, and releases it when
 // the issuance fails.
-func (c *Client) admitAuxiliaryData(ctx context.Context, scope string, derivations []primitives.Derivation, sourceClaims map[string]any, documentData []byte, fromWallet []openid4vci.AuxiliaryDataEntry, responseEncrypted bool) (appliedAuxiliaryData, error) {
-	applied, err := c.applyAuxiliaryData(ctx, scope, derivations, sourceClaims, documentData, fromWallet)
+func (c *Client) admitAuxiliaryData(ctx context.Context, scope string, source derivationSource, documentData []byte, fromWallet []openid4vci.AuxiliaryDataEntry, responseEncrypted bool) (appliedAuxiliaryData, error) {
+	applied, err := c.applyAuxiliaryData(ctx, scope, source, documentData, fromWallet)
 	if err != nil {
 		return appliedAuxiliaryData{}, err
 	}
@@ -151,18 +173,28 @@ func (c *Client) settleUniqueCommitments(ctx context.Context, applied appliedAux
 	return uniqueCommitmentError(applied.unique, applied.reservation.Keep(ctx))
 }
 
+// scopeAuxiliaryData returns the auxiliary_data of scope's credential
+// metadata, empty for a credential without it.
+func (c *Client) scopeAuxiliaryData(scope string) openid4vci.AuxiliaryDataSupported {
+	meta := c.cfg.GetCredentialMetadata(scope)
+	if meta == nil || meta.AuxiliaryData == nil {
+		return openid4vci.AuxiliaryDataSupported{}
+	}
+	return *meta.AuxiliaryData
+}
+
 // deliverOpenings fulfils each to_wallet entry with the source's
 // hash_commitment derivation, and returns the entries with their openings.
-func deliverOpenings(ctx context.Context, doc *commitmentDocument, entries []openid4vci.AuxiliaryDataEntry, derivations []primitives.Derivation, sourceClaims map[string]any) ([]openid4vci.AuxiliaryDataEntry, error) {
+func deliverOpenings(ctx context.Context, doc *commitmentDocument, entries []openid4vci.AuxiliaryDataEntry, source derivationSource) ([]openid4vci.AuxiliaryDataEntry, error) {
 	delivered := make([]openid4vci.AuxiliaryDataEntry, 0, len(entries))
 	for _, entry := range entries {
-		hc := primitives.HashCommitmentFor(derivations, entry.Path)
+		hc := primitives.HashCommitmentFor(source.derivations, entry.Path)
 		if hc == nil {
-			return nil, fmt.Errorf("no hash_commitment derivation fulfils to_wallet path %q", entry.Path)
+			return nil, fmt.Errorf("no hash_commitment derivation fulfils to_wallet path %s", entry.Path)
 		}
-		opening, err := hc.NewOpening(sourceClaims)
+		opening, err := hc.NewOpening(source.claims, source.shape)
 		if err != nil {
-			return nil, fmt.Errorf("to_wallet path %q: %w", entry.Path, err)
+			return nil, fmt.Errorf("to_wallet path %s: %w", entry.Path, err)
 		}
 		commitment, err := openid4vci.HashCommitment(entry.Alg, opening)
 		if err != nil {
@@ -239,7 +271,7 @@ func newUniqueCommitment(scope string, hc *primitives.HashCommitmentArgs, commit
 
 // sentByWallet reports whether the entry at path is a to_issuer entry,
 // whose commitment the wallet sends, or a to_wallet entry.
-func sentByWallet(supported openid4vci.AuxiliaryDataSupported, path []string) (bool, error) {
+func sentByWallet(supported openid4vci.AuxiliaryDataSupported, path claimpath.Pointer) (bool, error) {
 	like := openid4vci.AuxiliaryDataEntry{Type: openid4vci.AuxiliaryDataTypeHashCommitment, Path: path}
 	switch {
 	case entryLike(supported.ToIssuer, like) != nil:
@@ -247,7 +279,7 @@ func sentByWallet(supported openid4vci.AuxiliaryDataSupported, path []string) (b
 	case entryLike(supported.ToWallet, like) != nil:
 		return false, nil
 	}
-	return false, fmt.Errorf("path %q is no auxiliary_data entry of the credential", path)
+	return false, fmt.Errorf("path %s is no auxiliary_data entry of the credential", path)
 }
 
 // reserveUniqueCommitments reserves each unique commitment for its key value
@@ -290,21 +322,24 @@ func uniqueCommitmentError(unique []uniqueCommitment, err error) error {
 	}
 	return &openid4vci.Error{
 		Err:              code,
-		ErrorDescription: fmt.Sprintf("auxiliary_data: another commitment for %q is on record; an operator-approved reset replaces it", u.key.Path),
+		ErrorDescription: fmt.Sprintf("auxiliary_data: another commitment for %s is on record; an operator-approved reset replaces it", u.key.Path),
 	}
 }
 
 // keyTexts returns the text of each key part's value in d.
-func (d *commitmentDocument) keyTexts(key [][]string) ([]string, error) {
+func (d *commitmentDocument) keyTexts(key []claimpath.Pointer) ([]string, error) {
 	texts := make([]string, 0, len(key))
 	for _, part := range key {
-		value, present := d.claim(part)
-		if !present {
-			return nil, fmt.Errorf("the credential carries no value at unique key part %q", part)
+		value, present, err := d.shape.Get(d.claims, part)
+		if err != nil {
+			return nil, fmt.Errorf("unique key part %s: %w", part, err)
+		}
+		if !present || value == nil {
+			return nil, fmt.Errorf("the credential carries no value at unique key part %s", part)
 		}
 		text, err := d.keyText(part, value)
 		if err != nil {
-			return nil, fmt.Errorf("unique key part %q: %w", part, err)
+			return nil, fmt.Errorf("unique key part %s: %w", part, err)
 		}
 		texts = append(texts, text)
 	}
@@ -318,7 +353,7 @@ func (d *commitmentDocument) keyTexts(key [][]string) ([]string, error) {
 // 1.0 reads 1, and integers beyond 2^53 round as the signed claim does. An
 // mso_mdoc element then converts as the builder converts it, so base64
 // spellings of the same bytes read as one.
-func (d *commitmentDocument) keyText(path []string, value any) (string, error) {
+func (d *commitmentDocument) keyText(path claimpath.Pointer, value any) (string, error) {
 	literal, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -327,9 +362,16 @@ func (d *commitmentDocument) keyText(path []string, value any) (string, error) {
 	if err := json.Unmarshal(literal, &carried); err != nil {
 		return "", err
 	}
-	if d.schema != nil {
-		if element, declared := d.schema.Claims[path[0]][path[len(path)-1]]; declared {
-			if carried, err = mdoc.ConvertElementValue(element, carried); err != nil {
+	if d.mdoc {
+		if d.schema == nil {
+			return "", errors.New("the mso_mdoc credential has no MDDL schema loaded, so a key part cannot be read the way the builder writes it")
+		}
+		namespace, element, err := path.MDoc()
+		if err != nil {
+			return "", err
+		}
+		if declared, ok := d.schema.Claims[namespace][element]; ok {
+			if carried, err = mdoc.ConvertElementValue(declared, carried); err != nil {
 				return "", err
 			}
 		}
@@ -351,7 +393,7 @@ func (d *commitmentDocument) keyText(path []string, value any) (string, error) {
 // uniqueKeyHash is the record key of a key value: SHA-256 of the key's
 // paths and the texts of their values, JSON-encoded. Each key of an entry
 // has its own records.
-func uniqueKeyHash(key [][]string, texts []string) ([]byte, error) {
+func uniqueKeyHash(key []claimpath.Pointer, texts []string) ([]byte, error) {
 	encoded, err := json.Marshal([]any{key, texts})
 	if err != nil {
 		return nil, err
@@ -360,8 +402,22 @@ func uniqueKeyHash(key [][]string, texts []string) ([]byte, error) {
 	return sum[:], nil
 }
 
+// clearUnsent removes the value doc holds at each to_issuer path the wallet
+// sent no entry for.
+func clearUnsent(doc *commitmentDocument, toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) error {
+	for _, entry := range toIssuer {
+		if entryLike(fromWallet, entry) != nil {
+			continue
+		}
+		if err := doc.shape.Delete(doc.claims, entry.Path); err != nil {
+			return fmt.Errorf("path %s: %w", entry.Path, err)
+		}
+	}
+	return nil
+}
+
 // writeCommitments writes each commitment the wallet sent at its path.
-func writeCommitments(doc *commitmentDocument, commitments []pathCommitment) error {
+func writeCommitments(doc *commitmentDocument, commitments []walletCommitment) error {
 	for _, commitment := range commitments {
 		if err := doc.setCommitment(commitment.path, commitment.encoding, commitment.value, true); err != nil {
 			return err
@@ -370,40 +426,25 @@ func writeCommitments(doc *commitmentDocument, commitments []pathCommitment) err
 	return nil
 }
 
-// clearUnsent removes the value doc holds at each to_issuer path the wallet
-// sent no entry for.
-func clearUnsent(doc *commitmentDocument, toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) {
-	for _, entry := range toIssuer {
-		if entryLike(fromWallet, entry) == nil {
-			doc.clear(entry.Path)
-		}
-	}
-}
-
 // commitmentCarrier is how a credential format carries a commitment in
 // its document data.
 type commitmentCarrier struct {
-	// schema is the MDDL of an mso_mdoc credential, which keys a claim by
-	// its element identifier and carries bytes as the standard base64 the
-	// signer decodes into a bstr. It is nil for a JSON-based credential,
-	// which nests a claim at its path and whose claims hold text.
-	schema *mdoc.MDDLSchema
+	// mdoc carries bytes as the standard base64 the mso_mdoc signer
+	// decodes into a bstr. The claims of a JSON-based credential hold
+	// text.
+	mdoc bool
 }
 
-// commitmentCarrierOf returns how the credential of meta carries a
+// commitmentCarrierOf returns how a credential format carries a
 // commitment.
-func commitmentCarrierOf(meta *model.CredentialMetadata) (commitmentCarrier, error) {
+func commitmentCarrierOf(format string) (commitmentCarrier, error) {
 	switch {
-	case meta.Format == openid4vp.FormatMsoMdoc:
-		schema := meta.GetMDDL()
-		if schema == nil {
-			return commitmentCarrier{}, errors.New("the mso_mdoc credential has no MDDL schema loaded")
-		}
-		return commitmentCarrier{schema: schema}, nil
-	case openid4vp.IsSDJWTVCCredentialFormat(meta.Format):
+	case format == openid4vp.FormatMsoMdoc:
+		return commitmentCarrier{mdoc: true}, nil
+	case openid4vp.IsSDJWTVCCredentialFormat(format):
 		return commitmentCarrier{}, nil
 	}
-	return commitmentCarrier{}, fmt.Errorf("a %q credential carries no hash commitment", meta.Format)
+	return commitmentCarrier{}, fmt.Errorf("a %q credential carries no hash commitment", format)
 }
 
 // claimText is a commitment as the claim represents it: text in the
@@ -412,23 +453,31 @@ func (c commitmentCarrier) claimText(encoding string, commitment []byte) (string
 	switch {
 	case encoding != "":
 		return openid4vci.EncodeCommitment(encoding, commitment)
-	case c.schema != nil:
+	case c.mdoc:
 		return base64.StdEncoding.EncodeToString(commitment), nil
 	}
 	return "", errors.New("a claim of a JSON-based credential holds text, so the entry needs an encoding")
 }
 
 // commitmentDocument is a credential's document data, with the way its
-// format carries a commitment.
+// format carries a commitment and the shape that places its claims.
 type commitmentDocument struct {
 	commitmentCarrier
+	shape  claimpath.Shape
 	claims map[string]any
+	// schema is the MDDL of an mso_mdoc credential, which a unique key
+	// part is read through so its text is the one the builder writes.
+	schema *mdoc.MDDLSchema
 	// written holds the commitments set on the document.
-	written []pathCommitment
+	written []walletCommitment
 }
 
 func newCommitmentDocument(meta *model.CredentialMetadata, documentData []byte) (*commitmentDocument, error) {
-	carrier, err := commitmentCarrierOf(meta)
+	carrier, err := commitmentCarrierOf(meta.Format)
+	if err != nil {
+		return nil, err
+	}
+	shape, err := meta.DocumentShape()
 	if err != nil {
 		return nil, err
 	}
@@ -436,100 +485,68 @@ func newCommitmentDocument(meta *model.CredentialMetadata, documentData []byte) 
 	if err != nil {
 		return nil, err
 	}
-	return &commitmentDocument{commitmentCarrier: carrier, claims: claims}, nil
-}
-
-// setCommitment writes a commitment at path, in the entry's encoding. A
-// value already there is a server fault, unless the wallet sent the
-// commitment: then an equal value stands, and a different one is a
-// conflict the wallet can see.
-func (d *commitmentDocument) setCommitment(path []string, encoding string, commitment []byte, fromWallet bool) error {
-	text, err := d.claimText(encoding, commitment)
-	if err != nil {
-		return fmt.Errorf("path %q: %w", path, err)
-	}
-	parent, key, err := d.parent(path)
-	if err != nil {
-		return err
-	}
-	if existing, present := parent[key]; present && existing != nil {
-		if !fromWallet {
-			return fmt.Errorf("the document data already carries a value at %q", path)
-		}
-		if existing != text {
-			return &openid4vci.Error{Err: openid4vci.ErrAuxiliaryDataConflict, ErrorDescription: fmt.Sprintf("auxiliary_data: the issuer holds a different commitment for %q", path)}
-		}
-	}
-	parent[key] = text
-	d.written = append(d.written, pathCommitment{path: path, encoding: encoding, value: commitment})
-	return nil
+	return &commitmentDocument{commitmentCarrier: carrier, shape: shape, claims: claims, schema: meta.GetMDDL()}, nil
 }
 
 // writtenAt returns the commitment set on the document at path.
-func (d *commitmentDocument) writtenAt(path []string) ([]byte, bool) {
-	i := slices.IndexFunc(d.written, func(w pathCommitment) bool { return slices.Equal(w.path, path) })
+func (d *commitmentDocument) writtenAt(path claimpath.Pointer) ([]byte, bool) {
+	i := slices.IndexFunc(d.written, func(w walletCommitment) bool { return w.path.Equal(path) })
 	if i < 0 {
 		return nil, false
 	}
 	return d.written[i].value, true
 }
 
-// parent returns the object that holds the claim at path, and the claim's
-// key in it, creating the objects a nested path passes through.
-func (d *commitmentDocument) parent(path []string) (map[string]any, string, error) {
-	key := path[len(path)-1]
-	if d.schema != nil {
-		return d.claims, key, nil
+// setCommitment writes a commitment at path, in the entry's encoding. A
+// value already there is a server fault, unless the wallet sent the
+// commitment: then an equal value stands, and a different one is a
+// conflict the wallet can see.
+func (d *commitmentDocument) setCommitment(path claimpath.Pointer, encoding string, commitment []byte, fromWallet bool) error {
+	text, err := d.claimText(encoding, commitment)
+	if err != nil {
+		return fmt.Errorf("path %s: %w", path, err)
 	}
-	node := d.claims
-	for _, segment := range path[:len(path)-1] {
-		switch child := node[segment].(type) {
-		case map[string]any:
-			node = child
-		case nil:
-			created := map[string]any{}
-			node[segment] = created
-			node = created
-		default:
-			return nil, "", fmt.Errorf("the document data carries no object at %q of %q", segment, path)
+	if err := d.objectsAbove(path); err != nil {
+		return fmt.Errorf("path %s: %w", path, err)
+	}
+	existing, present, err := d.shape.Get(d.claims, path)
+	if err != nil {
+		return fmt.Errorf("path %s: %w", path, err)
+	}
+	if present && existing != nil {
+		if !fromWallet {
+			return fmt.Errorf("the document data already carries a value at %s", path)
 		}
+		if existing != text {
+			return &openid4vci.Error{Err: openid4vci.ErrAuxiliaryDataConflict, ErrorDescription: fmt.Sprintf("auxiliary_data: the issuer holds a different commitment for %s", path)}
+		}
+	} else if err := d.shape.Set(d.claims, path, text); err != nil {
+		return err
 	}
-	return node, key, nil
+	d.written = append(d.written, walletCommitment{path: path, encoding: encoding, value: commitment})
+	return nil
 }
 
-// clear removes the claim at path.
-func (d *commitmentDocument) clear(path []string) {
-	key := path[len(path)-1]
-	if d.schema != nil {
-		delete(d.claims, key)
-		return
+// objectsAbove replaces each null that holds the claim at path with an
+// object, which the commitment is then written into.
+func (d *commitmentDocument) objectsAbove(path claimpath.Pointer) error {
+	location, err := d.shape.LocateOne(path)
+	if err != nil {
+		return err
 	}
-	node := d.claims
-	for _, segment := range path[:len(path)-1] {
-		child, ok := node[segment].(map[string]any)
-		if !ok {
-			return
+	document := claimpath.Nested()
+	for _, above := range location.Ancestors() {
+		value, present, err := document.Get(d.claims, above)
+		if err != nil {
+			return err
 		}
-		node = child
-	}
-	delete(node, key)
-}
-
-// claim returns the value of the claim at path.
-func (d *commitmentDocument) claim(path []string) (any, bool) {
-	if d.schema != nil {
-		value := d.claims[path[len(path)-1]]
-		return value, value != nil
-	}
-	var node any = d.claims
-	for _, segment := range path {
-		object, ok := node.(map[string]any)
-		if !ok {
-			return nil, false
+		if present && value == nil {
+			if err := document.Set(d.claims, above, map[string]any{}); err != nil {
+				return err
+			}
 		}
-		node = object[segment]
 	}
-	return node, node != nil
+	return nil
 }
 
 // decodeDocumentData reads the document, preserving numbers exactly.
@@ -593,11 +610,10 @@ func walletAuxiliaryData(req *openid4vci.CredentialRequest) ([]openid4vci.Auxili
 	return agreed, nil
 }
 
-// pathCommitment is a commitment, the claims path the credential carries
-// it at, and how that claim represents it.
-type pathCommitment struct {
-	path []string
-	// encoding is the entry's encoding of the commitment.
+// walletCommitment is the commitment the wallet sent for a to_issuer entry.
+type walletCommitment struct {
+	path claimpath.Pointer
+	// encoding is how the to_issuer entry's claim represents it.
 	encoding string
 	value    []byte
 }
@@ -605,8 +621,8 @@ type pathCommitment struct {
 // walletCommitments checks the wallet's entries against the to_issuer
 // entries: each entry matches a to_issuer entry, and the wallet sends
 // every required one.
-func walletCommitments(toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) ([]pathCommitment, error) {
-	commitments := make([]pathCommitment, 0, len(fromWallet))
+func walletCommitments(toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) ([]walletCommitment, error) {
+	commitments := make([]walletCommitment, 0, len(fromWallet))
 	for _, entry := range fromWallet {
 		commitment, err := acceptedCommitment(toIssuer, entry)
 		if err != nil {
@@ -616,7 +632,7 @@ func walletCommitments(toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) ([]
 	}
 	for _, want := range toIssuer {
 		if want.Required && entryLike(fromWallet, want) == nil {
-			return nil, invalidAuxiliaryData(fmt.Sprintf("the entry for %q is required", want.Path))
+			return nil, invalidAuxiliaryData(fmt.Sprintf("the entry for %s is required", want.Path))
 		}
 	}
 	return commitments, nil
@@ -624,25 +640,25 @@ func walletCommitments(toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) ([]
 
 // acceptedCommitment returns the commitment of a wallet entry that matches
 // the to_issuer entry at its path in type and alg.
-func acceptedCommitment(toIssuer []openid4vci.AuxiliaryDataEntry, entry openid4vci.AuxiliaryDataEntry) (pathCommitment, error) {
+func acceptedCommitment(toIssuer []openid4vci.AuxiliaryDataEntry, entry openid4vci.AuxiliaryDataEntry) (walletCommitment, error) {
 	want := entryLike(toIssuer, entry)
 	switch {
 	case want == nil:
-		return pathCommitment{}, invalidAuxiliaryData(fmt.Sprintf("to_issuer of this credential lists no entry for %q", entry.Path))
+		return walletCommitment{}, invalidAuxiliaryData(fmt.Sprintf("to_issuer of this credential lists no entry for %s", entry.Path))
 	case entry.Alg != want.Alg:
-		return pathCommitment{}, invalidAuxiliaryData(fmt.Sprintf("the entry for %q must use alg %s", entry.Path, want.Alg))
+		return walletCommitment{}, invalidAuxiliaryData(fmt.Sprintf("the entry for %s must use alg %s", entry.Path, want.Alg))
 	}
 	value, err := base64.RawURLEncoding.DecodeString(entry.Commitment)
 	if err != nil || len(value) != sha256.Size {
-		return pathCommitment{}, invalidAuxiliaryData(fmt.Sprintf("the commitment for %q must be a base64url sha-256 hash", entry.Path))
+		return walletCommitment{}, invalidAuxiliaryData(fmt.Sprintf("the commitment for %s must be a base64url sha-256 hash", entry.Path))
 	}
-	return pathCommitment{path: entry.Path, encoding: want.Encoding, value: value}, nil
+	return walletCommitment{path: entry.Path, encoding: want.Encoding, value: value}, nil
 }
 
 // entryLike returns the entry of entries with the type and path of like.
 func entryLike(entries []openid4vci.AuxiliaryDataEntry, like openid4vci.AuxiliaryDataEntry) *openid4vci.AuxiliaryDataEntry {
 	for i := range entries {
-		if entries[i].Type == like.Type && slices.Equal(entries[i].Path, like.Path) {
+		if entries[i].Type == like.Type && entries[i].Path.Equal(like.Path) {
 			return &entries[i]
 		}
 	}

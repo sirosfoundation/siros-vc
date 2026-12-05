@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/SUNET/vc/pkg/claimpath"
 	"sync"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	ctx := t.Context()
 	now := time.Now()
 	keyOf := func(person string) UniqueCommitmentKey {
-		return UniqueCommitmentKey{Scope: "nym_auth", Path: []string{"eu.europa.ec.eudi.nym_auth.1", "psc"}, KeyHash: []byte("key of " + person)}
+		return UniqueCommitmentKey{Scope: "nym_auth", Path: claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc"), KeyHash: []byte("key of " + person)}
 	}
 	key := keyOf("a person")
 	first, second := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)

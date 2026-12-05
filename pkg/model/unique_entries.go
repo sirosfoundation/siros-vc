@@ -3,6 +3,7 @@ package model
 import (
 	"slices"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 )
 
@@ -10,7 +11,7 @@ import (
 // key.
 type UniqueEntry struct {
 	// Path is the claims path pointer of the entry.
-	Path []string
+	Path claimpath.Pointer
 	// Key lists the key parts. An empty key makes one commitment for the
 	// entry.
 	Key []KeyPart
@@ -19,7 +20,7 @@ type UniqueEntry struct {
 // KeyPart is a claim of a unique entry's key.
 type KeyPart struct {
 	// Path is the claims path pointer of the claim.
-	Path []string
+	Path claimpath.Pointer
 	// Openings derive the claim from identifiers, one per source scope in
 	// which the claim is a to_wallet entry with an hkdf or hmac opening.
 	Openings []primitives.ValueOpener
@@ -46,8 +47,8 @@ func (ds *DataSources) UniqueEntries(scope string) []UniqueEntry {
 // hmac openings of its key parts in derivations.
 func addUniqueEntry(entries []UniqueEntry, derivations []primitives.Derivation, hc *primitives.HashCommitmentArgs) []UniqueEntry {
 	i := slices.IndexFunc(entries, func(e UniqueEntry) bool {
-		return slices.Equal(e.Path, hc.Path) && slices.EqualFunc(e.Key, hc.Unique.Key, func(part KeyPart, path []string) bool {
-			return slices.Equal(part.Path, path)
+		return e.Path.Equal(hc.Path) && slices.EqualFunc(e.Key, hc.Unique.Key, func(part KeyPart, path claimpath.Pointer) bool {
+			return part.Path.Equal(path)
 		})
 	})
 	if i < 0 {
@@ -70,8 +71,8 @@ func addUniqueEntry(entries []UniqueEntry, derivations []primitives.Derivation, 
 }
 
 // KeyPaths returns the paths of the key parts.
-func (e UniqueEntry) KeyPaths() [][]string {
-	paths := make([][]string, 0, len(e.Key))
+func (e UniqueEntry) KeyPaths() []claimpath.Pointer {
+	paths := make([]claimpath.Pointer, 0, len(e.Key))
 	for _, part := range e.Key {
 		paths = append(paths, part.Path)
 	}

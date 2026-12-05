@@ -18,6 +18,7 @@ import (
 
 	"github.com/SUNET/vc/internal/apigw/db"
 	"github.com/SUNET/vc/pkg/cache"
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/logger"
@@ -37,7 +38,7 @@ import (
 // ssc. psc_required requires psc, and pid takes no auxiliary_data.
 func nymAuthClient(t *testing.T) (*Client, []primitives.Derivation) {
 	ns := "eu.europa.ec.eudi.nym_auth.1"
-	ssc, psc := []string{ns, "ssc"}, []string{ns, "psc"}
+	ssc, psc := claimpath.Keys(ns, "ssc"), claimpath.Keys(ns, "psc")
 	schema := &mdoc.MDDLSchema{Claims: map[string]mdoc.NamespaceClaims{ns: {
 		"birth_date": {Mandatory: true, ValueType: "full-date"},
 		"ssc":        {Mandatory: true, ValueType: "bstr"},
@@ -48,9 +49,9 @@ func nymAuthClient(t *testing.T) (*Client, []primitives.Derivation) {
 	derivations := []primitives.Derivation{
 		{HashCommitment: &primitives.HashCommitmentArgs{
 			Path:    ssc,
-			Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []string{"issuing_country", "personal_administrative_number"}, Bytes: 16}},
+			Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("issuing_country")}, {Path: claimpath.Keys("personal_administrative_number")}}, Bytes: 16}},
 		}},
-		{HashCommitment: &primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: [][]string{ssc}}}},
+		{HashCommitment: &primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: []claimpath.Pointer{ssc}}}},
 	}
 	c := &Client{
 		log:                   logger.NewSimple("test"),
@@ -91,7 +92,7 @@ func nymAuthSubject(pan string) map[string]any {
 // issueAuxiliaryData admits scope's auxiliary_data for a request that asks
 // for an encrypted response.
 func issueAuxiliaryData(t *testing.T, c *Client, scope string, derivations []primitives.Derivation, sourceClaims map[string]any, documentData []byte, fromWallet []openid4vci.AuxiliaryDataEntry) (appliedAuxiliaryData, error) {
-	applied, err := c.admitAuxiliaryData(t.Context(), scope, derivations, sourceClaims, documentData, fromWallet, true)
+	applied, err := c.admitAuxiliaryData(t.Context(), scope, nestedSource(derivations, sourceClaims), documentData, fromWallet, true)
 	if err != nil {
 		return appliedAuxiliaryData{}, err
 	}
@@ -102,13 +103,13 @@ func issueAuxiliaryData(t *testing.T, c *Client, scope string, derivations []pri
 // leaves no record, so the person's next wallet registers.
 func TestUniqueCommitmentFailedIssuance(t *testing.T) {
 	c, derivations := nymAuthClient(t)
-	psc := []string{"eu.europa.ec.eudi.nym_auth.1", "psc"}
+	psc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc")
 	document := []byte(`{"birth_date":"2011-06-15"}`)
 	wallet := func(seed string) []openid4vci.AuxiliaryDataEntry {
 		commitment := sha256.Sum256([]byte(seed))
 		return []openid4vci.AuxiliaryDataEntry{{Type: "hash_commitment", Alg: "sha-256", Path: psc, Commitment: base64.RawURLEncoding.EncodeToString(commitment[:])}}
 	}
-	applied, err := c.admitAuxiliaryData(t.Context(), "nym_auth", derivations, nymAuthSubject("pan-200"), document, wallet("the first wallet's private seed"), true)
+	applied, err := c.admitAuxiliaryData(t.Context(), "nym_auth", nestedSource(derivations, nymAuthSubject("pan-200")), document, wallet("the first wallet's private seed"), true)
 	require.NoError(t, err)
 	failed := errors.New("the issuer failed")
 	require.ErrorIs(t, c.settleUniqueCommitments(t.Context(), applied, failed), failed)
@@ -121,8 +122,8 @@ func TestUniqueCommitmentFailedIssuance(t *testing.T) {
 // wallet sends it.
 func TestAuxiliaryData(t *testing.T) {
 	c, derivations := nymAuthClient(t)
-	ssc := []string{"eu.europa.ec.eudi.nym_auth.1", "ssc"}
-	psc := []string{"eu.europa.ec.eudi.nym_auth.1", "psc"}
+	ssc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "ssc")
+	psc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc")
 
 	walletPSC := sha256.Sum256([]byte("the wallet's private seed"))
 	fromWallet := []openid4vci.AuxiliaryDataEntry{{
@@ -130,7 +131,7 @@ func TestAuxiliaryData(t *testing.T) {
 	}}
 	document := []byte(`{"birth_date":"2011-06-15"}`)
 	issue := func(pan string, document []byte, entries []openid4vci.AuxiliaryDataEntry) (map[string]any, []openid4vci.AuxiliaryDataEntry) {
-		applied, err := c.applyAuxiliaryData(t.Context(), "nym_auth", derivations, nymAuthSubject(pan), document, entries)
+		applied, err := c.applyAuxiliaryData(t.Context(), "nym_auth", nestedSource(derivations, nymAuthSubject(pan)), document, entries)
 		require.NoError(t, err)
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(applied.documentData, &doc))
@@ -166,13 +167,13 @@ func TestAuxiliaryData(t *testing.T) {
 			e.Commitment = base64.RawURLEncoding.EncodeToString(walletPSC[:31])
 		})},
 		"the path is a to_issuer entry": {"nym_auth", with(func(e *openid4vci.AuxiliaryDataEntry) {
-			e.Path = []string{"eu.europa.ec.eudi.nym_auth.1", "birth_date"}
+			e.Path = claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "birth_date")
 		})},
 		"the alg is the to_issuer entry's":  {"nym_auth", with(func(e *openid4vci.AuxiliaryDataEntry) { e.Alg = "sha-384" })},
 		"the credential takes the entries":  {"pid", fromWallet},
 		"the wallet sends a required entry": {"psc_required", nil},
 	} {
-		_, err = c.applyAuxiliaryData(t.Context(), request.scope, derivations, nymAuthSubject("pan-200"), document, request.entries)
+		_, err = c.applyAuxiliaryData(t.Context(), request.scope, nestedSource(derivations, nymAuthSubject("pan-200")), document, request.entries)
 		require.ErrorAs(t, err, &vciErr, rule)
 		assert.Equal(t, openid4vci.ErrInvalidProof, vciErr.Err, rule)
 	}
@@ -184,9 +185,9 @@ func TestAuxiliaryData(t *testing.T) {
 		return []byte(`{"birth_date":"2011-06-15","psc":"` + commitment + `"}`)
 	}
 	stored := base64.StdEncoding.EncodeToString(walletPSC[:])
-	_, err = c.applyAuxiliaryData(t.Context(), "nym_auth", derivations, nymAuthSubject("pan-200"), held(stored), fromWallet)
+	_, err = c.applyAuxiliaryData(t.Context(), "nym_auth", nestedSource(derivations, nymAuthSubject("pan-200")), held(stored), fromWallet)
 	require.NoError(t, err, "the wallet sends the commitment the issuer holds")
-	_, err = c.applyAuxiliaryData(t.Context(), "nym_auth", derivations, nymAuthSubject("pan-200"), held("AAAA"), fromWallet)
+	_, err = c.applyAuxiliaryData(t.Context(), "nym_auth", nestedSource(derivations, nymAuthSubject("pan-200")), held("AAAA"), fromWallet)
 	require.ErrorAs(t, err, &vciErr, "the wallet sends another commitment")
 	assert.Equal(t, openid4vci.ErrAuxiliaryDataConflict, vciErr.Err)
 	unsent, _ := issue("pan-200", held(stored), nil)
@@ -197,7 +198,7 @@ func TestAuxiliaryData(t *testing.T) {
 	sscPerBirthDate := []primitives.Derivation{{HashCommitment: &primitives.HashCommitmentArgs{
 		Path:    ssc,
 		Opening: derivations[0].HashCommitment.Opening,
-		Unique:  &primitives.UniqueArgs{Key: [][]string{{"eu.europa.ec.eudi.nym_auth.1", "birth_date"}}},
+		Unique:  &primitives.UniqueArgs{Key: []claimpath.Pointer{claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "birth_date")}},
 	}}}
 	_, err = issueAuxiliaryData(t, c, "nym_auth", sscPerBirthDate, nymAuthSubject("pan-200"), document, nil)
 	require.NoError(t, err)
@@ -227,8 +228,8 @@ func TestAuxiliaryData(t *testing.T) {
 // operator's reset lets the subject's next wallet register its psc.
 func TestUniqueCommitmentReset(t *testing.T) {
 	c, derivations := nymAuthClient(t)
-	ssc := []string{"eu.europa.ec.eudi.nym_auth.1", "ssc"}
-	psc := []string{"eu.europa.ec.eudi.nym_auth.1", "psc"}
+	ssc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "ssc")
+	psc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc")
 	document := []byte(`{"birth_date":"2011-06-15"}`)
 	// wallet returns the psc claim of a wallet with seed, and its entry.
 	wallet := func(seed string) (string, []openid4vci.AuxiliaryDataEntry) {
@@ -240,7 +241,7 @@ func TestUniqueCommitmentReset(t *testing.T) {
 	_, first := wallet("the first wallet's private seed")
 	secondPSC, second := wallet("the second wallet's private seed")
 
-	_, err := c.admitAuxiliaryData(t.Context(), "nym_auth", derivations, nymAuthSubject("pan-200"), document, second, false)
+	_, err := c.admitAuxiliaryData(t.Context(), "nym_auth", nestedSource(derivations, nymAuthSubject("pan-200")), document, second, false)
 	var vciErr *openid4vci.Error
 	require.ErrorAs(t, err, &vciErr, "an opening needs an encrypted response")
 	assert.Equal(t, openid4vci.ErrInvalidEncryptionParameters, vciErr.Err)
@@ -252,10 +253,10 @@ func TestUniqueCommitmentReset(t *testing.T) {
 	_, err = issueAuxiliaryData(t, c, "nym_auth", derivations[:1], nymAuthSubject("pan-200"), document, second)
 	require.NoError(t, err, "a commitment without unique is accepted")
 
-	query := func(path []string, key ...KeyValue) UniqueCommitmentQuery {
+	query := func(path claimpath.Pointer, key ...KeyValue) UniqueCommitmentQuery {
 		return UniqueCommitmentQuery{Scope: "nym_auth", Path: path, Key: key}
 	}
-	reset := func(path []string, key ...KeyValue) error {
+	reset := func(path claimpath.Pointer, key ...KeyValue) error {
 		return c.ResetUniqueCommitment(t.Context(), &ResetUniqueCommitmentRequest{UniqueCommitmentQuery: query(path, key...), EvidenceRef: "case-1"}, "operator")
 	}
 	identifiers := func(pan string) KeyValue {
@@ -298,12 +299,15 @@ func TestUniqueCommitmentReset(t *testing.T) {
 // value reaches an opening under the claim it was entered for.
 func TestUniqueCommitmentFormIdentifiers(t *testing.T) {
 	c, derivations := nymAuthClient(t)
-	ssc := []string{"eu.europa.ec.eudi.nym_auth.1", "ssc"}
-	psc := []string{"eu.europa.ec.eudi.nym_auth.1", "psc"}
+	ssc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "ssc")
+	psc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc")
 	from := c.cfg.APIGW.DataSources.Presentation.Scopes["nym_auth"].From
 	reading := func(inputs ...string) []primitives.Derivation {
 		hc, hkdf := *derivations[0].HashCommitment, *derivations[0].HashCommitment.Opening.HKDF
-		hkdf.Inputs = inputs
+		hkdf.Inputs = make([]claimpath.Ref, 0, len(inputs))
+		for _, input := range inputs {
+			hkdf.Inputs = append(hkdf.Inputs, claimpath.Ref{Path: claimpath.Keys(input)})
+		}
 		hc.Opening = &primitives.OpeningArgs{HKDF: &hkdf}
 		return []primitives.Derivation{{HashCommitment: &hc}, derivations[1]}
 	}
@@ -351,38 +355,38 @@ func TestUniqueCommitmentKey(t *testing.T) {
 	}
 	type credential struct {
 		format, encoding string
-		psc, ssc, birth  []string
+		psc, ssc, birth  claimpath.Pointer
 		document         string
 		// sscType is the MDDL value_type of ssc in an mso_mdoc credential.
 		sscType string
 	}
-	mdocCredential := credential{"mso_mdoc", "", []string{ns, "psc"}, []string{ns, "ssc"}, []string{ns, "birth_date"}, `{"ssc":%q,"birth_date":%q}`, "tstr"}
-	sdjwt := credential{"dc+sd-jwt", "base64url", []string{"commitments", "psc"}, []string{"commitments", "ssc"}, []string{"birth_date"}, `{"commitments":{"ssc":%q},"birth_date":%q}`, ""}
+	mdocCredential := credential{"mso_mdoc", "", claimpath.Keys(ns, "psc"), claimpath.Keys(ns, "ssc"), claimpath.Keys(ns, "birth_date"), `{"ssc":%q,"birth_date":%q}`, "tstr"}
+	sdjwt := credential{"dc+sd-jwt", "base64url", claimpath.Keys("commitments", "psc"), claimpath.Keys("commitments", "ssc"), claimpath.Keys("birth_date"), `{"commitments":{"ssc":%q},"birth_date":%q}`, ""}
 	numeric := mdocCredential
 	numeric.document, numeric.sscType = `{"ssc":%s,"birth_date":%q}`, "uint"
 	bytesCredential := mdocCredential
 	bytesCredential.sscType = "bstr"
 	for name, tc := range map[string]struct {
 		credential credential
-		key        func(credential) [][]string
+		key        func(credential) []claimpath.Pointer
 		issuances  []issuance
 	}{
-		"global": {mdocCredential, func(credential) [][]string { return [][]string{} },
+		"global": {mdocCredential, func(credential) []claimpath.Pointer { return []claimpath.Pointer{} },
 			[]issuance{{"A", "2011-06-15", 1, true}, {"B", "2011-06-15", 1, true}, {"B", "2011-06-15", 2, false}}},
-		"per ssc": {mdocCredential, func(c credential) [][]string { return [][]string{c.ssc} },
+		"per ssc": {mdocCredential, func(c credential) []claimpath.Pointer { return []claimpath.Pointer{c.ssc} },
 			[]issuance{{"A", "2011-06-15", 1, true}, {"B", "2011-06-15", 2, true}, {"A", "2011-06-15", 2, false}}},
-		"per ssc and birth_date": {mdocCredential, func(c credential) [][]string { return [][]string{c.ssc, c.birth} },
+		"per ssc and birth_date": {mdocCredential, func(c credential) []claimpath.Pointer { return []claimpath.Pointer{c.ssc, c.birth} },
 			[]issuance{{"A", "2011-06-15", 1, true}, {"A", "2012-01-01", 2, true}, {"A", "2011-06-15", 2, false}}},
-		"per a nested SD-JWT claim": {sdjwt, func(c credential) [][]string { return [][]string{c.ssc} },
+		"per a nested SD-JWT claim": {sdjwt, func(c credential) []claimpath.Pointer { return []claimpath.Pointer{c.ssc} },
 			[]issuance{{"A", "2011-06-15", 1, true}, {"B", "2011-06-15", 2, true}, {"A", "2011-06-15", 2, false}}},
 		// The signed claim holds the float64 the builders decode, so numbers
 		// that decode alike are one key value.
-		"per a numeric claim": {numeric, func(c credential) [][]string { return [][]string{c.ssc} },
+		"per a numeric claim": {numeric, func(c credential) []claimpath.Pointer { return []claimpath.Pointer{c.ssc} },
 			[]issuance{{"9007199254740992", "2011-06-15", 1, true}, {"9007199254740993", "2011-06-15", 2, false},
 				{"1", "2011-06-15", 3, true}, {"1.0", "2011-06-15", 4, false}, {"2", "2011-06-15", 4, true}}},
 		// The signer decodes a bstr from lenient base64, so QQ== and QR== sign
 		// the same byte.
-		"per a bstr claim": {bytesCredential, func(c credential) [][]string { return [][]string{c.ssc} },
+		"per a bstr claim": {bytesCredential, func(c credential) []claimpath.Pointer { return []claimpath.Pointer{c.ssc} },
 			[]issuance{{"QQ==", "2011-06-15", 1, true}, {"QR==", "2011-06-15", 2, false}, {"Qg==", "2011-06-15", 2, true}}},
 	} {
 		cred := tc.credential
@@ -482,13 +486,9 @@ func (m memoryCommitments) Reset(_ context.Context, key db.UniqueCommitmentKey, 
 func TestAuxiliaryDataSDJWT(t *testing.T) {
 	secretPath := filepath.Join(t.TempDir(), "secret.key")
 	require.NoError(t, os.WriteFile(secretPath, []byte(base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", 32)))), 0o600))
-	ssc, psc := []string{"commitments", "ssc"}, []string{"commitments", "psc"}
-	always := func(path []string) sdjwtvc.Claim {
-		segments := make([]*string, len(path))
-		for i := range path {
-			segments[i] = &path[i]
-		}
-		return sdjwtvc.Claim{Path: segments, SD: "always"}
+	ssc, psc := claimpath.Keys("commitments", "ssc"), claimpath.Keys("commitments", "psc")
+	always := func(path claimpath.Pointer) sdjwtvc.Claim {
+		return sdjwtvc.Claim{Path: path, SD: "always"}
 	}
 	vctm := &sdjwtvc.VCTM{VCT: "https://example.org/example", Claims: []sdjwtvc.Claim{always(ssc), always(psc)}}
 	c := &Client{log: logger.NewSimple("test"), cfg: &model.Cfg{Common: &model.Common{CredentialMetadata: map[string]*model.CredentialMetadata{
@@ -500,9 +500,9 @@ func TestAuxiliaryDataSDJWT(t *testing.T) {
 	derivations := []primitives.Derivation{
 		{HashCommitment: &primitives.HashCommitmentArgs{
 			Path:    ssc,
-			Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []string{"personal_administrative_number"}, Bytes: 16}},
+			Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("personal_administrative_number")}}, Bytes: 16}},
 		}},
-		{HashCommitment: &primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: [][]string{ssc}}}},
+		{HashCommitment: &primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: []claimpath.Pointer{ssc}}}},
 	}
 	c.cfg.APIGW = &model.APIGW{DataSources: model.DataSources{Presentation: model.PresentationConfig{
 		Scopes: map[string]model.PresentationScope{"example": {From: map[string]model.PresentedCredential{"pid": {Derivations: derivations}}}},
@@ -549,6 +549,29 @@ func TestAuxiliaryDataSDJWT(t *testing.T) {
 	assert.Equal(t, want, disclosed, "the holder can withhold each commitment")
 	assert.NotContains(t, payload["commitments"], "ssc")
 	assert.NotContains(t, payload["commitments"], "psc")
+
+	// A commitment lands at its claims path whether the object above it is
+	// absent or null.
+	source := nestedSource(derivations, map[string]any{"personal_administrative_number": "pan-200"})
+	for name, documentData := range map[string]string{
+		"absent parent": `{"given_name":"Alex"}`,
+		"null parent":   `{"given_name":"Alex","commitments":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			placed, err := c.applyAuxiliaryData(t.Context(), "example", source, []byte(documentData), fromWallet)
+			require.NoError(t, err)
+			require.Len(t, placed.toWallet, 1)
+			opening, err := base64.RawURLEncoding.DecodeString(placed.toWallet[0].Opening)
+			require.NoError(t, err)
+			issued := sha256.Sum256(opening)
+			var doc map[string]any
+			require.NoError(t, json.Unmarshal(placed.documentData, &doc))
+			assert.Equal(t, map[string]any{
+				"ssc": base64.RawURLEncoding.EncodeToString(issued[:]),
+				"psc": hex.EncodeToString(walletPSC[:]),
+			}, doc["commitments"], "each commitment is at its claims path, in its entry's encoding")
+		})
+	}
 }
 
 // Nested verified claims reload from a Mongo-backed store as bson.D and
@@ -568,14 +591,16 @@ func TestSourceDerivationsReadsClaimsFromTheMongoStore(t *testing.T) {
 		Scopes: map[string]model.PresentationScope{"nym_auth": {From: map[string]model.PresentedCredential{"pid": {}}}},
 	}}}}}
 
-	_, claims := c.sourceDerivations("nym_auth", &authContext, nil)
+	source, err := c.sourceDerivations("nym_auth", &authContext, nil)
+	require.NoError(t, err)
+	claims := source.claims
 	secret := []byte(strings.Repeat("s", 32))
 	secretPath := filepath.Join(t.TempDir(), "seed.key")
 	require.NoError(t, os.WriteFile(secretPath, []byte(base64.RawURLEncoding.EncodeToString(secret)+"\n"), 0o600))
-	opening := primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []string{"subject.pan"}, Bytes: 16}
-	hc := primitives.HashCommitmentArgs{Path: []string{"commitments", "ssc"}, Opening: &primitives.OpeningArgs{HKDF: &opening}}
-	_, err = hc.NewOpening(claims)
-	require.NoError(t, err, "subject.pan resolves in the normalised claims")
+	opening := primitives.HKDFOpeningArgs{SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("subject", "pan")}}, Bytes: 16}
+	hc := primitives.HashCommitmentArgs{Path: claimpath.Keys("commitments", "ssc"), Opening: &primitives.OpeningArgs{HKDF: &opening}}
+	_, err = hc.NewOpening(claims, claimpath.Nested())
+	require.NoError(t, err, "the nested claim resolves in the normalised claims")
 	assert.IsType(t, []any{}, claims["subject"].(map[string]any)["list"])
 }
 
@@ -636,8 +661,8 @@ func TestStoredClaimsLeavesTheCachedClaimsUnchanged(t *testing.T) {
 // their SHA-256. The claim is base64url of the bytes 00 to 0f, whose
 // SHA-256 is from `openssl dgst -sha256`.
 func TestAuxiliaryDataClaimOpening(t *testing.T) {
-	ssc := []string{"commitments", "ssc"}
-	vctm := &sdjwtvc.VCTM{VCT: "https://example.org/example", Claims: []sdjwtvc.Claim{{Path: []*string{&ssc[0], &ssc[1]}, SD: "always"}}}
+	ssc := claimpath.Keys("commitments", "ssc")
+	vctm := &sdjwtvc.VCTM{VCT: "https://example.org/example", Claims: []sdjwtvc.Claim{{Path: ssc, SD: "always"}}}
 	c := &Client{log: logger.NewSimple("test"), cfg: &model.Cfg{Common: &model.Common{CredentialMetadata: map[string]*model.CredentialMetadata{
 		"example": {Format: "dc+sd-jwt", VCTM: vctm, AuxiliaryData: &openid4vci.AuxiliaryDataSupported{
 			ToWallet: []openid4vci.AuxiliaryDataEntry{{Type: "hash_commitment", Alg: "sha-256", Path: ssc, Encoding: "hex"}},
@@ -645,15 +670,21 @@ func TestAuxiliaryDataClaimOpening(t *testing.T) {
 	}}}}
 	derivations := []primitives.Derivation{{HashCommitment: &primitives.HashCommitmentArgs{
 		Path:    ssc,
-		Opening: &primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: "nym_auth_opening"}},
+		Opening: &primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: claimpath.Ref{Path: claimpath.Keys("nym_auth_opening")}}},
 	}}}
 	const claim = "AAECAwQFBgcICQoLDA0ODw"
 
-	applied, err := c.applyAuxiliaryData(t.Context(), "example", derivations, map[string]any{"nym_auth_opening": claim}, []byte(`{}`), nil)
+	applied, err := c.applyAuxiliaryData(t.Context(), "example", nestedSource(derivations, map[string]any{"nym_auth_opening": claim}), []byte(`{}`), nil)
 	require.NoError(t, err)
 	require.Len(t, applied.toWallet, 1)
 	assert.Equal(t, claim, applied.toWallet[0].Opening, "the opening is the claim's bytes")
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(applied.documentData, &doc))
 	assert.Equal(t, map[string]any{"ssc": "be45cb2605bf36bebde684841a28f0fd43c69850a3dce5fedba69928ee3a8991"}, doc["commitments"])
+}
+
+// nestedSource is the derivation source a test applies: its derivations,
+// the claims an opening reads, and the nested shape those claims have.
+func nestedSource(derivations []primitives.Derivation, claims map[string]any) derivationSource {
+	return derivationSource{derivations: derivations, claims: claims, shape: claimpath.Nested()}
 }

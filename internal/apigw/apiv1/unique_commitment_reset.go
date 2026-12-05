@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SUNET/vc/internal/apigw/db"
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/model"
@@ -21,8 +22,8 @@ import (
 type UniqueCommitmentQuery struct {
 	// Scope is the credential scope.
 	Scope string `json:"scope" validate:"required"`
-	// Path is the claims path of the entry.
-	Path []string `json:"path" validate:"required,min=1"`
+	// Path is the claims path pointer of the entry.
+	Path claimpath.Pointer `json:"path" validate:"required,nonempty_keys"`
 	// Key gives a value for each part of the entry's key, in its order.
 	Key []KeyValue `json:"key" validate:"required,dive"`
 }
@@ -42,7 +43,7 @@ type ResetUniqueCommitmentRequest struct {
 // float64 the credential holds, an mdoc int or uint element as the decimal
 // digits of the integer that float64 equals, any other value as JSON.
 type KeyValue struct {
-	Path   []string          `json:"path" validate:"required,min=1"`
+	Path   claimpath.Pointer `json:"path" validate:"required,nonempty_keys"`
 	Value  *string           `json:"value,omitempty"`
 	Inputs map[string]string `json:"inputs,omitempty"`
 }
@@ -129,17 +130,17 @@ func (c *Client) recordKeys(query *UniqueCommitmentQuery) ([]db.UniqueCommitment
 
 // uniqueEntry returns the unique entry with the query's path and key.
 func (c *Client) uniqueEntry(query *UniqueCommitmentQuery) (model.UniqueEntry, error) {
-	key := make([][]string, 0, len(query.Key))
+	key := make([]claimpath.Pointer, 0, len(query.Key))
 	for _, value := range query.Key {
 		key = append(key, value.Path)
 	}
 	for _, entry := range c.cfg.APIGW.DataSources.UniqueEntries(query.Scope) {
-		if slices.Equal(entry.Path, query.Path) && slices.EqualFunc(entry.KeyPaths(), key, slices.Equal[[]string]) {
+		if entry.Path.Equal(query.Path) && slices.EqualFunc(entry.KeyPaths(), key, claimpath.Pointer.Equal) {
 			return entry, nil
 		}
 	}
 	return model.UniqueEntry{}, helpers.NewErrorDetailsWithStatus("unknown_entry",
-		fmt.Sprintf("scope %q has no unique entry %q with key %q", query.Scope, query.Path, key), http.StatusBadRequest)
+		fmt.Sprintf("scope %q has no unique entry %s with key %v", query.Scope, query.Path, key), http.StatusBadRequest)
 }
 
 // keyHashes returns the record keys the values can name. A part derived
@@ -175,7 +176,7 @@ func (c *Client) partTexts(scope string, part model.KeyPart, value KeyValue) ([]
 		return c.derivedTexts(scope, part, value.Inputs)
 	}
 	return nil, helpers.NewErrorDetailsWithStatus("invalid_key",
-		fmt.Sprintf("key part %q takes a value, or inputs where it is a to_wallet entry with an hkdf or hmac opening", part.Path), http.StatusBadRequest)
+		fmt.Sprintf("key part %s takes a value, or inputs where it is a to_wallet entry with an hkdf or hmac opening", part.Path), http.StatusBadRequest)
 }
 
 // derivedTexts derives a part's commitment from the identifiers with each
@@ -185,9 +186,9 @@ func (c *Client) derivedTexts(scope string, part model.KeyPart, inputs map[strin
 	toWallet := entryLike(meta.AuxiliaryDataSupported().ToWallet,
 		openid4vci.AuxiliaryDataEntry{Type: openid4vci.AuxiliaryDataTypeHashCommitment, Path: part.Path})
 	if toWallet == nil {
-		return nil, fmt.Errorf("scope %q: key part %q is no to_wallet entry", scope, part.Path)
+		return nil, fmt.Errorf("scope %q: key part %s is no to_wallet entry", scope, part.Path)
 	}
-	carrier, err := commitmentCarrierOf(meta)
+	carrier, err := commitmentCarrierOf(meta.Format)
 	if err != nil {
 		return nil, err
 	}
@@ -207,28 +208,47 @@ func (c *Client) derivedTexts(scope string, part model.KeyPart, inputs map[strin
 	}
 	if len(texts) == 0 {
 		return nil, helpers.NewErrorDetailsWithStatus("invalid_key",
-			fmt.Sprintf("no hkdf or hmac opening of key part %q reads exactly the claims %q", part.Path, slices.Sorted(maps.Keys(inputs))), http.StatusBadRequest)
+			fmt.Sprintf("no hkdf or hmac opening of key part %s reads exactly the claims %q", part.Path, slices.Sorted(maps.Keys(inputs))), http.StatusBadRequest)
 	}
 	return texts, nil
 }
 
 // openingValues returns the values of an opening's input claims, in their
 // order, and whether inputs names exactly those claims.
-func openingValues(claims []string, inputs map[string]string) ([]string, bool) {
+func openingValues(claims []claimpath.Ref, inputs map[string]string) ([]string, bool) {
+	names := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		names = append(names, inputName(claim))
+	}
 	for claim := range inputs {
-		if !slices.Contains(claims, claim) {
+		if !slices.Contains(names, claim) {
 			return nil, false
 		}
 	}
-	values := make([]string, 0, len(claims))
-	for _, claim := range claims {
-		value, named := inputs[claim]
+	values := make([]string, 0, len(names))
+	for _, name := range names {
+		value, named := inputs[name]
 		if !named {
 			return nil, false
 		}
 		values = append(values, value)
 	}
 	return values, true
+}
+
+// inputName is how an opening input is named in a reset request: the dotted
+// name it was configured with, a single key as that key, and anything else
+// as the rendering of its claims path pointer. The operator reads the name
+// off the form and sends it back, so the two have to agree, and a plain
+// claim has to stay the plain name it was before claims path pointers.
+func inputName(claim claimpath.Ref) string {
+	if dotted, ok := claim.Dotted(); ok {
+		return dotted
+	}
+	if key, ok := claim.Path.Name(); ok && claim.Path.Len() == 1 {
+		return key
+	}
+	return claim.String()
 }
 
 // derivedText is the commitment text an hkdf or hmac opening derives from
@@ -266,8 +286,8 @@ func combinations(candidates [][]string) [][]string {
 // ResettableEntry is a unique entry whose commitments an operator can
 // reset.
 type ResettableEntry struct {
-	Scope string   `json:"scope"`
-	Path  []string `json:"path"`
+	Scope string            `json:"scope"`
+	Path  claimpath.Pointer `json:"path"`
 	// Label names the credential and the entry.
 	Label string              `json:"label"`
 	Key   []ResettableKeyPart `json:"key"`
@@ -275,7 +295,7 @@ type ResettableEntry struct {
 
 // ResettableKeyPart is a key part as the reset form asks for it.
 type ResettableKeyPart struct {
-	Path []string `json:"path"`
+	Path claimpath.Pointer `json:"path"`
 	// Label names a part the operator enters as the credential carries it.
 	Label string `json:"label,omitempty"`
 	// Inputs lists the identifiers a part derived with hkdf or hmac takes
@@ -327,10 +347,11 @@ func resettableKeyPart(meta *model.CredentialMetadata, part model.KeyPart) Reset
 }
 
 // resettableInputs lists each claim once, in the order of claims.
-func resettableInputs(claims []string) []ResettableInput {
+func resettableInputs(claims []claimpath.Ref) []ResettableInput {
 	inputs := make([]ResettableInput, 0, len(claims))
 	for _, claim := range claims {
-		input := ResettableInput{Claim: claim, Label: humanize(claim)}
+		name := inputName(claim)
+		input := ResettableInput{Claim: name, Label: humanize(name)}
 		if !slices.Contains(inputs, input) {
 			inputs = append(inputs, input)
 		}
@@ -362,10 +383,12 @@ func credentialName(meta *model.CredentialMetadata, scope string) string {
 
 // claimName is the display label the type metadata gives the claim at
 // path, or its last segment as words.
-func claimName(meta *model.CredentialMetadata, path []string) string {
-	if meta != nil && meta.MDDL != nil && len(path) == 2 {
-		if label := meta.MDDL.Claims[path[0]][path[1]].Label(); label != "" {
-			return label
+func claimName(meta *model.CredentialMetadata, path claimpath.Pointer) string {
+	if meta != nil && meta.MDDL != nil {
+		if namespace, element, err := path.MDoc(); err == nil {
+			if label := meta.MDDL.Claims[namespace][element].Label(); label != "" {
+				return label
+			}
 		}
 	}
 	if meta != nil {
@@ -373,7 +396,10 @@ func claimName(meta *model.CredentialMetadata, path []string) string {
 			return claim.Display[0].Label
 		}
 	}
-	return humanize(path[len(path)-1])
+	if name, ok := path.Name(); ok {
+		return humanize(name)
+	}
+	return path.String()
 }
 
 // humanize writes a claim name as words: issuing_country reads "Issuing
