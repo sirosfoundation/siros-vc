@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/sdjwtvc"
 )
@@ -79,7 +82,7 @@ func (c *Client) verifyCircuitZkScope(
 
 	// Shape, and binding to what THIS request offered. Nothing here
 	// is a verified fact yet; a pseudonym is the holder's claim.
-	presentations, err := openid4vp.ValidateZkpReqResponse(raw, c.circuitZkRequestFor(query))
+	presentations, err := openid4vp.ValidateZkpReqResponse(raw, c.circuitZkRequestFor(authCtx, query))
 	if err != nil {
 		return nil, c.zkpReqError(scope, "zkp_req presentation refused", err, "query_id", query.ID)
 	}
@@ -159,7 +162,12 @@ func (c *Client) verifyCircuitZkScope(
 		c.log.Info("zkp_req proof verified", "scope", scope,
 			"system_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey))
 
-		credentials = append(credentials, circuitZkCredential(scope, presentation, verified))
+		credential, err := circuitZkCredential(scope, presentation, verified)
+		if err != nil {
+			return nil, c.zkpReqError(scope, "the zkp_req request names a handle this verifier publishes itself", err,
+				"system_id", presentation.SystemID)
+		}
+		credentials = append(credentials, credential)
 	}
 
 	c.log.Info("zkp_req presentation verified", "scope", scope,
@@ -214,18 +222,48 @@ func checkCircuitZkResponseMode(channel circuitZkChannel, authCtx *cache.Authori
 //
 // base64url because a pseudonym is 32 opaque bytes and every other
 // binary value we publish is spelled that way.
-func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) sdjwtvc.CredentialCache {
+//
+// Refused rather than rendered when a handle is one of the names this
+// function writes for itself. The handles are the verifier's own
+// configuration, so this is an operator's mistake and not a wallet's -
+// but writing the results after the metadata let a handle named
+// circuit_id publish `circuit_id: true` and a pseudonym named
+// proof_system replace the proof system with 32 bytes of pseudonym,
+// and every consumer downstream reads those two to decide what it is
+// looking at. Config load refuses the same thing by name, so this is
+// the second of two doors rather than the only one; dropping the
+// colliding result instead would publish a credential missing a result
+// the request asked for, with nothing saying so.
+func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) (sdjwtvc.CredentialCache, error) {
+	for _, handle := range slices.Sorted(maps.Keys(verified)) {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
+	for _, handle := range presentation.Satisfied {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
 	claims := map[string]any{
-		// system_id alone. A v0.4 presentation carries no proof
-		// system and no circuit id: the system is named by system_id,
-		// and the verifier's registry maps it to a proof system.
-		"system_id": presentation.SystemID,
+		nymauth.ClaimCircuitID: presentation.SystemID,
+	}
+	// circuit_id names the catalog entry the proof was made for;
+	// proof_system names the library that checks it, and they are
+	// different strings - urn:circuits:vega:nym_auth:v1 against
+	// vega-v1. Publishing the id under both names told every consumer
+	// that the proof system was the circuit, which is the one thing
+	// this claim exists to say otherwise. Omitted rather than guessed
+	// for a system id this build cannot map, since a wrong proof system
+	// is worse than a missing one.
+	if proofSystem, known := nymauth.ProofSystem(presentation.SystemID); known {
+		claims[nymauth.ClaimProofSystem] = proofSystem
 	}
 	if presentation.HasProofTime {
 		// The T the proof was checked against, as the prover spelled
 		// it. Published because a consumer comparing two pseudonyms
 		// may need to know how old each one's proof is.
-		claims["proof_time"] = presentation.ProofTimeText
+		claims[nymauth.ClaimProofTime] = presentation.ProofTimeText
 	}
 	for handle, pseudonym := range verified {
 		claims[handle] = base64.RawURLEncoding.EncodeToString(pseudonym)
@@ -237,5 +275,5 @@ func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, v
 		Scope:      scope,
 		Credential: claims,
 		Claims:     mapToDisclosers(claims),
-	}
+	}, nil
 }

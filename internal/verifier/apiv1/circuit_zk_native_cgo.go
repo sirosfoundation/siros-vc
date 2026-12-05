@@ -74,16 +74,65 @@ func (c *Client) verifyCircuitZkPresentation(
 				fmt.Sprintf("no pseudonym for handle %q", item.Return), nil)
 		}
 
+		var claimedArray [32]byte
+		if len(claimed) != len(claimedArray) {
+			// NOT a refusal, and not a truncation either.
+			//
+			// The shared validator sizes a pseudonym by the item's prf,
+			// and hashdh-bls12381g1 is 48 bytes - which this build's
+			// backend interface has nowhere to put: Verify takes and
+			// returns [32]byte. copy() would have silently compared the
+			// first 32 and ignored the rest, so a proof over a 32-byte
+			// value could be accepted for a request that asked for a
+			// different pseudonym function, and the published pseudonym
+			// would be the truncation.
+			//
+			// 5xx and unclassified, per the doctrine at the top of
+			// circuit_zk_refusal.go: the request is this verifier's own,
+			// so a prf it cannot verify is a misconfiguration here and
+			// not a bad presentation. Telling the wallet its
+			// presentation was refused would send its author hunting for
+			// a defect that is not there.
+			prf, _ := item.Params["prf"].(string)
+			return nil, fmt.Errorf(
+				"zkp_req: the %q request item asks for prf %q, whose pseudonym is %d bytes, and this build verifies %d-byte pseudonyms only",
+				item.Return, prf, len(claimed), len(claimedArray))
+		}
+
 		config, err := circuitZkConfigOf(item)
 		if err != nil {
 			return nil, err
 		}
+
+		// Checked HERE, before a backend is loaded, because of where
+		// the answer goes.
+		//
+		// Verify runs the same Check as its first act and returns its
+		// error like any other - and the branch below turns anything
+		// Verify returns into zkp_req_proof_did_not_verify, a 400 that
+		// tells the wallet its proof was rejected. But this request is
+		// assembled from THIS verifier's own session and req items: two
+		// age_check items in one query are two contributions from one
+		// function, which Check refuses, and nothing about that is the
+		// wallet's doing. Its author would be sent hunting for a defect
+		// in a proof that was never looked at.
+		//
+		// Unclassified, so it surfaces as 5xx per the doctrine at the
+		// top of circuit_zk_refusal.go: a request this verifier cannot
+		// verify against is a fault of ours. Left where the checks
+		// above it already are, so the refusals they give - a missing
+		// pseudonym, a pseudonym this build cannot hold - still name
+		// what is actually wrong rather than the first thing a
+		// half-built request trips over.
+		if err := request.Check(); err != nil {
+			return nil, fmt.Errorf("zkp_req: this verifier's own request cannot be verified against: %w", err)
+		}
+
 		backend, err := c.circuitZkVerifier(ctx, presentation.SystemID, config)
 		if err != nil {
 			return nil, err
 		}
 
-		var claimedArray [32]byte
 		copy(claimedArray[:], claimed)
 		pseudonym, err := backend.Verify(request, claimedArray, presentation.Proof)
 		if err != nil {
