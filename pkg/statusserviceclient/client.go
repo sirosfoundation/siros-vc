@@ -533,7 +533,17 @@ func requireHTTPEndpoint(name, raw string) error {
 	if u.RawQuery != "" || u.ForceQuery {
 		return fmt.Errorf("statusserviceclient: %s %q carries a query string, but it is a base URL this client appends paths to, so the query would swallow them", name, redactURL(raw))
 	}
-	if u.Fragment != "" || u.RawFragment != "" {
+	// The literal "#" too, which is why this is not just the two parsed
+	// fields. A bare trailing one - "https://as.example/v1#" - leaves
+	// Fragment and RawFragment both empty, so the two tests above pass
+	// it, and the base is then kept with the "#" still on it: appending
+	// "/token" makes "https://as.example/v1#/token", a request for "/v1"
+	// with the path this client meant to call sitting in a fragment the
+	// server never sees. The ingestion endpoints append the same way.
+	//
+	// ListIDFromURL has always held a list_url to the literal spelling
+	// for this reason; an endpoint is held to the same one.
+	if u.Fragment != "" || u.RawFragment != "" || strings.Contains(raw, "#") {
 		return fmt.Errorf("statusserviceclient: %s %q carries a fragment, but it is a base URL this client appends paths to, so the fragment would swallow them", name, redactURL(raw))
 	}
 	// A dot segment in the BASE makes the configured endpoint and the

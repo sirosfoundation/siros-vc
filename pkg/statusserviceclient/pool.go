@@ -67,6 +67,13 @@ type pool struct {
 	// LowWaterMark, to trigger an immediate refill attempt instead of
 	// waiting for the next periodic tick.
 	wake chan struct{}
+
+	// reclaimBudget and maxReclaimPerPass bound one reclaim pass, so it
+	// cannot hold the single refill worker for the whole backlog. Fields
+	// rather than constants because they are this pool's pacing, and a
+	// test that has to wait out the real ones is a test nobody runs.
+	reclaimBudget     time.Duration
+	maxReclaimPerPass int
 }
 
 // maxStaleBacklog bounds the queue above.
@@ -81,8 +88,10 @@ const maxStaleBacklog = 1024
 
 func newPool(c *Client) *pool {
 	return &pool{
-		c:    c,
-		wake: make(chan struct{}, 1),
+		c:                 c,
+		wake:              make(chan struct{}, 1),
+		reclaimBudget:     defaultReclaimBudget,
+		maxReclaimPerPass: defaultMaxReclaimPerPass,
 	}
 }
 
@@ -181,19 +190,110 @@ func (p *pool) queueStaleLocked(e Entry) {
 // trying costs. Re-queueing a failed release would turn an unreachable
 // service into unbounded growth instead.
 func (p *pool) reclaim(ctx context.Context) {
+	// Bounded, because this runs on the ONLY refill worker and refill
+	// comes after it.
+	//
+	// Every release is a PATCH that can take the whole request timeout -
+	// ten seconds by default - and the backlog holds up to
+	// maxStaleBacklog entries. Draining it whole means a pass that leaves
+	// the pool untouched for as long as that takes: fifty timed-out
+	// releases is eight minutes during which no entry is allocated, every
+	// issuance falls through to the synchronous path, and the pool it was
+	// meant to fill stays empty. A slot left reserved one pass longer
+	// costs a slot; refill starved for eight minutes costs every issuance
+	// in them.
+	//
+	// So each pass gets a budget, and what it does not reach goes back on
+	// the FRONT of the queue for the next one. Unattempted entries are
+	// re-queued; a release that was attempted and failed is still dropped
+	// on the floor, as releaseUnusable's one-shot contract says, so an
+	// unreachable service cannot grow the backlog.
+	deadline := time.Now().Add(p.reclaimBudget)
+
 	p.mu.Lock()
 	stale := p.stale
 	p.stale = nil
 	p.mu.Unlock()
 
-	for _, e := range stale {
+	for i, e := range stale {
 		if ctx.Err() != nil {
 			// Shutting down. The rest stay unreclaimed, which is the
 			// bounded restart loss the package comment already describes.
 			return
 		}
+		if i >= p.maxReclaimPerPass || (i > 0 && time.Now().After(deadline)) {
+			p.requeueStale(stale[i:])
+			return
+		}
 		p.c.releaseUnusable(ctx, e)
 	}
+}
+
+// defaultReclaimBudget is how long one reclaim pass may spend before handing the
+// worker back to refill.
+//
+// About a third of the default refill interval: long enough to clear an
+// ordinary backlog in one pass, short enough that a pathological one still
+// leaves most of the interval for allocation. It is checked AFTER the
+// first release rather than before it, so a pass always makes progress
+// even when a single release overruns the whole budget - otherwise one
+// slow service would park the queue for ever.
+const defaultReclaimBudget = 10 * time.Second
+
+// defaultMaxReclaimPerPass is how many entries one reclaim pass may release.
+//
+// It bounds a pass that is fast but enormous - a service failing quickly
+// rather than slowly - so the worker returns to refill instead of working
+// through a full backlog in one go.
+const defaultMaxReclaimPerPass = 32
+
+// requeueStale puts entries this pass did not reach back at the FRONT of
+// the queue, oldest first, so the next pass starts where this one stopped.
+//
+// The cap is honoured here as it is in queueStaleLocked: if releases were
+// queued while this pass ran, the oldest are the ones dropped, and they
+// are named in the log for the same reason.
+func (p *pool) requeueStale(unreached []Entry) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.stale = append(append([]Entry{}, unreached...), p.stale...)
+	for len(p.stale) > maxStaleBacklog {
+		dropped := p.stale[0]
+		p.stale = p.stale[1:]
+		p.c.log.Error(nil, "the status-entry reclaim backlog is full; dropping the oldest entry, whose slot stays reserved on the service",
+			"list_url", redactURL(dropped.ListURL), "index", dropped.Index, "backlog", maxStaleBacklog)
+	}
+}
+
+// sweepExpired moves every entry that has expired out of the pool and onto
+// the reclaim queue, and reports how many.
+//
+// Without it an expired entry still counts toward PoolSize, because only
+// take() ever removes one. After an idle spell every entry can be expired
+// and each periodic refill still finds the pool full, allocating nothing;
+// the next issuance then discovers there is nothing usable and falls
+// through to the synchronous path - during an outage, failing, after any
+// number of refill passes that could have replaced the entries and
+// reported the pool healthy instead.
+func (p *pool) sweepExpired() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	live := p.entries[:0]
+	swept := 0
+	for _, e := range p.entries {
+		if p.c.expired(e) {
+			// Queued, not dropped: the service still holds this index
+			// reserved to us, exactly as in take().
+			p.queueStaleLocked(e)
+			swept++
+			continue
+		}
+		live = append(live, e)
+	}
+	p.entries = live
+	return swept
 }
 
 // size returns the current pool size (for tests/observability).
@@ -232,7 +332,7 @@ func (p *pool) run(stopCh <-chan struct{}) {
 	ctx, cancel := contextFromStop(stopCh)
 	defer cancel()
 
-	p.refill(ctx)
+	p.pass(ctx)
 
 	ticker := time.NewTicker(p.c.cfg.RefillInterval)
 	defer ticker.Stop()
@@ -242,13 +342,25 @@ func (p *pool) run(stopCh <-chan struct{}) {
 		case <-stopCh:
 			return
 		case <-p.wake:
-			p.reclaim(ctx)
-			p.refill(ctx)
+			p.pass(ctx)
 		case <-ticker.C:
-			p.reclaim(ctx)
-			p.refill(ctx)
+			p.pass(ctx)
 		}
 	}
+}
+
+// pass is one cycle of the refill loop: drop what has expired, reclaim
+// what the budget allows, then top the pool back up.
+//
+// Sweeping first is what makes the deficit refill works from a count of
+// USABLE entries, and it also puts anything that expired while the pool
+// sat idle in front of this pass's reclaim rather than the next one's.
+func (p *pool) pass(ctx context.Context) {
+	if swept := p.sweepExpired(); swept > 0 {
+		p.c.log.Debug("swept expired status entries out of the pool", "entries", swept)
+	}
+	p.reclaim(ctx)
+	p.refill(ctx)
 }
 
 // refill allocates entries until the pool reaches PoolSize or ctx is

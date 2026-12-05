@@ -193,7 +193,7 @@ func (f *fakeStatusService) handleAllocate(w http.ResponseWriter, r *http.Reques
 
 	resp := allocateResponse{
 		ListURL: f.server.URL + "/lists/list-a",
-		Index:   idx,
+		Index:   &idx,
 		Exp:     time.Now().Add(24 * time.Hour),
 	}
 	w.Header().Set("Content-Type", "application/json")

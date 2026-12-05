@@ -176,6 +176,25 @@ func (c *Client) getToken(ctx context.Context) (string, error) {
 	return token, nil
 }
 
+// discardToken clears the cached token, but only when the cache still
+// holds the one whose request was refused.
+//
+// A 401 says the token THIS request sent is no longer good. By the time
+// it arrives another goroutine may already have fetched a fresh one - a
+// slow request and a fast refresh is all it takes - and clearing
+// unconditionally would throw that one away, sending every caller back
+// to the AS and spending the retry budget on authentication that was
+// not needed. Checking identity makes the clear idempotent and
+// self-limiting: a late 401 for a token nobody holds any more does
+// nothing.
+func (c *Client) discardToken(used string) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if c.token == used {
+		c.token = ""
+	}
+}
+
 // cachedToken returns the cached access token when it has more than
 // tokenRefreshSkew left. The lock is held only across these few lines, never
 // across a network call.
@@ -253,9 +272,17 @@ type allocateRequest struct {
 }
 
 type allocateResponse struct {
-	ListURL string    `json:"list_url"`
-	Index   uint64    `json:"index"`
-	Exp     time.Time `json:"exp"`
+	ListURL string `json:"list_url"`
+	// Index is a POINTER so an absent or null index can be told from
+	// index 0, which is a perfectly ordinary slot.
+	//
+	// Decoded into a uint64 they are the same value, and the entry
+	// would be built for slot 0 of the returned list - a slot that
+	// belongs to some other credential, which this issuance would then
+	// claim and whose status every later update would rewrite. The
+	// malformed response has to fail, and only presence tells it apart.
+	Index *uint64   `json:"index"`
+	Exp   time.Time `json:"exp"`
 }
 
 // allocateOnce performs a single (non-retried) POST /allocate call.
@@ -307,13 +334,12 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 		return Entry{}, permanent(fmt.Errorf("read allocate response (an index was probably reserved and its identity lost): %w", err))
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		// The cached token may have been rejected (e.g. the AS restarted
-		// its trust store, or the token expired right at the skew
+		// The token THIS request sent was rejected (e.g. the AS
+		// restarted its trust store, or it expired right at the skew
 		// boundary). Drop it so the next attempt fetches a fresh one
-		// instead of retrying with the same token forever.
-		c.tokenMu.Lock()
-		c.token = ""
-		c.tokenMu.Unlock()
+		// instead of retrying with the same token forever - and only
+		// it, so a token someone else has since fetched survives.
+		c.discardToken(token)
 	}
 	if err := classifyAllocateStatus(resp.StatusCode, respBody); err != nil {
 		return Entry{}, err
@@ -326,13 +352,16 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 	if ar.ListURL == "" {
 		return Entry{}, permanent(fmt.Errorf("allocate response carried no list_url"))
 	}
+	if ar.Index == nil {
+		return Entry{}, permanent(fmt.Errorf("allocate response carried no index"))
+	}
 
 	listID, err := ListIDFromURL(ar.ListURL)
 	if err != nil {
 		return Entry{}, permanent(fmt.Errorf("allocate response list_url %q: %w", redactURL(ar.ListURL), err))
 	}
 
-	return Entry{ListURL: ar.ListURL, ListID: listID, Index: ar.Index, Exp: ar.Exp}, nil
+	return Entry{ListURL: ar.ListURL, ListID: listID, Index: *ar.Index, Exp: ar.Exp}, nil
 }
 
 // ListIDFromURL extracts the list ID (the final path segment) from a
@@ -349,7 +378,12 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 func ListIDFromURL(listURL string) (string, error) {
 	u, err := url.Parse(listURL)
 	if err != nil {
-		return "", err
+		// The reason only. A *url.Error carries the WHOLE input URL,
+		// userinfo included, and this error is wrapped into refill and
+		// allocation logs where the caller has already taken the
+		// trouble to redact the same URL - so returning it intact puts
+		// the password back in the line the redaction was for.
+		return "", errors.New(urlParseReason(err))
 	}
 
 	// Absolute, with a host, over http(s): the contract is a verifier-facing
@@ -511,9 +545,7 @@ func (c *Client) setStatusOnce(ctx context.Context, listID string, idx uint64, s
 		return fmt.Errorf("read status response: %w", err)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		c.tokenMu.Lock()
-		c.token = ""
-		c.tokenMu.Unlock()
+		c.discardToken(token)
 	}
 	return classifyResourceStatus(resp.StatusCode, respBody)
 }
