@@ -397,10 +397,15 @@ func New(ctx context.Context, cfg *model.Cfg, apiv1 *apiv1.Client, tracer *trace
 	s.httpHelpers.Server.RegEndpoint(ctx, rgDatastore, http.MethodPost, "/bulk", http.StatusOK, s.endpointDatastoreBulkUpload)
 	s.httpHelpers.Server.RegEndpoint(ctx, rgDatastore, http.MethodPost, "/preauth_offer", http.StatusOK, s.endpointDatastorePreAuthOffer)
 
-	s.httpHelpers.Server.RegEndpoint(ctx, rgOAuthSession, http.MethodGet, "/user/lookup", http.StatusOK, s.endpointUserLookup)
-	s.httpHelpers.Server.RegEndpoint(ctx, rgOAuthSession, http.MethodPost, "/user/cancel", http.StatusSeeOther, s.endpointUserCancel)
-	s.httpHelpers.Server.RegEndpoint(ctx, rgOAuthSession, http.MethodGet, "/user/authentic_source/lookup", http.StatusOK, s.endpointUserAuthenticSourceLookup)
-	s.httpHelpers.Server.RegEndpoint(ctx, rgOAuthSession, http.MethodPost, "/user/authentic_source/lookup", http.StatusOK, s.endpointUserAuthenticSourceLookup)
+	// Its own group so the gate reaches these four and nothing else: the
+	// sibling endpoints on this session are navigations an identity
+	// provider sends the browser back with. See ownPageOnly.
+	rgUser := rgOAuthSession.Group("/user")
+	rgUser.Use(s.ownPageOnly())
+	s.httpHelpers.Server.RegEndpoint(ctx, rgUser, http.MethodGet, "/lookup", http.StatusOK, s.endpointUserLookup)
+	s.httpHelpers.Server.RegEndpoint(ctx, rgUser, http.MethodPost, "/cancel", http.StatusSeeOther, s.endpointUserCancel)
+	s.httpHelpers.Server.RegEndpoint(ctx, rgUser, http.MethodGet, "/authentic_source/lookup", http.StatusOK, s.endpointUserAuthenticSourceLookup)
+	s.httpHelpers.Server.RegEndpoint(ctx, rgUser, http.MethodPost, "/authentic_source/lookup", http.StatusOK, s.endpointUserAuthenticSourceLookup)
 
 	// verification endpoints
 	rgVerification := rgRoot.Group("/verification")

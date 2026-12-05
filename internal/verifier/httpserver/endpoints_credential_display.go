@@ -3,11 +3,10 @@ package httpserver
 import (
 	"context"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/SUNET/vc/internal/verifier/apiv1"
 	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/SUNET/vc/pkg/httphelpers"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -47,7 +46,7 @@ func (s *Service) endpointSessionPreference(ctx context.Context, c *gin.Context)
 		// Refused rather than quietly ignored: a caller that reaches this
 		// without a session_id is either the hostile case or a first-party
 		// page that must start sending one, and both want to be told.
-		if !sameOriginWrite(c, s.cfg.Verifier.PublicURL) {
+		if !httphelpers.SameOriginWrite(c, s.cfg.Verifier.PublicURL) {
 			err := helpers.NewErrorDetailsWithStatus("cross_origin_session_preference",
 				"a session preference without session_id is taken from this verifier's session cookie, which is only done for a request from its own page",
 				http.StatusForbidden)
@@ -146,56 +145,4 @@ func (s *Service) endpointConfirmCredentialDisplay(ctx context.Context, c *gin.C
 
 	// Return redirect URI for the client to use
 	return response, nil
-}
-
-// sameOriginWrite reports whether this request demonstrably came from a
-// page this verifier serves.
-//
-// It exists for writes that read their subject from the session COOKIE,
-// which a browser attaches by itself: without a same-origin signal such a
-// write is performed on whatever session the victim happens to hold, at
-// the choosing of whatever page sent the request. SameSite would normally
-// stop that, but api_server.session_cookie.same_site may be "none" -
-// embedding the flow in another origin's page is the reason the key
-// exists - and then it stops nothing.
-//
-// Fetch Metadata first, because it is the one signal a page cannot forge
-// and every browser since 2020 sends:
-//
-//   - "same-origin" is this verifier's own page;
-//   - "none" is a user-initiated load with no initiating page at all - a
-//     typed URL or a bookmark - which no other site caused;
-//   - "cross-site" and "same-site" are another origin, including a
-//     sibling subdomain, which a cookie with a Domain attribute reaches.
-//
-// Origin is the fallback for a client that sends no Fetch Metadata. A
-// request carrying neither cannot be shown to be same-origin, so it is
-// not: the alternative is to treat the absence of a header as permission,
-// which is what an attacker would arrange if they could.
-func sameOriginWrite(c *gin.Context, publicURL string) bool {
-	switch c.GetHeader("Sec-Fetch-Site") {
-	case "same-origin", "none":
-		return true
-	case "":
-		// No Fetch Metadata; fall through to Origin.
-	default:
-		return false
-	}
-
-	origin := c.GetHeader("Origin")
-	if origin == "" || publicURL == "" {
-		return false
-	}
-	own, err := url.Parse(publicURL)
-	if err != nil {
-		return false
-	}
-	sent, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	// Scheme and host, which is all an origin is. Compared case-insensitively
-	// on the scheme and host, as RFC 6454 serialises them in lower case but a
-	// configured public_url need not be written that way.
-	return strings.EqualFold(sent.Scheme, own.Scheme) && strings.EqualFold(sent.Host, own.Host)
 }

@@ -75,55 +75,6 @@ func newSessionPreferenceEngine(t *testing.T) (*gin.Engine, *sessionPreferenceAP
 	return engine, api
 }
 
-// sameOriginWrite is what stands between a cookie-backed write and a page
-// on another origin, once the session cookie is widened to SameSite=None.
-func TestSameOriginWriteTrustsOnlyThisVerifiersOwnPage(t *testing.T) {
-	const publicURL = "https://verifier.example"
-
-	for name, tc := range map[string]struct {
-		secFetchSite string
-		origin       string
-		want         bool
-	}{
-		// Fetch Metadata, which a page cannot forge.
-		"the verifier's own page":       {secFetchSite: "same-origin", want: true},
-		"a typed URL with no initiator": {secFetchSite: "none", want: true},
-		"a page on another site":        {secFetchSite: "cross-site", want: false},
-		"a sibling subdomain":           {secFetchSite: "same-site", want: false},
-		"another site claiming our own": {secFetchSite: "cross-site", origin: publicURL, want: false},
-
-		// No Fetch Metadata: Origin decides.
-		"no metadata, our own origin":   {origin: publicURL, want: true},
-		"no metadata, our origin cased": {origin: "https://VERIFIER.example", want: true},
-		"no metadata, another origin":   {origin: "https://evil.example", want: false},
-		"no metadata, another scheme":   {origin: "http://verifier.example", want: false},
-		"no metadata, another port":     {origin: "https://verifier.example:8443", want: false},
-
-		// Neither header establishes anything, so it establishes nothing.
-		"neither header": {want: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/verification/session-preference", strings.NewReader(""))
-			if tc.secFetchSite != "" {
-				c.Request.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
-			}
-			if tc.origin != "" {
-				c.Request.Header.Set("Origin", tc.origin)
-			}
-
-			assert.Equal(t, tc.want, sameOriginWrite(c, publicURL))
-		})
-	}
-
-	// With no public_url configured there is nothing to compare an Origin
-	// against, so only Fetch Metadata can answer.
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-	c.Request.Header.Set("Origin", publicURL)
-	assert.False(t, sameOriginWrite(c, ""))
-}
-
 // A cross-site form post must not have a session preference applied from
 // the victim's cookie.
 //
