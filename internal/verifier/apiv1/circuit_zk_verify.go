@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/nymauth/verifier"
 	"github.com/SUNET/vc/pkg/openid4vp"
 )
@@ -108,16 +110,28 @@ func (c *Client) circuitZkTolerance() (skew, maxAge time.Duration) {
 }
 
 // circuitZkRequestFor builds the response-side request from the
-// verifier's own DCQL query and its own offered formats.
+// verifier's own DCQL query and the system ids this session offered.
 //
-// The offered circuit ids and proof systems come from
-// verifier.preferred_vp_formats.circuit_zk - the verifier's
-// configuration - and not from anything in the response. A request
-// that offered neither list offered nothing, and
+// The offered circuit ids and proof systems come from the verifier's
+// own side of the exchange and never from anything in the response. A
+// session that offered neither list offered nothing, and
 // ValidateCircuitZkResponse then refuses every response, which is the
 // intended reading: a circuit this verifier never named is not one it
 // can decide it trusts after seeing a proof from it.
-func (c *Client) circuitZkRequestFor(query openid4vp.CredentialQuery) openid4vp.ZkpReqRequest {
+//
+// From the SESSION where it recorded what it offered, and from
+// verifier.preferred_vp_formats.zkp_req only when it did not. The
+// configuration is what the node holds NOW; a presentation answers
+// what the request object said THEN. On a rolling deployment those
+// differ, and reading the live config would refuse a wallet that
+// proved with exactly the circuit it was offered - reported as a
+// wallet problem, by the node that changed its mind.
+//
+// The fallback is not a safety valve but a migration: a session opened
+// before the field existed has nothing recorded, and the behaviour it
+// had is the behaviour it keeps. See
+// AuthorizationContext.OfferedZkpReqSystemIDs.
+func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query openid4vp.CredentialQuery) openid4vp.ZkpReqRequest {
 	request := openid4vp.ZkpReqRequest{
 		QueryID:  query.ID,
 		Items:    query.Req,
@@ -127,10 +141,114 @@ func (c *Client) circuitZkRequestFor(query openid4vp.CredentialQuery) openid4vp.
 		// MSO validity period.
 		SourceFormat: query.Meta.SourceFormat,
 	}
-	if formats := c.cfg.Verifier.PreferredVPFormats; formats != nil && formats.ZkpReq != nil {
-		request.OfferedSystemIDs = formats.ZkpReq.SystemIDValues
+	if authCtx != nil && authCtx.OfferedZkpReqSystemIDs != nil {
+		request.OfferedSystemIDs = offeredZkpReqIntersection(
+			authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems, request.SourceFormat)
+		return request
 	}
+	request.OfferedSystemIDs = offeredZkpReqIntersection(
+		c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems(), request.SourceFormat)
 	return request
+}
+
+// offeredZkpReqIntersection is the system ids a response may actually
+// name: those the offer listed whose proof system the offer also
+// listed, and whose circuits prove over the attestation format this
+// request asked for.
+//
+// Two filters are advertised, system_id_values and
+// proof_system_values, and a presentation has to satisfy both. Only
+// the first was ever enforced, so an offer of
+// `proof_system_values: []` - which permits no proof system at all -
+// accepted any proof whose system id was listed.
+//
+// meta.source_format is the third. It reached the response side only as
+// "is proof_time required", and never restricted which circuit could
+// answer - so a request for source_format bbs_cd was satisfied by an
+// mdoc proof that carried a proof_time, and the verifier published a
+// proof over an attestation format it had not asked for. The attestation
+// a proof is made over is the request's statement, like the rest of
+// meta, so it belongs in the same place the other two offers are made
+// to mean something.
+//
+// Intersecting here rather than at the membership check keeps the
+// check itself a single statement about one list, and keeps what was
+// ADVERTISED recorded separately on the session from what it comes to
+// mean, so a refusal can still be explained from the stored context.
+//
+// A nil proofSystems is an offer that named no proof-system filter,
+// which filters nothing - not an offer of none. An empty non-nil one
+// is an offer of none, and leaves nothing. An empty sourceFormat is a
+// request that constrained no attestation format, which filters
+// nothing in the same way; it cannot come from a response, since
+// meta is the verifier's own. A system id this build cannot map
+// cannot be shown to satisfy either filter, so it does not survive one.
+func offeredZkpReqIntersection(systemIDs, proofSystems []string, sourceFormat string) []string {
+	if proofSystems == nil && sourceFormat == "" {
+		return systemIDs
+	}
+	offered := make([]string, 0, len(systemIDs))
+	for _, systemID := range systemIDs {
+		proofSystem, known := nymauth.ProofSystem(systemID)
+		if !known {
+			continue
+		}
+		if proofSystems != nil && !slices.Contains(proofSystems, proofSystem) {
+			continue
+		}
+		if sourceFormat != "" {
+			format, mapped := nymauth.SourceFormat(systemID)
+			if !mapped || format != sourceFormat {
+				continue
+			}
+		}
+		offered = append(offered, systemID)
+	}
+	return offered
+}
+
+// offeredZkpReqSystemIDs is the zkp_req system id list this node's
+// configuration offers, recorded on a session when its request object is
+// built so that verification can read it back unchanged.
+//
+// Never nil, which is the point: a session being opened now records
+// what it offered even when that is nothing, and nil is left to mean
+// one thing only - a session opened before the field existed, which
+// falls back to the configuration.
+//
+// Returning nil for an unconfigured node made those two cases the same
+// string of bytes on a stored context. A session that offered nothing
+// then read back as a pre-migration session, and a replica that had
+// since been configured with a system would verify against its own
+// configuration a presentation this session never offered - the exact
+// failure the field exists to prevent, reachable without any wallet
+// doing anything unusual.
+func (c *Client) offeredZkpReqSystemIDs() []string {
+	formats := c.cfg.Verifier.PreferredVPFormats
+	if formats == nil || formats.ZkpReq == nil {
+		return []string{}
+	}
+	if formats.ZkpReq.SystemIDValues == nil {
+		return []string{}
+	}
+	return formats.ZkpReq.SystemIDValues
+}
+
+// offeredZkpReqProofSystems is the zkp_req proof-system list this
+// node's configuration offers, recorded on a session beside the system
+// ids for the same reason.
+//
+// nil when the configuration names no proof-system filter, which is
+// what "filter by system id alone" has to look like, and is why this
+// one keeps the nil that offeredZkpReqSystemIDs no longer returns: an
+// absent filter and an empty one are opposite instructions, and only
+// an absent one may be read as permissive.
+func (c *Client) offeredZkpReqProofSystems() []string {
+	formats := c.cfg.Verifier.PreferredVPFormats
+	if formats == nil || formats.ZkpReq == nil {
+		return nil
+	}
+	return formats.ZkpReq.ProofSystemValues
 }
 
 // circuitZkRawToken returns the whole vp_token ENVELOPE, as it

@@ -81,24 +81,24 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 
 	if c.cfg.Verifier.Outbound.OIDCProvider == nil {
 		c.log.Error(nil, "OIDC Provider not configured")
-		return nil, ErrServerError
+		return nil, fmt.Errorf("%w: %w", ErrServerError, ErrUntrustedRedirect)
 	}
 
 	// Validate client (includes static clients from config)
 	client, isStaticClient, err := c.getClientByID(ctx, req.ClientID)
 	if err != nil {
 		c.log.Error(err, "Failed to get client")
-		return nil, ErrServerError
+		return nil, fmt.Errorf("%w: %w", ErrServerError, ErrUntrustedRedirect)
 	}
 	if client == nil {
 		c.log.Info("Client not found", "client_id", req.ClientID)
-		return nil, ErrInvalidClient
+		return nil, fmt.Errorf("%w: %w", ErrInvalidClient, ErrUntrustedRedirect)
 	}
 
 	// Validate redirect URI
 	if !c.matchRedirectURI(client.RedirectURIs, req.RedirectURI) {
 		c.log.Info("Invalid redirect URI", "redirect_uri", req.RedirectURI, "allowed_redirect_uris", client.RedirectURIs, "client_id", req.ClientID)
-		return nil, ErrInvalidRequest
+		return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrUntrustedRedirect)
 	}
 
 	// Validate response type
@@ -175,6 +175,11 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// VerificationDirectPost needs this to find a scope's response. Empty
 		// for a query built from credential_metadata, where the two agree.
 		ScopeQueryIDs: c.ScopeQueryIDs(ctx, dcqlQuery, requestedScopes),
+		// What this session's request object will offer, pinned at the
+		// start so the response is checked against it and not against a
+		// later config - see circuitZkRequestFor.
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
 	}
 
 	// Save session

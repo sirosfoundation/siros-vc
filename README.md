@@ -1,10 +1,31 @@
-# VC
+# siros-vc
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/SUNET/vc.svg)](https://pkg.go.dev/github.com/SUNET/vc)
+<div align="center">
 
-A Go-based microservices backend for issuing and verifying digital credentials, originally created within the [DC4EU](https://www.dc4eu.eu/) (Digital Credentials for Europe) project.
+[![Tests](https://github.com/sirosfoundation/siros-vc/actions/workflows/test.yaml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/test.yaml)
+[![CodeQL](https://github.com/sirosfoundation/siros-vc/actions/workflows/codeql.yml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/codeql.yml)
+[![Security](https://github.com/sirosfoundation/siros-vc/actions/workflows/security.yml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sirosfoundation/siros-vc/badge)](https://scorecard.dev/viewer/?uri=github.com/sirosfoundation/siros-vc)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=sirosfoundation_siros-vc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=sirosfoundation_siros-vc)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/sirosfoundation/siros-vc)](https://go.dev/)
+[![GHCR](https://img.shields.io/badge/ghcr.io-sirosfoundation%2Fsiros--vc-blue)](https://github.com/orgs/sirosfoundation/packages?repo_name=siros-vc)
+[![License](https://img.shields.io/badge/License-BSD_2--Clause-orange.svg)](LICENSE.md)
 
-The platform implements the OpenID4VCI and OpenID4VP protocols to issue and verify credentials in SD-JWT VC, W3C Verifiable Credentials 2.0, and ISO/IEC 18013-5 mdoc formats.
+</div>
+
+A Go-based microservices backend for issuing and verifying digital credentials, maintained by the [SIROS Foundation](https://siros.org).
+
+The platform implements the OpenID4VCI and OpenID4VP protocols to issue and verify credentials in SD-JWT VC, W3C Verifiable Credentials 2.0, and ISO/IEC 18013-5 mdoc formats. It was originally created within the [DC4EU](https://www.dc4eu.eu/) (Digital Credentials for Europe) project as [SUNET/vc](https://github.com/SUNET/vc).
+
+## About this repository
+
+`sirosfoundation/siros-vc` is the SIROS product line. It is a standalone repository rather than a fork: it carries the history of [SUNET/vc](https://github.com/SUNET/vc) up to the point the two lines split, and develops independently from there. Issues and pull requests for the SIROS line belong here.
+
+[`sirosfoundation/vc`](https://github.com/sirosfoundation/vc) stays a fork of SUNET/vc and is where work destined for upstream is staged. Bug fixes and security fixes that apply to both lines go to [SUNET/vc](https://github.com/SUNET/vc) first.
+
+Changes merged upstream are reviewed for this repository rather than merged automatically, and arrive here as pull requests or issues.
+
+**Status.** The Go module path becomes `github.com/sirosfoundation/siros-vc`, and the first release is tagged v1.0.0, once the outstanding pull requests have landed. Until then the module path remains `github.com/SUNET/vc`.
 
 ## Quick Start
 
@@ -35,7 +56,7 @@ To stop everything: `make stop`
 
 ### Configuration
 
-The main configuration file is `config.yaml`. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details.
+The main configuration file is `config.yaml`. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details. A field that names a claim of a credential takes a claims path pointer: [docs/CLAIM_PATHS.md](docs/CLAIM_PATHS.md) lists these fields, the deprecated spellings and the `migrate_claim_paths` converter.
 
 ### Prerequisites
 
