@@ -16,6 +16,7 @@ jobs:
   sbom:
     uses: sirosfoundation/.github/.github/workflows/sbom.yml@main
     permissions:
-      contents: write
+      contents: write # attach the SBOM to a release
       packages: read
-      id-token: write
+      id-token: write # Cosign keyless signing
+      security-events: write # the reusable workflow uploads SARIF

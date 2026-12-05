@@ -19,7 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The action's default, v1.1.4, builds SSA with x/tools v0.29.0 and
+      # panics ("unexpected expr: *ast.KeyValueExpr") on this tree under the
+      # Go 1.27 toolchain, so it reports nothing at all rather than a clean
+      # scan. Pinned here until the org action's own default moves.
       - uses: sirosfoundation/.github/actions/govulncheck@main
+        with:
+          govulncheck-version: v1.10.0
 
   dependency-review:
     if: github.event_name == 'pull_request'
