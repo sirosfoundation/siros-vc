@@ -1,5 +1,18 @@
 # siros-vc
 
+<div align="center">
+
+[![Tests](https://github.com/sirosfoundation/siros-vc/actions/workflows/test.yaml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/test.yaml)
+[![CodeQL](https://github.com/sirosfoundation/siros-vc/actions/workflows/codeql.yml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/codeql.yml)
+[![Security](https://github.com/sirosfoundation/siros-vc/actions/workflows/security.yml/badge.svg)](https://github.com/sirosfoundation/siros-vc/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sirosfoundation/siros-vc/badge)](https://scorecard.dev/viewer/?uri=github.com/sirosfoundation/siros-vc)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=sirosfoundation_siros-vc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=sirosfoundation_siros-vc)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/sirosfoundation/siros-vc)](https://go.dev/)
+[![GHCR](https://img.shields.io/badge/ghcr.io-sirosfoundation%2Fsiros--vc-blue)](https://github.com/orgs/sirosfoundation/packages?repo_name=siros-vc)
+[![License](https://img.shields.io/badge/License-BSD_2--Clause-orange.svg)](LICENSE.md)
+
+</div>
+
 A Go-based microservices backend for issuing and verifying digital credentials, maintained by the [SIROS Foundation](https://siros.org).
 
 The platform implements the OpenID4VCI and OpenID4VP protocols to issue and verify credentials in SD-JWT VC, W3C Verifiable Credentials 2.0, and ISO/IEC 18013-5 mdoc formats. It was originally created within the [DC4EU](https://www.dc4eu.eu/) (Digital Credentials for Europe) project as [SUNET/vc](https://github.com/SUNET/vc).
@@ -43,7 +56,7 @@ To stop everything: `make stop`
 
 ### Configuration
 
-The main configuration file is `config.yaml`. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details.
+The main configuration file is `config.yaml`. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details. A field that names a claim of a credential takes a claims path pointer: [docs/CLAIM_PATHS.md](docs/CLAIM_PATHS.md) lists these fields, the deprecated spellings and the `migrate_claim_paths` converter.
 
 ### Prerequisites
 

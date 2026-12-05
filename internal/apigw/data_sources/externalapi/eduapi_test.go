@@ -55,7 +55,7 @@ func requestedScopes(t *testing.T, configured []string) []string {
 		ClientSecret: "secret",
 		Scopes:       configured,
 		Timeout:      5 * time.Second,
-	}, nil,
+	}, nil, (&model.Cfg{}).DocumentShape,
 		pkgcache.NewMemoryCache[map[string]*model.CompleteDocument](time.Hour),
 		pkgcache.NewMemoryCache[string](time.Hour), log)
 	require.NoError(t, err)
@@ -120,6 +120,7 @@ func fetchWithEnrollments(t *testing.T, enrollmentsStatus int, params *pkgcache.
 
 	docs := newTestDocCache()
 	src, err := NewEduAPI(context.Background(), testRemote(model.RemoteTypeEduAPI, srv.URL, "/base"), nil,
+		(&model.Cfg{}).DocumentShape,
 		docs, pkgcache.NewMemoryCache[string](time.Hour), newTestLog(t))
 	require.NoError(t, err)
 
