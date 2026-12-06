@@ -56,7 +56,10 @@ type uniqueCommitmentBackend interface {
 	rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error
 	// disownCommitment empties the kept_by of the kept row of key that
 	// holds commitment, so no rollback can take it back. It is what a keep
-	// says when it succeeds on a row another reservation made permanent.
+	// says when it has SUCCEEDED on a row another reservation made
+	// permanent, and it matches only a row that is still permanent - a row
+	// its owner has given back is releasable again, and this leaves it
+	// alone for the confirming round to find.
 	disownCommitment(ctx context.Context, key storedKey, commitment string) error
 	insertReset(ctx context.Context, row uniqueCommitmentResetRow) error
 	// resetPrevious returns the previous commitment hash the reset with
@@ -269,12 +272,47 @@ func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow
 		if err := h.backend.keepCommitments(ctx, rows, call); err != nil {
 			return h.rearm(ctx, rows, call, err)
 		}
-		kept, err := h.allKept(ctx, rows, call)
-		if kept && err == nil {
-			return nil
-		}
+		kept, disown, err := h.allKept(ctx, rows, call)
 		if err != nil {
 			return h.rearm(ctx, rows, call, err)
+		}
+		if !kept {
+			continue
+		}
+		if len(disown) == 0 {
+			return nil
+		}
+		// Rows another reservation made permanent, which this call is
+		// now committed to issuing against. They are disowned HERE and
+		// not where they were read, because a keep that disowns as it
+		// goes and then fails leaves them owned by nobody: neither its
+		// own rollback nor the owner's could remove them, and a
+		// commitment stayed permanent with no credential ever issued
+		// against it.
+		for _, row := range disown {
+			if err := h.backend.disownCommitment(ctx, row.key(), row.Commitment); err != nil {
+				return h.rearm(ctx, rows, call, err)
+			}
+		}
+		// And confirmed again, because the owner may have given a row
+		// back between the read that saw it kept and the disown: the
+		// disown then matched nothing, and counting the round as kept
+		// would issue a credential against a row the owner is about to
+		// release - leaving the key free to take a different commitment
+		// with no reset. A row the owner gave back is releasable again,
+		// so this round sees it and takes it in the next one.
+		//
+		// What is left is a failure AFTER a disown in this round: those
+		// rows are permanent and owned by nobody, and stay until a
+		// reset. That is the same bounded loss as the crash window
+		// rearm describes, and it leaves the key pinned to a commitment
+		// the holder can still present rather than blocked.
+		kept, disown, err = h.allKept(ctx, rows, call)
+		if err != nil {
+			return h.rearm(ctx, rows, call, err)
+		}
+		if kept && len(disown) == 0 {
+			return nil
 		}
 	}
 	return h.rearm(ctx, rows, call, errAcceptRounds)
@@ -326,40 +364,48 @@ func (h *UniqueCommitments) rearm(ctx context.Context, rows []uniqueCommitmentRo
 	return reason
 }
 
-// allKept reports whether each key holds its row with an empty releasable_by.
+// allKept reports whether each key holds its row with an empty
+// releasable_by, and which of those rows some OTHER call made permanent.
 // It stores again a row that was removed.
 //
-// A row that is kept but that some OTHER call made permanent is disowned
-// before it counts as kept. This call is about to issue a credential
-// against it, and the call that made it permanent may still fail
-// afterwards and roll back - which would delete the record of a credential
-// that was issued, and let the key take a different commitment with no
-// operator reset. Clearing kept_by leaves the row permanent and owned by
-// nobody, so neither call can take it back; a row this call made permanent
-// itself stays its own, because that one it may still give back.
-func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitmentRow, call string) (bool, error) {
+// A row another call made permanent has to be disowned before this call
+// may rely on it: this call is about to issue a credential against it, and
+// the call that made it permanent may still fail afterwards and roll back
+// - which would delete the record of a credential that was issued, and let
+// the key take a different commitment with no operator reset. Clearing
+// kept_by leaves the row permanent and owned by nobody, so neither call
+// can take it back; a row this call made permanent itself stays its own,
+// because that one it may still give back.
+//
+// Reported rather than done here. Disowning as the rows are read makes a
+// keep that fails LATER in the same round leave those rows owned by
+// nobody: this call's rollback cannot remove them, because they were never
+// its own, and the owner's cannot either, because its kept_by is gone. The
+// commitment then stays permanent with no credential issued against it.
+// keep disowns once the whole round has been confirmed, and confirms
+// again after.
+func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitmentRow, call string) (bool, []uniqueCommitmentRow, error) {
 	kept := true
+	var disown []uniqueCommitmentRow
 	for i, row := range rows {
 		stored, err := h.backend.record(ctx, row.key())
 		switch {
 		case errors.Is(err, ErrNoDocuments):
 			if err := h.acceptRow(ctx, row, i); err != nil {
-				return false, err
+				return false, nil, err
 			}
 			kept = false
 		case err != nil:
-			return false, err
+			return false, nil, err
 		case stored.Commitment != row.Commitment:
-			return false, &UniqueCommitmentConflict{Index: i}
+			return false, nil, &UniqueCommitmentConflict{Index: i}
 		case stored.ReleasableBy != "":
 			kept = false
 		case stored.KeptBy != "" && stored.KeptBy != call:
-			if err := h.backend.disownCommitment(ctx, row.key(), row.Commitment); err != nil {
-				return false, err
-			}
+			disown = append(disown, row)
 		}
 	}
-	return kept, nil
+	return kept, disown, nil
 }
 
 // release removes the rows of rows' keys that call stored and may still

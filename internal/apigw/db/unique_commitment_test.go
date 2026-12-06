@@ -322,6 +322,83 @@ func testAFailedKeepLeavesNothingBehind(
 			"and the key must still refuse a different commitment")
 	})
 
+	t.Run("a keep that fails does not strand the row another reservation kept", func(t *testing.T) {
+		// Two keys. The first holds a row another reservation made
+		// permanent and still owns; the second fails this call's
+		// confirming read. Disowning as the rows were READ left the
+		// first owned by nobody - this call could not remove it,
+		// because it was never its own, and its owner could not either,
+		// because its kept_by was gone - so the commitment stayed
+		// permanent with no credential ever issued against it, and the
+		// key refused every other commitment until an operator reset it.
+		shared, other := keyOf("stranded shared"), keyOf("stranded other")
+
+		holder := &UniqueCommitments{Service: store.Service, backend: &keptThenUnreadable{uniqueCommitmentBackend: store.backend}}
+		held, err := holder.Reserve(ctx, []UniqueCommitment{{shared, first}}, now)
+		require.NoError(t, err)
+
+		otherKey, err := storedKeyOf(other)
+		require.NoError(t, err)
+		holder.backend.(*keptThenUnreadable).between = func() {
+			// The shared row is permanent and the holder's own. A
+			// second reservation names it beside a key whose
+			// confirming read then fails.
+			failing := &UniqueCommitments{Service: store.Service, backend: &unreadableKeyAfterKeep{
+				uniqueCommitmentBackend: store.backend, key: otherKey,
+			}}
+			assert.ErrorIs(t, reserveAndKeep(ctx, failing, []UniqueCommitment{{shared, first}, {other, first}}, now), errRecordUnreadable)
+		}
+		require.ErrorIs(t, held.Keep(ctx), errRecordUnreadable, "the holder's keep must fail too")
+
+		// Neither reservation issued anything, so neither key may hold a
+		// commitment.
+		_, findErr := store.Find(ctx, shared)
+		assert.ErrorIs(t, findErr, ErrNoDocuments, "a commitment no credential was issued against stayed permanent")
+		_, findErr = store.Find(ctx, other)
+		assert.ErrorIs(t, findErr, ErrNoDocuments)
+		assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{shared, second}}, now),
+			"and the key must be free to take another commitment with no reset")
+	})
+
+	t.Run("a keep must not rely on a row its owner took back before the disown", func(t *testing.T) {
+		// The owner of a permanent row may still give it back. A call
+		// that read the row as kept, and then disowned it after the
+		// owner had already taken it back, disowned nothing - and
+		// counted the round as kept anyway, issuing a credential
+		// against a row that was no longer there. The key was then free
+		// to take a different commitment with no reset: the fail-open
+		// this store exists to prevent.
+		key := keyOf("taken back before the disown")
+		storedK, err := storedKeyOf(key)
+		require.NoError(t, err)
+
+		holder := &UniqueCommitments{Service: store.Service, backend: &keptThenUnreadable{uniqueCommitmentBackend: store.backend}}
+		held, err := holder.Reserve(ctx, []UniqueCommitment{{key, first}}, now)
+		require.NoError(t, err)
+
+		issuer := &UniqueCommitments{Service: store.Service, backend: &takenBackBeforeDisown{
+			uniqueCommitmentBackend: store.backend,
+			before: func() {
+				// What the owner's rollback leaves behind, done
+				// directly because the owner is held inside its own
+				// keep while this runs.
+				_, err := store.backend.deleteCommitment(ctx, storedK, base64.RawURLEncoding.EncodeToString(first))
+				assert.NoError(t, err)
+			},
+		}}
+		holder.backend.(*keptThenUnreadable).between = func() {
+			assert.NoError(t, reserveAndKeep(ctx, issuer, []UniqueCommitment{{key, first}}, now),
+				"the second reservation must still end up holding a row of its own")
+		}
+		require.ErrorIs(t, held.Keep(ctx), errRecordUnreadable)
+
+		_, findErr := store.Find(ctx, key)
+		require.NoError(t, findErr, "the commitment the second reservation issued against must be on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
+			"and the key must still refuse a different commitment")
+	})
+
 	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
 		key := keyOf("reset mid-keep")
 		reset := func() {
@@ -497,4 +574,44 @@ func TestSQLUniqueCommitmentColl_MariaDB(t *testing.T) {
 	sqlDB, dialect := sqltest.StartMariaDB(t)
 
 	testUniqueCommitmentStoreContract(t, NewSQLUniqueCommitmentColl(newTestService(t), sqlDB, dialect))
+}
+
+// unreadableKeyAfterKeep fails the confirming read of ONE key once this
+// call's keep has claimed its rows, so a keep can fail on a second key
+// while a first key holds a row another reservation made permanent.
+type unreadableKeyAfterKeep struct {
+	uniqueCommitmentBackend
+	key  storedKey
+	kept bool
+}
+
+func (b *unreadableKeyAfterKeep) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows, call); err != nil {
+		return err
+	}
+	b.kept = true
+	return nil
+}
+
+func (b *unreadableKeyAfterKeep) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
+	if b.kept && key == b.key {
+		return uniqueCommitmentRow{}, errRecordUnreadable
+	}
+	return b.uniqueCommitmentBackend.record(ctx, key)
+}
+
+// takenBackBeforeDisown runs before once, immediately before the first
+// disown: that is the moment the owner of a permanent row can still have
+// taken it back.
+type takenBackBeforeDisown struct {
+	uniqueCommitmentBackend
+	before func()
+}
+
+func (b *takenBackBeforeDisown) disownCommitment(ctx context.Context, key storedKey, commitment string) error {
+	if before := b.before; before != nil {
+		b.before = nil
+		before()
+	}
+	return b.uniqueCommitmentBackend.disownCommitment(ctx, key, commitment)
 }
