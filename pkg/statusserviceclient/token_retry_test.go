@@ -7,8 +7,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1124,5 +1126,69 @@ func TestAnEndpointNeedsAHostAndNotJustAPort(t *testing.T) {
 		if err := requireHTTPEndpoint("ingestion_url", raw); err != nil {
 			t.Errorf("%q must be accepted: %v", raw, err)
 		}
+	}
+}
+
+// A published status list URL has to name a host.
+//
+// ListIDFromURL checked Host, which is ":8080" for "http://:8080/..." and
+// so non-empty. The value becomes the credential's
+// status.status_list.uri, kept by every holder and fetched by every
+// verifier, so accepting one mints a reference nobody can resolve.
+func TestAListURLNeedsAHostAndNotJustAPort(t *testing.T) {
+	for _, raw := range []string{"http://:8080/lists/abc", "https://:443/lists/abc"} {
+		if _, err := ListIDFromURL(raw); err == nil {
+			t.Errorf("%q was accepted as a list URL", raw)
+		}
+	}
+	if _, err := ListIDFromURL("https://status.example/lists/abc"); err != nil {
+		t.Errorf("a real list URL must be accepted: %v", err)
+	}
+}
+
+// A transport failure must not print the URL's query.
+//
+// http.Client.Do returns a *url.Error whose URL is the request's, with
+// the password stripped and everything else intact - and every error here
+// is logged or wrapped into one that is.
+func TestATransportErrorDoesNotPrintTheQuery(t *testing.T) {
+	// A port nothing listens on, so Do fails at dial.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/token?client_assertion=eyJhbGc#tok=abc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := c.do(req) //nolint:bodyclose // the request fails, so there is no body
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("a request to a closed port must fail")
+	}
+	for _, secret := range []string{"client_assertion", "eyJhbGc", "tok=abc"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the transport error names %q: %v", secret, err)
+		}
+	}
+	// And it is still a *url.Error naming where it was going, with the
+	// cause underneath for the retry classification.
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		t.Fatalf("the error is no longer a *url.Error: %v", err)
+	}
+	if !strings.Contains(uerr.URL, "/token") {
+		t.Errorf("the error must still say where it was going: %v", err)
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		t.Errorf("the cause must survive for the retry classification: %v", err)
 	}
 }

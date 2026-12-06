@@ -513,6 +513,16 @@ func (e *poolExhaustedError) Unwrap() []error { return []error{ErrPoolExhausted,
 // not land leaves the index reading VALID, which is the same as not having
 // tried - never worse.
 func (c *Client) invalidateUnusable(ctx context.Context, e Entry) {
+	// Bounded on its own, because the HTTP client may not be. New only
+	// sets a Timeout on a client it creates itself; a caller that passes
+	// one without a deadline leaves the request bounded by nothing, and
+	// this runs on the ONLY refill worker, whose context carries
+	// cancellation but no deadline. A single stalled PATCH would then
+	// hold the worker - and Close behind it - for as long as the service
+	// kept the connection open.
+	ctx, cancel := context.WithTimeout(ctx, invalidateTimeout)
+	defer cancel()
+
 	listID, err := ListIDFromURL(e.ListURL)
 	if err != nil {
 		c.log.Error(err, "cannot determine the list ID to invalidate an unusable status entry", "list_url", redactURL(e.ListURL))

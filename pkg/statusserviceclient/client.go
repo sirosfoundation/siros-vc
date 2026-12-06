@@ -225,6 +225,10 @@ const (
 	defaultTakeFallbackTimeout = 5 * time.Second
 	defaultRefillInterval      = 30 * time.Second
 	defaultHTTPTimeout         = 10 * time.Second
+	// invalidateTimeout bounds one INVALID marking. It matches the
+	// client's own default request timeout, and applies whatever the
+	// caller's http.Client does about one.
+	invalidateTimeout = defaultHTTPTimeout
 	// assertionLifetime is how long a client assertion is valid for once
 	// signed - short, per RFC 7523 guidance and to match
 	// siros-status-service's own reference client (tools/loadtest/identity.go).
@@ -482,6 +486,27 @@ func urlParseReason(err error) string {
 		return uerr.Err.Error()
 	}
 	return err.Error()
+}
+
+// do is http.Client.Do with the URL taken out of a transport error.
+//
+// Do returns a *url.Error whose URL is the request's: the password is
+// stripped and everything else, query and fragment included, is intact.
+// Every error on these paths is logged or wrapped into one that is, and
+// this package has already decided that a URL reaching a log line goes
+// through redactLocation first - a configured endpoint carrying a token
+// in its query is the operator's to write and not this client's to
+// publish.
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.http.Do(req)
+	var uerr *url.Error
+	if err != nil && errors.As(err, &uerr) {
+		// Rebuilt rather than mutated: the error is the caller's, and
+		// Err is kept so allocateDispatchIsRetryable still finds the
+		// net.DNSError or net.OpError underneath.
+		return resp, &url.Error{Op: uerr.Op, URL: redactLocation(uerr.URL), Err: uerr.Err}
+	}
+	return resp, err
 }
 
 // refuseRedirect stops the HTTP client following a redirect, because every

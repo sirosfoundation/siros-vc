@@ -417,8 +417,13 @@ func ListIDFromURL(listURL string) (string, error) {
 	// pkg/revocation's StatusListChecker, which rejects any scheme but
 	// http and https to limit SSRF surface. Accepting one here would mint
 	// credentials whose status reference that checker will not follow.
-	if u.Host == "" {
-		return "", fmt.Errorf("list URL %q is not absolute: a verifier-facing scheme and host are required", redactURL(listURL))
+	if u.Hostname() == "" {
+		// Hostname(), not Host: "http://:8080/lists/abc" has a Host of
+		// ":8080" and no host at all, and it would be PUBLISHED as the
+		// credential's status.status_list.uri - a reference no verifier
+		// can resolve, minted without complaint. The same distinction
+		// requireHTTPEndpoint makes about a configured endpoint.
+		return "", fmt.Errorf("list URL %q is not absolute: a verifier-facing scheme and host are required", redactLocation(listURL))
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("list URL %q uses scheme %q: a status list must be fetchable over http or https", redactURL(listURL), u.Scheme)
