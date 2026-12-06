@@ -21,10 +21,11 @@ covers the opening, the commitment and recovery.
 
 ## Nothing verifies without the `zknative` build
 
-The proof check is cgo, behind the `zknative` build tag, against
-zk-cred-longfellow's C ABI. The default build of this repository is
-`CGO_ENABLED=0` and fully static, and in that build **no nym_auth proof can
-be checked at all**:
+The proof check is cgo, behind the `zknative` build tag — for **both**
+backends, against zk-cred-longfellow's C ABI and zk-cred-vega's. The
+default build of this repository is `CGO_ENABLED=0` and fully static, and
+in that build **no nym_auth proof can be checked at all**, whichever
+proof systems the allowlist offers:
 
 ```
 zkp_req: this verifier was built without the zknative tag, so no nym_auth proof can be checked
@@ -39,8 +40,14 @@ proof nothing looked at.
 Build it with:
 
 ```sh
-make build-verifier-zknative     # needs the native libraries staged
+make build-verifier-zknative     # stages all three native libraries
 ```
+
+That target stages zk-cred-longfellow, zk-cred-vega and the BBS library
+and builds against them, so offering `vega-v1` in `proof_system_values`
+needs no separate step. The binary is dynamically linked: it needs those
+libraries on `LD_LIBRARY_PATH` at run time as well, which the target
+prints when it finishes.
 
 If you see that message in production, the deployment is running the wrong
 binary. There is no configuration that turns this on.
