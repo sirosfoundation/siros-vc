@@ -1077,6 +1077,13 @@ type VerificationPresetScope struct {
 	// Such a credential is omitted from the preset and the reason is
 	// logged, rather than published and quietly altered. Quote the value
 	// as a string if the exact digits are what you mean.
+	//
+	// One restriction on the handles applies for the same kind of reason.
+	// A handle names the claim its result is published under, and a
+	// verified circuit_zk presentation already carries "circuit_id" and
+	// "proof_system", so a handle spelled like one of those would replace
+	// the metadata rather than sit beside it. Both are refused at config
+	// load.
 	Req []openid4vp.ReqItem `yaml:"req,omitempty" validate:"omitempty,dive"`
 
 	// SourceFormat is meta.source_format of a circuit_zk query: the stored

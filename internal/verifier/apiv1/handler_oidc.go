@@ -175,6 +175,11 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// VerificationDirectPost needs this to find a scope's response. Empty
 		// for a query built from credential_metadata, where the two agree.
 		ScopeQueryIDs: c.ScopeQueryIDs(ctx, dcqlQuery, requestedScopes),
+		// What this session's request object will offer, pinned at the
+		// start so the response is checked against it and not against a
+		// later config - see circuitZkRequestFor.
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
 	}
 
 	// Save session
@@ -728,8 +733,8 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 
 	vpResponse := openid4vp.VPResponse{}
 	if err := json.Unmarshal(decrypted, &vpResponse); err != nil {
-		c.log.Error(err, "failed to parse the decrypted direct_post response")
-		return "", "", fmt.Errorf("failed to parse the decrypted response: %w", err)
+		c.log.Warn("the decrypted direct_post response could not be parsed", "error", err.Error())
+		return "", "", vpResponseParseError(err)
 	}
 
 	if vpResponse.State == "" {
