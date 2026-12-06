@@ -91,7 +91,15 @@ func (c *Client) readerKeyThumbprint(ctx context.Context, authCtx *cache.Authori
 // "InvalidSumcheckProof" rejection of a genuinely valid proof. One
 // function, so a second presentation path cannot reintroduce it by
 // deriving the URI slightly differently.
-func (c *Client) zkResponseURI(scope string) (string, error) {
+// The session's own value wins where it has one. It is the URI the
+// request object was ISSUED with, and the configuration can have moved
+// since - a changed public_url, or a replica configured with a different
+// one, recomputes a URI the wallet never saw and refuses a valid proof.
+// An empty one is a session opened before the field existed.
+func (c *Client) zkResponseURI(authCtx *cache.AuthorizationContext, scope string) (string, error) {
+	if authCtx != nil && authCtx.ZkResponseURI != "" {
+		return authCtx.ZkResponseURI, nil
+	}
 	responseURI, err := url.JoinPath(c.cfg.Verifier.PublicURL, "verification", "direct_post")
 	if err != nil {
 		c.log.Error(err, "failed to construct response URI for ZK session transcript", "scope", scope)

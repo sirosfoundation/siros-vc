@@ -1,0 +1,49 @@
+package apiv1
+
+import (
+	"testing"
+
+	"github.com/SUNET/vc/pkg/cache"
+	"github.com/SUNET/vc/pkg/model"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The response_uri is part of the mdoc SessionTranscript a zkp_req proof
+// is bound to, so verification has to read back the one the request object
+// was ISSUED with. Recomputed from the configuration, a changed public_url
+// - or a replica configured with a different one - produces a URI the
+// wallet never saw, and a genuinely valid proof is refused with
+// InvalidSumcheckProof.
+func TestTheZkResponseURIComesFromTheSession(t *testing.T) {
+	client := &Client{cfg: &model.Cfg{Verifier: &model.Verifier{PublicURL: "https://verifier.example"}}}
+
+	t.Run("a session that pinned one keeps it", func(t *testing.T) {
+		authCtx := &cache.AuthorizationContext{ZkResponseURI: "https://as-issued.example/verification/direct_post"}
+
+		got, err := client.zkResponseURI(authCtx, "pid")
+		require.NoError(t, err)
+		assert.Equal(t, "https://as-issued.example/verification/direct_post", got)
+
+		// And the configuration moving under it changes nothing.
+		client.cfg.Verifier.PublicURL = "https://moved.example"
+		got, err = client.zkResponseURI(authCtx, "pid")
+		require.NoError(t, err)
+		assert.Equal(t, "https://as-issued.example/verification/direct_post", got,
+			"a proof is bound to the URI the wallet saw, not to the one configured now")
+	})
+
+	t.Run("a session opened before the field falls back to the configuration", func(t *testing.T) {
+		client.cfg.Verifier.PublicURL = "https://verifier.example"
+
+		got, err := client.zkResponseURI(&cache.AuthorizationContext{}, "pid")
+		require.NoError(t, err)
+		assert.Equal(t, "https://verifier.example/verification/direct_post", got)
+
+		// And so does no session at all.
+		got, err = client.zkResponseURI(nil, "pid")
+		require.NoError(t, err)
+		assert.Equal(t, "https://verifier.example/verification/direct_post", got)
+	})
+}
