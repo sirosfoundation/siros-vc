@@ -92,7 +92,12 @@ func TestStatusCode(t *testing.T) {
 			{"forbidden_msg", errors.New("access forbidden"), http.StatusForbidden},
 			{"invalid_msg", errors.New("invalid input"), http.StatusBadRequest},
 			{"conflict_msg", errors.New("already exists"), http.StatusConflict},
-			{"timeout_msg", errors.New("request timeout"), http.StatusRequestTimeout},
+			// 503 and not 408: a 408 says the caller's own request was
+			// late, and this inference reads errors THIS service
+			// produced - most often about a dependency it could not
+			// reach.
+			{"timeout_msg", errors.New("request timeout"), http.StatusServiceUnavailable},
+			{"deadline_msg", errors.New("context deadline exceeded"), http.StatusServiceUnavailable},
 			{"unknown_msg", errors.New("some random error"), http.StatusInternalServerError},
 		}
 
