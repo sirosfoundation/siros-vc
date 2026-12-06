@@ -87,16 +87,23 @@ ZK_CRED_LONGFELLOW_REF  ?= e09fdcd16252c9043e50032c3ae1cc4259ed7d08
 ZK_CRED_LONGFELLOW_CHECKOUT := third_party/.zk-cred-longfellow-src
 ZK_CRED_LONGFELLOW_STAGE    := third_party/zk-cred-longfellow
 
-# Vega (zk-cred-vega): the second native ZK library, linked only into
-# cmd/zkvegaverifyworker (subprocess-isolated from the verifier). Shares
-# ZKNATIVE_TAG.
+# Vega (zk-cred-vega): the second native ZK library. Linked into
+# cmd/zkvegaverifyworker, which is subprocess-isolated and carries the
+# mdoc ZK/PPID path, AND - since the nym_auth backend - into the
+# verifier itself, in process, the way Longfellow's nym_auth verifier
+# already is. Shares ZKNATIVE_TAG.
+#
+# Unpinned, unlike Longfellow above. The nym_auth test vectors are
+# staged from this same ref, so the library and the fixture it is
+# checked against move together; pin it if that stops being true.
 ZK_CRED_VEGA_REPO ?= https://github.com/sirosfoundation/zk-cred-vega.git
 ZK_CRED_VEGA_REF  ?= main
 ZK_CRED_VEGA_CHECKOUT := third_party/.zk-cred-vega-src
 ZK_CRED_VEGA_STAGE    := third_party/zk-cred-vega
 
-# The verifier links Longfellow and execs zkvegaverifyworker (Vega); both
-# libraries must be reachable at load time.
+# The verifier links BOTH - Longfellow and Vega, each with an in-process
+# nym_auth verifier - and also execs zkvegaverifyworker for the mdoc Vega
+# path. Both libraries must be reachable at load time.
 ZKNATIVE_LD_PATH := $(CURDIR)/$(ZK_CRED_LONGFELLOW_STAGE)/lib:$(CURDIR)/$(ZK_CRED_VEGA_STAGE)/lib
 
 ZK_CRED_BBS_REPO     ?= https://github.com/sirosfoundation/zk-cred-bbs.git
@@ -399,15 +406,22 @@ zk-native-lib-staged: ## Fail with a useful message if zk-cred-longfellow is not
 	@# valid `.so`-only stage. Guard is shared between build-verifier-zknative
 	@# and test-zknative; the message names both so the operator re-runs the
 	@# right one.
-	@test -f "$(ZK_CRED_LONGFELLOW_STAGE)/lib/libzk_cred_longfellow.so" -a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_go.h" -a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_nymauth.h" || ( \
+	@test -f "$(ZK_CRED_LONGFELLOW_STAGE)/lib/libzk_cred_longfellow.so" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_go.h" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_nymauth.h" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/test-vectors/nymauth/mdoc-circuits.zst" || ( \
 		echo "The 'zknative' build tag was requested but zk-cred-longfellow is not staged." >&2; \
 		echo "$(ZK_CRED_LONGFELLOW_STAGE)/lib/libzk_cred_longfellow.so and both headers under $(ZK_CRED_LONGFELLOW_STAGE)/include (zk_cred_longfellow_go.h, zk_cred_longfellow_nymauth.h) are required." >&2; \
-		echo "A stage made before the nym_auth header existed has only the first: re-run 'make zk-native-lib' to refresh it." >&2; \
+		echo "The nym_auth circuits under $(ZK_CRED_LONGFELLOW_STAGE)/test-vectors/nymauth are required too." >&2; \
+		echo "A stage made before nym_auth has the library and the first header only: re-run 'make zk-native-lib' to refresh it." >&2; \
 		echo "Run 'make zk-native-lib' first (needs network and a C++ toolchain), then re-run the requesting target ('make build-verifier-zknative' or 'make test-zknative')." >&2; \
 		exit 1)
 
 zk-native-lib-ensure: _check-native-host ## Stage zk-cred-longfellow only when it's missing (for local build-*)
-	@test -f "$(ZK_CRED_LONGFELLOW_STAGE)/lib/libzk_cred_longfellow.so" -a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_go.h" -a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_nymauth.h" || $(MAKE) --no-print-directory zk-native-lib
+	@test -f "$(ZK_CRED_LONGFELLOW_STAGE)/lib/libzk_cred_longfellow.so" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_go.h" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/include/zk_cred_longfellow_nymauth.h" \
+		-a -f "$(ZK_CRED_LONGFELLOW_STAGE)/test-vectors/nymauth/mdoc-circuits.zst" || $(MAKE) --no-print-directory zk-native-lib
 
 bbs-native-lib-staged: ## Fail with a useful message if zk-cred-bbs is not staged
 	@# Header for cgo compile, archive for the static link (pkg/bbs uses plain -lzk_cred_bbs).
@@ -500,19 +514,43 @@ zk-native-lib-vega: ## Fetch/build zk-cred-vega's Go C-ABI library for native Ve
 zk-native-lib-vega-staged: ## Fail with a useful message if zk-cred-vega is not staged
 	@# build-zkvegaverifyworker and dockerfiles/verifier-zknative both link
 	@# libzk_cred_vega.so - check the shared library, not the archive.
-	@test -f "$(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so" -a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h" || ( \
-		echo "zk-cred-vega is not staged - needed for build-zkvegaverifyworker and test-zknative." >&2; \
-		echo "Both $(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so and $(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h are required." >&2; \
+	@# The nym_auth header and the nym_auth vectors are named here too,
+	@# and not only the library: a stage made before nym_auth existed has
+	@# the library and the mdoc header, so a guard that checks those two
+	@# passes on it and the build fails afterwards on a missing
+	@# zk_cred_vega_nymauth_go.h - or the tests fail on missing shapes -
+	@# with nothing pointing at the stale stage. Every file a target here
+	@# reads is a file this guard checks.
+	@test -f "$(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_nymauth_go.h" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/test-vectors/nymauth/shapes.zst" || ( \
+		echo "zk-cred-vega is not staged, or was staged before nym_auth - needed for build-zkvegaverifyworker and test-zknative." >&2; \
+		echo "All of $(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so, $(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h," >&2; \
+		echo "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_nymauth_go.h and $(ZK_CRED_VEGA_STAGE)/test-vectors/nymauth/shapes.zst are required." >&2; \
 		echo "Run 'make zk-native-lib-vega' first (needs network and a C++ toolchain)." >&2; \
 		exit 1)
 
 zk-native-lib-vega-ensure: _check-native-host ## Stage zk-cred-vega only when it's missing (for local build-*)
-	@test -f "$(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so" -a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h" || $(MAKE) --no-print-directory zk-native-lib-vega
+	@# Same files as zk-native-lib-vega-staged checks, and for the same
+	@# reason: a stage from before nym_auth satisfies a two-file test and
+	@# is then never restaged, so build-verifier-zknative fails on the
+	@# header this ensure rule exists to have put there.
+	@test -f "$(ZK_CRED_VEGA_STAGE)/lib/libzk_cred_vega.so" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_go.h" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/include/zk_cred_vega_nymauth_go.h" \
+		-a -f "$(ZK_CRED_VEGA_STAGE)/test-vectors/nymauth/shapes.zst" || $(MAKE) --no-print-directory zk-native-lib-vega
 
 test-zknative: bbs-native-lib-staged zk-native-lib-staged zk-native-lib-vega-staged ## Run the zknative-tagged tests (requires: make bbs-native-lib zk-native-lib zk-native-lib-vega)
 	$(info Testing with zknative build tag - requires 'make bbs-native-lib zk-native-lib zk-native-lib-vega' first)
+	@# internal/verifier/... is here because the circuit_zk proof check
+	@# lives in internal/verifier/apiv1/circuit_zk_native_cgo.go, behind
+	@# the same tag. build-verifier-zknative compiled it and nothing ran
+	@# it, which is how a predicate-only presentation came to verify
+	@# without its proof being looked at - the stub refuses everything,
+	@# so no default-build test can reach that code.
 	CGO_ENABLED=1 LD_LIBRARY_PATH=$(ZKNATIVE_LD_PATH) \
-		go test -tags $(ZKNATIVE_TAG),$(BBSNATIVE_TAG) -v ./pkg/mdoc/... ./pkg/nymauth/...
+		go test -tags $(ZKNATIVE_TAG),$(BBSNATIVE_TAG) -v ./pkg/mdoc/... ./pkg/nymauth/... ./internal/verifier/...
 
 # DIDComm v2.1 Test targets
 test-didcomm: ## Test DIDComm v2.1 implementation
@@ -865,7 +903,13 @@ docker-build-wallet: _check-reserved-tag ## Build Docker image for wallet test t
 # Optional Feature Builds (with build tags)
 # ==============================================================================
 
-build-verifier-zknative: bbs-native-lib-ensure zk-native-lib-ensure ## Build verifier with native ZK/PPID proof verification
+# Vega is a prerequisite here too, now that the verifier links it
+# directly: pkg/nymauth/verifier/zknative_vega carries its own cgo
+# directives against $(ZK_CRED_VEGA_STAGE), so an unstaged Vega is a
+# linker error in the middle of a build rather than a missing feature.
+# The flags below name only Longfellow because that is the one with no
+# package-level directive; both libraries are found either way.
+build-verifier-zknative: bbs-native-lib-ensure zk-native-lib-ensure zk-native-lib-vega-ensure ## Build verifier with native ZK/PPID proof verification
 	$(info Building verifier with native ZK/PPID proof verification)
 	$(CGO_ENABLED_DYNAMIC) GOOS=$(BUILD_OS) GOARCH=$(BUILD_ARCH) \
 		CGO_CFLAGS="-I$(CURDIR)/$(ZK_CRED_LONGFELLOW_STAGE)/include" \

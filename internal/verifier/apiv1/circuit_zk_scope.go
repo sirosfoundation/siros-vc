@@ -1,0 +1,233 @@
+package apiv1
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/SUNET/vc/pkg/sdjwtvc"
+)
+
+// verifyCircuitZkScope verifies one scope answered in the circuit_zk
+// format, and returns it as a credential for the scope cache.
+//
+// It is a separate path from the format switch below rather than a
+// case in it, for a concrete reason: every other format's
+// presentation is a STRING, and the shared extraction takes
+// vpTokens[0] accordingly. A circuit_zk presentation is an object, and
+// its validation needs the raw bytes - a repeated member or handle
+// cannot be seen after decoding. Routing it through the string path
+// would mean re-encoding the object, and re-encoded bytes are exactly
+// the ones a duplicate check can no longer see.
+//
+// The REQUEST decides that this path is taken, never the response:
+// the DCQL credential query says the format is circuit_zk. A wallet
+// does not get to choose which format answers a scope.
+// zkpReqError renders what verifyCircuitZkScope returns for the HTTP
+// layer, and logs it at the level it deserves.
+//
+// A REFUSAL is the wallet's business: a 4xx carrying a stable code, at
+// WARN. Anything else is this verifier failing to do its job - a missing
+// build tag, an absent trust evaluator, a circuit that will not load -
+// and stays an unclassified 5xx at ERROR, because a wallet author told
+// "your presentation is bad" would go looking for a defect that is not
+// theirs.
+//
+// A shape refusal keeps the shared validator's own reason code rather
+// than being renamed here, so the vocabulary a wallet sees is the one
+// the matcher vectors publish.
+func (c *Client) zkpReqError(scope string, what string, err error, fields ...any) error {
+	refusal, isRefusal := zkpReqRefusalFrom(err)
+	if !isRefusal {
+		if shape, isShape := zkpReqShapeRefusal(err); isShape {
+			refusal, isRefusal = shape, true
+		}
+	}
+	if !isRefusal {
+		c.log.Error(err, what, append([]any{"scope", scope}, fields...)...)
+		return fmt.Errorf("scope %s: %w", scope, err)
+	}
+	c.log.Warn(what, append([]any{"scope", scope, "code", refusal.Code, "detail", refusal.Detail}, fields...)...)
+	return refusal.HTTPError()
+}
+
+func (c *Client) verifyCircuitZkScope(
+	ctx context.Context,
+	authCtx *cache.AuthorizationContext,
+	vpResponse openid4vp.VPResponse,
+	scope string,
+	query openid4vp.CredentialQuery,
+	dcAPI bool,
+	responseURI string,
+) ([]sdjwtvc.CredentialCache, error) {
+	if c.nymAuthCircuits == nil {
+		// Advertised as a circuit_zk verifier by its own request and
+		// unable to check one. Refused rather than passed, because
+		// everything upstream is real and returning no error would
+		// hand it back as a verified presentation.
+		return nil, fmt.Errorf("scope %s was requested as zkp_req but verifier.nym_auth is not enabled", scope)
+	}
+
+	raw, err := circuitZkRawToken(vpResponse, query.ID)
+	if err != nil {
+		return nil, c.zkpReqError(scope, "no zkp_req presentation for scope", err, "query_id", query.ID)
+	}
+
+	// Shape, and binding to what THIS request offered. Nothing here
+	// is a verified fact yet; a pseudonym is the holder's claim.
+	presentations, err := openid4vp.ValidateZkpReqResponse(raw, c.circuitZkRequestFor(authCtx, query))
+	if err != nil {
+		return nil, c.zkpReqError(scope, "zkp_req presentation refused", err, "query_id", query.ID)
+	}
+
+	thumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
+	if err != nil {
+		return nil, err
+	}
+	origin := ""
+	if dcAPI {
+		if origin, err = c.dcAPIOriginFor(authCtx); err != nil {
+			c.log.Error(err, "cannot determine the DC API origin for the zkp_req session transcript", "scope", scope)
+			return nil, err
+		}
+	}
+
+	session, err := c.circuitZkSessionFor(authCtx, circuitZkChannelFor(dcAPI), origin, authCtx.ClientID, authCtx.Nonce,
+		responseURI, query.Meta.DoctypeValue, thumbprint)
+	if err != nil {
+		return nil, c.zkpReqError(scope, "cannot build the zkp_req session transcript", err, "dc_api", dcAPI)
+	}
+
+	credentials := make([]sdjwtvc.CredentialCache, 0, len(presentations))
+	for _, presentation := range presentations {
+		// Q comes from the presentation's own issuer chain, and the
+		// chain is evaluated by the trust layer before the key is
+		// looked at. The circuit proves the credential was signed by
+		// Q; the PDP vouches that Q belongs to a trusted issuer.
+		// See circuitZkIssuerKey for why neither half is enough.
+		//
+		// Per presentation, not once per response: a response may
+		// carry presentations from different issuers, and verifying
+		// the second against the first's key would be verifying it
+		// against a key its issuer never held.
+		//
+		// session.DocType is the REQUEST's docType - the response
+		// does not get to choose the trust policy it is judged under.
+		// T first: it is the prover's, and a presentation whose T is
+		// outside this verifier's window is refused before any work
+		// is done on its behalf.
+		proofTime, err := c.circuitZkProofTime(presentation, time.Now())
+		if err != nil {
+			return nil, c.zkpReqError(scope, "zkp_req proof_time refused", err,
+				"system_id", presentation.SystemID, "proof_time", presentation.ProofTimeText)
+		}
+		presentationSession := session
+		presentationSession.Now = proofTime
+		presentationSession.NowSource = proofTimeSource
+
+		// T and where it came from, before any proof is checked. A
+		// time-binding mismatch is otherwise indistinguishable from a
+		// bad proof, and this line is what tells the two apart in a
+		// log.
+		//
+		// Here rather than once per response, because T is the
+		// PROVER's: circuitZkSessionFor deliberately leaves Now unset,
+		// so logging it before this loop printed 0001-01-01T00:00:00Z
+		// and an empty source for every response - the one line meant
+		// to explain a time-binding failure, saying nothing about the
+		// time anything was bound to.
+		c.log.Debug("zkp_req proof time", "scope", scope, "system_id", presentation.SystemID,
+			"t", presentationSession.Now.UTC().Format("2006-01-02T15:04:05Z"), "t_source", presentationSession.NowSource)
+
+		issuerKey, err := c.circuitZkIssuerKey(ctx, presentation, presentationSession.DocType, time.Now())
+		if err != nil {
+			return nil, c.zkpReqError(scope, "no trusted issuer key for the zkp_req presentation", err,
+				"doc_type", session.DocType, "system_id", presentation.SystemID)
+		}
+
+		verified, err := c.verifyCircuitZkPresentation(ctx, presentation, presentationSession, query.Req, issuerKey)
+		if err != nil {
+			return nil, c.zkpReqError(scope, "zkp_req proof did not verify", err,
+				"system_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey),
+				"t", presentationSession.Now.UTC().Format("2006-01-02T15:04:05Z"), "t_source", presentationSession.NowSource)
+		}
+		c.log.Info("zkp_req proof verified", "scope", scope,
+			"circuit_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey))
+
+		credential, err := circuitZkCredential(scope, presentation, verified)
+		if err != nil {
+			return nil, c.zkpReqError(scope, "the zkp_req request names a handle this verifier publishes itself", err,
+				"system_id", presentation.SystemID)
+		}
+		credentials = append(credentials, credential)
+	}
+
+	c.log.Info("zkp_req presentation verified", "scope", scope,
+		"presentations", len(presentations), "doc_type", session.DocType)
+	return credentials, nil
+}
+
+// circuitZkCredential renders a verified presentation as claims.
+//
+// Only the pseudonyms the native verifier RETURNED, keyed by the
+// handle the request chose, plus the handles whose predicate the
+// proof asserts. The claimed values from the response are not here:
+// they were the input to the check and mean nothing on their own.
+//
+// base64url because a pseudonym is 32 opaque bytes and every other
+// binary value we publish is spelled that way.
+//
+// Refused rather than rendered when a handle is one of the names this
+// function writes for itself. The handles are the verifier's own
+// configuration, so this is an operator's mistake and not a wallet's -
+// but writing the results after the metadata let a handle named
+// circuit_id publish `circuit_id: true` and a pseudonym named
+// proof_system replace the proof system with 32 bytes of pseudonym,
+// and every consumer downstream reads those two to decide what it is
+// looking at. Config load refuses the same thing by name, so this is
+// the second of two doors rather than the only one; dropping the
+// colliding result instead would publish a credential missing a result
+// the request asked for, with nothing saying so.
+func circuitZkCredential(scope string, presentation openid4vp.ZkpPresentation, verified map[string][]byte) (sdjwtvc.CredentialCache, error) {
+	for _, handle := range slices.Sorted(maps.Keys(verified)) {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
+	for _, handle := range presentation.Satisfied {
+		if nymauth.ReservedClaim(handle) {
+			return sdjwtvc.CredentialCache{}, fmt.Errorf("req handle %q is one of the claims a verified presentation already carries (%v)", handle, nymauth.ReservedClaims())
+		}
+	}
+	claims := map[string]any{
+		nymauth.ClaimCircuitID: presentation.SystemID,
+	}
+	// circuit_id names the catalog entry the proof was made for;
+	// proof_system names the library that checks it, and they are
+	// different strings - urn:circuits:vega:nym_auth:v1 against
+	// vega-v1. Publishing the id under both names told every consumer
+	// that the proof system was the circuit, which is the one thing
+	// this claim exists to say otherwise. Omitted rather than guessed
+	// for a system id this build cannot map, since a wrong proof system
+	// is worse than a missing one.
+	if proofSystem, known := nymauth.ProofSystem(presentation.SystemID); known {
+		claims[nymauth.ClaimProofSystem] = proofSystem
+	}
+	for handle, pseudonym := range verified {
+		claims[handle] = base64.RawURLEncoding.EncodeToString(pseudonym)
+	}
+	for _, handle := range presentation.Satisfied {
+		claims[handle] = true
+	}
+	return sdjwtvc.CredentialCache{
+		Scope:      scope,
+		Credential: claims,
+		Claims:     mapToDisclosers(claims),
+	}, nil
+}
