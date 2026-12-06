@@ -1192,3 +1192,51 @@ func TestATransportErrorDoesNotPrintTheQuery(t *testing.T) {
 		t.Errorf("the cause must survive for the retry classification: %v", err)
 	}
 }
+
+// One redaction rule, and every diagnostic that names a URL uses it.
+//
+// Userinfo is not the only place a credential fits, and the package had
+// two helpers for a while - a strict one and a gentler one - with the
+// gentler one reached for in most of the places a URL is printed. There
+// is one now, and these are the messages that carry a URL to a log.
+func TestEveryDiagnosticDropsTheQueryAndFragment(t *testing.T) {
+	const secret = "client_assertion=eyJhbGc"
+
+	if got := redactURL("https://alice:s3cr3t@status.example/lists/a?" + secret + "#tok=abc"); got != "https://xxxxx@status.example/lists/a" {
+		t.Errorf("redactURL = %q", got)
+	}
+	if got := redactURL("http://["); got != "<unparseable url>" {
+		t.Errorf("an unparseable URL must not be printed: %q", got)
+	}
+
+	for _, raw := range []string{
+		"ftp://status.example/x?" + secret,
+		"https://status.example/x?" + secret,
+		"https://status.example/x#" + secret,
+		"https://status.example/a/../b?" + secret,
+	} {
+		err := requireHTTPEndpoint("ingestion_url", raw)
+		if err == nil {
+			t.Errorf("%q was accepted as an endpoint", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "eyJhbGc") {
+			t.Errorf("the endpoint refusal names the query of %q: %v", raw, err)
+		}
+	}
+
+	for _, raw := range []string{
+		"ftp://status.example/lists/a?" + secret,
+		"https://status.example/lists/a#" + secret,
+		"/lists/a?" + secret,
+	} {
+		_, err := ListIDFromURL(raw)
+		if err == nil {
+			t.Errorf("%q was accepted as a list URL", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "eyJhbGc") {
+			t.Errorf("the list URL refusal names the query of %q: %v", raw, err)
+		}
+	}
+}

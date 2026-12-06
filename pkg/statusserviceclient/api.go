@@ -423,7 +423,7 @@ func ListIDFromURL(listURL string) (string, error) {
 		// credential's status.status_list.uri - a reference no verifier
 		// can resolve, minted without complaint. The same distinction
 		// requireHTTPEndpoint makes about a configured endpoint.
-		return "", fmt.Errorf("list URL %q is not absolute: a verifier-facing scheme and host are required", redactLocation(listURL))
+		return "", fmt.Errorf("list URL %q is not absolute: a verifier-facing scheme and host are required", redactURL(listURL))
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("list URL %q uses scheme %q: a status list must be fetchable over http or https", redactURL(listURL), u.Scheme)

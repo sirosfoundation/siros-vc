@@ -459,6 +459,19 @@ func (c *Client) backgroundRetry() retryConfig {
 // whole userinfo goes, and "xxxxx@" is kept so a reader can still see that
 // credentials were there.
 //
+// The QUERY and the FRAGMENT go too, and that is not an afterthought:
+// userinfo is not the only place a credential fits. A redirect target
+// comes from a Location header, a list URL comes from the status service,
+// and a configured endpoint is whatever an operator wrote -
+// "?client_assertion=<JWT>" is this issuer's signed identity in a query
+// string, and these messages are written to go into logs. Scheme, host
+// and path are what a misconfiguration is diagnosed from; the rest is
+// somebody else's to choose and none of it is needed to say which URL is
+// meant.
+//
+// One rule for the whole package rather than a redacting variant beside a
+// gentler one: the gentler one was the one that kept getting reached for.
+//
 // A string that does not parse is returned as the literal "<unparseable
 // url>" rather than printed, since the reason it did not parse may be the
 // secret in it.
@@ -470,6 +483,7 @@ func redactURL(raw string) string {
 	if u.User != nil {
 		u.User = url.User("xxxxx")
 	}
+	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
 	return u.String()
 }
 
@@ -494,7 +508,7 @@ func urlParseReason(err error) string {
 // stripped and everything else, query and fragment included, is intact.
 // Every error on these paths is logged or wrapped into one that is, and
 // this package has already decided that a URL reaching a log line goes
-// through redactLocation first - a configured endpoint carrying a token
+// through redactURL first - a configured endpoint carrying a token
 // in its query is the operator's to write and not this client's to
 // publish.
 func (c *Client) do(req *http.Request) (*http.Response, error) {
@@ -504,7 +518,7 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		// Rebuilt rather than mutated: the error is the caller's, and
 		// Err is kept so allocateDispatchIsRetryable still finds the
 		// net.DNSError or net.OpError underneath.
-		return resp, &url.Error{Op: uerr.Op, URL: redactLocation(uerr.URL), Err: uerr.Err}
+		return resp, &url.Error{Op: uerr.Op, URL: redactURL(uerr.URL), Err: uerr.Err}
 	}
 	return resp, err
 }
@@ -564,29 +578,7 @@ func redirectRefused(resp *http.Response) error {
 		target = resolved.String()
 	}
 	return fmt.Errorf("statusserviceclient: %s %s redirected to %s, and this client does not follow redirects away from a configured endpoint",
-		resp.Request.Method, redactLocation(resp.Request.URL.String()), redactLocation(target))
-}
-
-// redactLocation is redactURL for a URL that goes into a diagnostic: as
-// well as the userinfo, it drops the query and the fragment.
-//
-// Userinfo is not the only place a credential fits. A redirect target
-// comes from a Location header, and whoever wrote it chooses what to put
-// in it - `?client_assertion=<JWT>` is this issuer's signed identity in a
-// query string, and the refusal carrying it goes to the refill log like
-// every other error here. Scheme, host and path are what the
-// misconfiguration is diagnosed from; the rest is the sender's to choose,
-// and none of it is needed to say where the request was being sent.
-func redactLocation(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "<unparseable url>"
-	}
-	if u.User != nil {
-		u.User = url.User("xxxxx")
-	}
-	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
-	return u.String()
+		resp.Request.Method, redactURL(resp.Request.URL.String()), redactURL(target))
 }
 
 // requireHTTPEndpoint rejects a missing endpoint, or one this client cannot
@@ -607,7 +599,7 @@ func requireHTTPEndpoint(name, raw string) error {
 		// and no host at all. It passed, and then every request to it
 		// failed at dial with a message about the connection rather
 		// than about the configuration.
-		return fmt.Errorf("statusserviceclient: %s %q has no host", name, redactLocation(raw))
+		return fmt.Errorf("statusserviceclient: %s %q has no host", name, redactURL(raw))
 	}
 	// Credentials in the URL are never what authenticates this client -
 	// the token endpoint takes an RFC 7523 client assertion and every
