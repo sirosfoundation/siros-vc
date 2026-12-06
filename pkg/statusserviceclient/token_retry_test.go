@@ -1076,3 +1076,53 @@ func (s *countingBlockingSigner) Sign(ctx context.Context, digest []byte) ([]byt
 	<-s.until
 	return s.Signer.Sign(ctx, digest)
 }
+
+// RetryMaxBackoff is the longest this client waits between attempts, and
+// that has to include the first wait.
+//
+// The cap was applied only after the first doubling, so a configuration
+// whose initial backoff is longer than its maximum - which nothing
+// refuses, the two being defaulted independently - waited the initial one
+// once before the cap it configured took effect.
+func TestTheFirstBackoffHonoursTheCap(t *testing.T) {
+	const cap = 20 * time.Millisecond
+
+	var attempts int
+	start := time.Now()
+	err := retry(context.Background(), retryConfig{
+		initialBackoff: 2 * time.Second, // far longer than the cap
+		maxBackoff:     cap,
+		maxAttempts:    3,
+	}, func(context.Context) error {
+		attempts++
+		return errors.New("try again")
+	})
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("a failing call must not report success")
+	}
+	if attempts != 3 {
+		t.Fatalf("made %d attempts, want 3", attempts)
+	}
+	// Two waits between three attempts, each at most the cap.
+	if elapsed > 10*cap {
+		t.Fatalf("two waits took %v, with a configured cap of %v each", elapsed, cap)
+	}
+}
+
+// A configured endpoint with a port and no host passed, and then every
+// request to it failed at dial with a message about the connection rather
+// than about the configuration.
+func TestAnEndpointNeedsAHostAndNotJustAPort(t *testing.T) {
+	for _, raw := range []string{"http://:8080", "https://:443/ingest"} {
+		if err := requireHTTPEndpoint("ingestion_url", raw); err == nil {
+			t.Errorf("%q was accepted as an endpoint", raw)
+		}
+	}
+	for _, raw := range []string{"http://status.example", "https://status.example:8443/ingest"} {
+		if err := requireHTTPEndpoint("ingestion_url", raw); err != nil {
+			t.Errorf("%q must be accepted: %v", raw, err)
+		}
+	}
+}

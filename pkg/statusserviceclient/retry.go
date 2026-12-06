@@ -61,6 +61,14 @@ func retry(ctx context.Context, cfg retryConfig, fn func(ctx context.Context) er
 	if maxBackoff <= 0 {
 		maxBackoff = defaultRetryMaxBackoff
 	}
+	// The cap applies to the FIRST wait too. It was only applied after
+	// the first doubling, so a configuration whose initial backoff is
+	// longer than its maximum - which nothing refuses, the two being
+	// defaulted independently - waited the initial one once before the
+	// cap it configured took effect.
+	if backoff > maxBackoff {
+		backoff = maxBackoff
+	}
 
 	// Bound the whole operation, fn's own HTTP call included. Checking
 	// maxElapsed only between attempts bounds the RETRY loop but not the

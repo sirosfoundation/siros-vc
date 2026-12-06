@@ -577,8 +577,12 @@ func requireHTTPEndpoint(name, raw string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("statusserviceclient: %s %q uses scheme %q, but this client speaks only http and https", name, redactURL(raw), u.Scheme)
 	}
-	if u.Host == "" {
-		return fmt.Errorf("statusserviceclient: %s %q has no host", name, redactURL(raw))
+	if u.Hostname() == "" {
+		// Hostname(), not Host: "http://:8080" has a Host of ":8080"
+		// and no host at all. It passed, and then every request to it
+		// failed at dial with a message about the connection rather
+		// than about the configuration.
+		return fmt.Errorf("statusserviceclient: %s %q has no host", name, redactLocation(raw))
 	}
 	// Credentials in the URL are never what authenticates this client -
 	// the token endpoint takes an RFC 7523 client assertion and every
