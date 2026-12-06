@@ -129,8 +129,8 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	// Parse response parameters using openid4vp
 	vpResponse := openid4vp.VPResponse{}
 	if err := json.Unmarshal(decryptedJWE, &vpResponse); err != nil {
-		c.log.Error(err, "failed to unmarshal decrypted JWE")
-		return nil, err
+		c.log.Warn("the wallet's Authorization Response could not be parsed", "error", err.Error())
+		return nil, vpResponseParseError(err)
 	}
 
 	c.log.Debug("directPost", "state", vpResponse.State, "credential_count", len(vpResponse.VPToken))
