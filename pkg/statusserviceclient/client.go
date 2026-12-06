@@ -260,6 +260,16 @@ type Client struct {
 	// It is a channel rather than a second mutex because a waiter must be
 	// able to give up when its own context expires - see getToken.
 	tokenFetch chan struct{}
+	// signGate admits one signature at a time. The supported PKCS#11
+	// backend signs on a single session with no locking of its own, so
+	// two overlapping SignInit/Sign pairs can collide on it - and
+	// signWithin leaves a caller's goroutine inside the backend after
+	// that caller has given up, which is exactly how a second one starts
+	// while the first is still in there. One slot, taken by the
+	// goroutine that does the signing and held until the backend
+	// returns, and a goroutine whose caller has already gone gives up
+	// its place in the queue rather than joining it.
+	signGate chan struct{}
 
 	pool *pool
 
@@ -365,6 +375,7 @@ func New(cfg Config, log *logger.Log) (*Client, error) {
 
 	c := &Client{
 		tokenFetch: make(chan struct{}, 1),
+		signGate:   make(chan struct{}, 1),
 		cfg:        cfg,
 		http:       httpClient,
 		log:        log.New("statusserviceclient"),

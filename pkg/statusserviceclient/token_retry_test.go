@@ -1007,3 +1007,72 @@ func (s *blockingSigner) Sign(ctx context.Context, digest []byte) ([]byte, error
 	<-s.until
 	return s.Signer.Sign(ctx, digest)
 }
+
+// Only one signature reaches the backend at a time.
+//
+// signWithin leaves a caller's goroutine inside the signer after that
+// caller has given up, which is exactly when the next token fetch starts
+// - and the supported PKCS#11 backend signs on a single session with no
+// locking of its own, so two overlapping SignInit/Sign pairs can collide
+// on it and leave neither able to finish.
+func TestSigningIsSerialisedAcrossAbandonedCallers(t *testing.T) {
+	fake := newFakeStatusService(t)
+
+	release := make(chan struct{})
+	counting := &countingBlockingSigner{Signer: softwareSigner(testKey(t)), until: release}
+
+	cfg := fastConfig(fake, testKey(t))
+	cfg.Signer = counting
+	cfg.TakeFallbackTimeout = 50 * time.Millisecond
+	c, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	// Several callers give up one after another while the first
+	// signature is still inside the backend.
+	for range 4 {
+		if _, err := c.Take(context.Background()); err == nil {
+			t.Fatal("a Take whose signer never answered must not yield an entry")
+		}
+	}
+	if got := counting.inFlight.Load(); got > 1 {
+		t.Fatalf("%d signatures were inside the backend at once", got)
+	}
+	if got := counting.peak.Load(); got > 1 {
+		t.Fatalf("%d signatures were inside the backend at once at the peak", got)
+	}
+
+	close(release)
+	// The queue drains without ever overlapping.
+	deadline := time.Now().Add(2 * time.Second)
+	for counting.inFlight.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := counting.peak.Load(); got > 1 {
+		t.Fatalf("%d signatures overlapped while the queue drained", got)
+	}
+}
+
+// countingBlockingSigner blocks until until is closed and records how many
+// signatures were inside it at once.
+type countingBlockingSigner struct {
+	pki.Signer
+	until    chan struct{}
+	inFlight atomic.Int32
+	peak     atomic.Int32
+}
+
+func (s *countingBlockingSigner) Sign(ctx context.Context, digest []byte) ([]byte, error) {
+	n := s.inFlight.Add(1)
+	for {
+		peak := s.peak.Load()
+		if n <= peak || s.peak.CompareAndSwap(peak, n) {
+			break
+		}
+	}
+	defer s.inFlight.Add(-1)
+	<-s.until
+	return s.Signer.Sign(ctx, digest)
+}
