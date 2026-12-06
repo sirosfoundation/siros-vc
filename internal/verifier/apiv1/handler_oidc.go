@@ -733,8 +733,8 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 
 	vpResponse := openid4vp.VPResponse{}
 	if err := json.Unmarshal(decrypted, &vpResponse); err != nil {
-		c.log.Error(err, "failed to parse the decrypted direct_post response")
-		return "", "", fmt.Errorf("failed to parse the decrypted response: %w", err)
+		c.log.Warn("the decrypted direct_post response could not be parsed", "error", err.Error())
+		return "", "", vpResponseParseError(err)
 	}
 
 	if vpResponse.State == "" {

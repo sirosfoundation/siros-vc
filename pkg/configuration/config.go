@@ -1808,6 +1808,10 @@ func refuseLegacyZkpReqKeys(formats *openid4vp.VPFormatsSupported) error {
 // every presentation it produces, as naming a system the request never
 // offered.
 //
+// The same for an offer made only of proof_system_values: the response
+// side intersects the two lists, so a proof-system filter with no
+// system_id_values beside it permits nothing at all.
+//
 // Startup rather than first presentation, for the reason
 // refuseLegacyZkpReqKeys gives: refused at the response it reads as a
 // wallet problem, and the wallet is the one thing that was right.
@@ -1826,6 +1830,19 @@ func refuseUnbindableZkpReqOffer(formats *openid4vp.VPFormatsSupported) error {
 		// filter that matches nothing, which is a thing an operator
 		// may legitimately mean.
 		return nil
+	}
+	if formats.ZkpReq.ProofSystemValues != nil {
+		// A proof-system filter with nothing to filter. The response
+		// side intersects the two lists, so an offer made only of
+		// proof_system_values intersects an empty system_id_values and
+		// permits nothing - including the Longfellow circuit the
+		// operator just named.
+		return errors.New(
+			"verifier.preferred_vp_formats.zkp_req names proof_system_values with no system_id_values, " +
+				"and verifier.nym_auth.enable is true: the response side builds its allowlist from " +
+				"system_id_values, so the offer would reach the wallet complete and every presentation it " +
+				"returns would be refused as naming a system the request never offered. " +
+				"List the circuits in system_id_values beside the proof systems")
 	}
 	for _, member := range []string{"fn_id", "input"} {
 		if _, envelope := formats.ZkpReq.Extra[member]; envelope {
