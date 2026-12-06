@@ -676,6 +676,13 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	// has to read back what was SENT rather than recompute it from a
 	// configuration that may have moved.
 	authorizationContext.ZkResponseURI = responseURI
+	// And the DC API channel's other half. An error here is not fatal:
+	// the object below is only minted when the DC API is in play, and the
+	// verification path falls back to the configuration and reports the
+	// same problem there.
+	if dcAPIOrigin, originErr := c.dcAPIOrigin(); originErr == nil {
+		authorizationContext.ZkDCAPIOrigin = dcAPIOrigin
+	}
 
 	// direct_post.jwt: encrypted, cross-device-network delivery. Nothing is
 	// conditional here any more - the mode follows the channel, and the DC

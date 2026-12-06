@@ -92,7 +92,7 @@ func (c *Client) verifyCircuitZkScope(
 	}
 	origin := ""
 	if dcAPI {
-		if origin, err = c.dcAPIOrigin(); err != nil {
+		if origin, err = c.dcAPIOriginFor(authCtx); err != nil {
 			c.log.Error(err, "cannot determine the DC API origin for the zkp_req session transcript", "scope", scope)
 			return nil, err
 		}
