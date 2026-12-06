@@ -294,6 +294,81 @@ type AuthorizationContext struct {
 	// at the time, not against whatever the receiving node is configured with
 	// now.
 	TransactionDataResponseModes []string `json:"transaction_data_response_modes,omitempty" bson:"transaction_data_response_modes,omitempty"`
+	// OfferedZkpReqSystemIDs are the zkp_req system ids this session's
+	// request object offered the wallet, in
+	// client_metadata.vp_formats_supported.zkp_req.system_id_values.
+	//
+	// Same reason as TransactionDataResponseModes above: the response is
+	// checked against what was offered at the time, not against whatever
+	// the receiving node is configured with now. A wallet proves with a
+	// circuit the request named, and on a rolling deployment the node
+	// that reads the response may already carry a narrowed
+	// verifier.preferred_vp_formats - at which case a wallet that did
+	// exactly as it was told is refused, and the operator sees a wallet
+	// problem.
+	//
+	// Absent means this session predates the field, and verification
+	// falls back to the configuration, which is the behaviour it had.
+	// That keeps a rolling upgrade working in both directions: a session
+	// opened by an old replica is still verifiable by a new one.
+	//
+	// NO omitempty, on either tag, and that is the whole correctness of
+	// the field. Absent and empty mean opposite things here - fall back
+	// to the configuration, versus offer nothing and refuse everything -
+	// and omitempty cannot tell them apart: it drops a zero-length slice,
+	// so an empty offer is written as no field at all and reads back nil.
+	// A session that deliberately offered nothing would come out of Mongo
+	// looking like a session from before this existed, and accept a
+	// system it never offered. Written plainly, an empty offer stores as
+	// [] and a nil one as null, and the two survive the round trip.
+	// Measured, not assumed - see
+	// TestAuthorizationContextKeepsAnEmptyOfferDistinctFromNoneThroughBSON.
+	OfferedZkpReqSystemIDs []string `json:"offered_zkp_req_system_ids" bson:"offered_zkp_req_system_ids"`
+
+	// OfferedZkpReqProofSystems are the zkp_req proof systems this
+	// session's request object offered, in
+	// client_metadata.vp_formats_supported.zkp_req.proof_system_values.
+	//
+	// The second half of the same offer. A system id names a catalog
+	// entry; a proof system names the library that checks it, and the
+	// two are advertised as separate filters. A session that offered
+	// `proof_system_values: []` offered no proof system at all and must
+	// refuse every presentation, however permissive its system id list
+	// reads - so this is recorded beside that list rather than folded
+	// into it, and the two are intersected where the response-side
+	// request is built.
+	//
+	// Absent and empty mean opposite things here too, for the same
+	// reason and with the same consequence, so the tags are written
+	// plainly for the same measured reason as the field above.
+	OfferedZkpReqProofSystems []string `json:"offered_zkp_req_proof_systems" bson:"offered_zkp_req_proof_systems"`
+
+	// ZkResponseURI is the response_uri this session's request object was
+	// issued with, kept for the same reason as the two offers above: it is
+	// part of the mdoc SessionTranscript a zkp_req proof is bound to, and
+	// recomputing it at verification time reads the configuration as it is
+	// NOW rather than as the wallet saw it.
+	//
+	// A public_url changed mid-session, or two replicas configured with
+	// different ones, therefore refused a genuinely valid proof with
+	// InvalidSumcheckProof - the same failure zkResponseURI's own comment
+	// records from a live deployment, reached without anyone deriving the
+	// URI differently.
+	//
+	// Empty means a session opened before this field existed, which falls
+	// back to the configuration.
+	ZkResponseURI string `json:"zk_response_uri,omitempty" bson:"zk_response_uri,omitempty"`
+
+	// ZkDCAPIOrigin is the expected_origins value this session's DC API
+	// request object was issued with, kept for the reason ZkResponseURI
+	// is: it is the other half of what a zkp_req proof's mdoc
+	// SessionTranscript is built over on that channel, and recomputing it
+	// at verification time reads verifier.public_url as it is NOW rather
+	// than as the wallet saw it.
+	//
+	// Empty means a session opened before this field existed, or one that
+	// never minted a DC API object, and falls back to the configuration.
+	ZkDCAPIOrigin string `json:"zk_dc_api_origin,omitempty" bson:"zk_dc_api_origin,omitempty"`
 
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
