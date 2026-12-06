@@ -41,8 +41,8 @@ const (
 func acceptQuality(accept, mediaType, subType string) float64 {
 	bestQuality, bestSpecificity := 0.0, specificityNone
 
-	for _, entry := range strings.Split(accept, ",") {
-		parts := strings.Split(strings.TrimSpace(entry), ";")
+	for _, entry := range splitOutsideQuotes(accept, ',') {
+		parts := splitOutsideQuotes(strings.TrimSpace(entry), ';')
 
 		specificity := specificityNone
 		switch strings.ToLower(strings.TrimSpace(parts[0])) {
@@ -86,4 +86,36 @@ func acceptQuality(accept, mediaType, subType string) float64 {
 	}
 
 	return bestQuality
+}
+
+// splitOutsideQuotes splits s on sep, ignoring a separator that falls
+// inside a quoted-string (RFC 9110 5.6.4) or is backslash-escaped within
+// one.
+//
+// A media range's parameters may carry quoted values, and a quoted value
+// may contain a comma or a semicolon:
+//
+//	text/html;profile="https://example.com/a,b";q=0, application/json;q=0.9
+//
+// Splitting that on every comma detached `q=0` from text/html, left it as
+// a range of its own that matches nothing, and gave HTML the default
+// quality of 1 - so a client that said "not HTML, JSON please" was served
+// HTML. Splitting on every semicolon has the same shape inside one range.
+func splitOutsideQuotes(s string, sep byte) []string {
+	var out []string
+	start, quoted, escaped := 0, false, false
+	for i := range len(s) {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && s[i] == '\\':
+			escaped = true
+		case s[i] == '"':
+			quoted = !quoted
+		case s[i] == sep && !quoted:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
 }
