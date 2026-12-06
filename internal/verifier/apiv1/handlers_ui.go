@@ -798,7 +798,7 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	}
 
 	if c.cfg.Verifier.DigitalCredentials.Enable {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authorizationContext)
 		if err != nil {
 			return nil, err
 		}
@@ -886,7 +886,7 @@ func (c *Client) tryReuseInFlightSession(ctx context.Context, req *UIInteraction
 	// request each time so the in-tab attempt has a valid request_uri; the
 	// existing entry (if any) times out on its own.
 	if c.cfg.Verifier.DigitalCredentials.Enable {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authCtx)
 		if err != nil {
 			return nil, false, err
 		}
@@ -911,8 +911,16 @@ func (c *Client) tryReuseInFlightSession(ctx context.Context, req *UIInteraction
 // that reuses an in-flight session, and a resume - want exactly this, and
 // the only thing that differed between their copies was how many values
 // each returns on the way out.
-func (c *Client) dcAPIAuthorizationRequest(ctx context.Context, requestObject *openid4vp.RequestObject) (string, error) {
-	dcAPIOrigin, err := c.dcAPIOrigin()
+func (c *Client) dcAPIAuthorizationRequest(ctx context.Context, requestObject *openid4vp.RequestObject, authCtx *cache.AuthorizationContext) (string, error) {
+	// The SESSION's origin, not the configuration's. A reload and a
+	// resume both mint a fresh DC API object, and deriving
+	// expected_origins from the configuration each time meant a
+	// public_url changed mid-session handed the wallet one origin while
+	// verification read back the one the session was opened with - the
+	// proof would be built over an origin this verifier would not accept,
+	// which is the failure pinning it exists to prevent, arrived at from
+	// the other side.
+	dcAPIOrigin, err := c.dcAPIOriginFor(authCtx)
 	if err != nil {
 		return "", fmt.Errorf("dc_api request_object: %w", err)
 	}
@@ -1135,7 +1143,7 @@ func (c *Client) UIResume(ctx context.Context, sessionID string) (*UIResumeReply
 	// that was not among them (the DC API switched on since).
 	dcAPIAllowed := len(authCtx.TransactionData) == 0 || slices.Contains(authCtx.TransactionDataResponseModes, openid4vp.ResponseModeDCAPIJWT)
 	if c.cfg.Verifier.DigitalCredentials.Enable && dcAPIAllowed {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authCtx)
 		if err != nil {
 			return nil, err
 		}
