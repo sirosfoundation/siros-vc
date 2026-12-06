@@ -653,6 +653,21 @@ func checkHashCommitmentDerivations(src model.SourceScope, meta *model.Credentia
 				src.Where(), toWallet[key], src.Scope)
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(toIssuer)) {
+		// A to_issuer entry the wallet does not send is CLEARED, so that
+		// a value left over from an earlier issuance is not published as
+		// though the wallet had just sent it - and clearing means
+		// removing a member of an object. A path ending in an array
+		// index names an element instead, which cannot be removed
+		// without renumbering everything after it, so the clear fails
+		// and takes the issuance down with it. Refused here, where an
+		// operator can still change it, rather than at the first
+		// issuance that omits the entry.
+		if _, named := toIssuer[key].Name(); !named {
+			return fmt.Errorf("%s: to_issuer path %s of common.credential_metadata.%s.auxiliary_data ends in an array index; an entry the wallet omits is cleared by removing a member of an object, and an array element cannot be removed without renumbering the rest",
+				src.Where(), toIssuer[key], src.Scope)
+		}
+	}
 	return nil
 }
 

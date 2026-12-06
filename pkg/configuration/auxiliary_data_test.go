@@ -370,3 +370,32 @@ func TestSDJWTBuilderClaimsCoverTheBuilder(t *testing.T) {
 		assert.Contains(t, sdjwtBuilderClaims, name, "the SD-JWT builder assigns %q at the payload root", name)
 	}
 }
+
+// A to_issuer entry the wallet does not send is CLEARED, so a value left
+// over from an earlier issuance is not published as though the wallet had
+// just sent it - and clearing means removing a member of an object.
+//
+// A path ending in an array index names an element instead, which cannot
+// be removed without renumbering everything after it, so the clear fails
+// and takes the issuance down with it. An operator finds out at the first
+// issuance that omits the entry, which is the one moment nothing can be
+// done about it.
+func TestAToIssuerPathEndingInAnArrayIndexIsRefused(t *testing.T) {
+	meta := &model.CredentialMetadata{
+		Format: "dc+sd-jwt",
+		AuxiliaryData: &openid4vci.AuxiliaryDataSupported{
+			ToIssuer: []openid4vci.AuxiliaryDataEntry{
+				{Type: "hash_commitment", Alg: "sha-256", Path: claimpath.New(claimpath.Key("commitments"), claimpath.Index(0))},
+			},
+		},
+	}
+	src := model.SourceScope{Scope: "example"}
+
+	err := checkHashCommitmentDerivations(src, meta)
+	require.Error(t, err, "a to_issuer path that cannot be cleared was accepted")
+	assert.Contains(t, err.Error(), "array index")
+
+	// The same entry named by a key is accepted.
+	meta.AuxiliaryData.ToIssuer[0].Path = claimpath.Keys("commitments", "psc")
+	assert.NoError(t, checkHashCommitmentDerivations(src, meta))
+}
