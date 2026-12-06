@@ -333,3 +333,38 @@ func TestRedirectRequiresTheThumbprintThatDCAPIMayOmit(t *testing.T) {
 	require.Error(t, err, "a redirect presentation is always encrypted, so it always has a thumbprint")
 	assert.Contains(t, err.Error(), "always encrypted")
 }
+
+// e2 is SHA-256 of the device-authentication MESSAGE, which carries the
+// docType. It is not SHA-256 of the transcript.
+//
+// The vendored file's own description ends "the digest of the transcript
+// alone is e2 for either handover", which is the one sentence in it a
+// reader could act on and build an incompatible prover from - a proof
+// bound to a digest with no docType in it verifies against nothing. The
+// vectors are right and say so themselves: every `digest` entry carries a
+// doc_type beside its transcript. The sentence is wrong, it is not ours
+// to edit (see testdata/SOURCE), and this is what keeps it from pulling
+// this repository toward it.
+func TestTheDigestIsNotOfTheTranscriptAlone(t *testing.T) {
+	vectors := loadChallengeVectors(t)
+	require.NotEmpty(t, vectors.Digest, "the digest vectors are what this is about")
+
+	for _, tc := range vectors.Digest {
+		transcript, err := hex.DecodeString(tc.SessionTranscriptHex)
+		require.NoError(t, err)
+
+		e2, err := MdocChallengeDigest(transcript, tc.DocType)
+		require.NoError(t, err)
+		require.Equal(t, tc.ChallengeDigestHex, hex.EncodeToString(e2[:]))
+
+		// Not the transcript's own digest.
+		bare := sha256.Sum256(transcript)
+		assert.NotEqual(t, hex.EncodeToString(bare[:]), tc.ChallengeDigestHex,
+			"e2 is not SHA-256 of the session transcript")
+
+		// And the docType is load-bearing: another one gives another e2.
+		other, err := MdocChallengeDigest(transcript, tc.DocType+".other")
+		require.NoError(t, err)
+		assert.NotEqual(t, e2, other, "the docType is what makes e2 this credential type's")
+	}
+}

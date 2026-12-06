@@ -26,3 +26,21 @@ exemption would expire; it did, and the comparison is total.
 Re-vendor rather than edit. A local change turns a cross-implementation check
 into a self-consistency one that passes while the verifier and the provers
 disagree - which is the single failure this file exists to prevent.
+
+## A known wording defect in the vendored description, to fix UPSTREAM
+
+The file's own `description` ends "the digest of the transcript alone is
+e2 for either handover". That is wrong, and it is the one sentence in it
+a reader could act on and build an incompatible prover from: e2 is
+SHA-256 of the device-authentication MESSAGE, which carries the docType -
+see SPEC.md section 3, and the `digest` vectors themselves, every one of
+which has a `doc_type` beside its transcript. SHA-256 of the transcript
+alone is not e2 for either handover, and a proof bound to it verifies
+against nothing.
+
+Not edited here, for the reason the paragraph above gives: a local change
+turns a cross-implementation check into a self-consistency one. The
+vectors are correct and the implementation agrees with all of them; it is
+the prose that needs correcting in zk-cred-vega and zk-cred-longfellow.
+TestTheDigestIsNotOfTheTranscriptAlone pins the construction here so the
+sentence cannot pull this repository toward it.
