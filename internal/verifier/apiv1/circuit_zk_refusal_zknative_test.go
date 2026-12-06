@@ -50,10 +50,35 @@ func TestZkpReqProofRefusalsAreClassified(t *testing.T) {
 			t.Context(),
 			openid4vp.ZkpPresentation{Pseudonyms: map[string][]byte{}},
 			circuitZkSession{},
-			[]openid4vp.ReqItem{{FnID: openid4vp.FunctionAgeCheck, Return: "age"}},
+			[]openid4vp.ReqItem{{FnID: openid4vp.FunctionAgeCheck, Return: "age", Params: map[string]any{"ge": "2008-10-07"}}},
 			&issuerKey.PublicKey,
 		)
 		assertRefusal(t, err, CodeZkpReqNothingChecked)
+	})
+
+	// And the age_check needs a date to be about. Both sentinels together
+	// disable both of the circuit's comparisons, so a boundless item
+	// would be proved by any birth date at all - which is why the request
+	// is never built. Deliberately NOT a classified refusal: the req
+	// items are this verifier's own request, so a boundless one is this
+	// verifier failing to do its job, and a wallet author told "your
+	// presentation is bad" would go looking for a defect that is not
+	// theirs.
+	t.Run("an age_check with no bound never reaches the backend", func(t *testing.T) {
+		_, err := client.verifyCircuitZkPresentation(
+			t.Context(),
+			openid4vp.ZkpPresentation{Pseudonyms: map[string][]byte{"nym": make([]byte, 32)}},
+			circuitZkSession{},
+			[]openid4vp.ReqItem{
+				{FnID: openid4vp.FunctionPseudonym, Return: "nym"},
+				{FnID: openid4vp.FunctionAgeCheck, Return: "age"},
+			},
+			&issuerKey.PublicKey,
+		)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "sets no bound")
+		_, classified := zkpReqRefusalFrom(err)
+		assert.False(t, classified, "a request this verifier built wrong is not the wallet's business")
 	})
 }
 
