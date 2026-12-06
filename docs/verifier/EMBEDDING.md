@@ -226,6 +226,43 @@ verifier:
   host that set it gets it back. Any host under a `domain` you set can read
   the session, so set it to a domain the deployment controls.
 
+These two keys are what lets the browser KEEP the cookie across origins.
+They do not make it SEND one: cross-origin credentials are off by default
+on both sides of the fetch, so the page has to ask for them as well.
+
+- `fetch` defaults to `credentials: "same-origin"`, which sends no cookie
+  cross-origin and stores none from the response. Both halves matter: the
+  call that sets the cookie (`POST /ui/interaction`) needs it as much as
+  the calls that read it.
+- `EventSource` defaults to `withCredentials: false`, so a cookie-backed
+  `/ui/notify` stream without `?session_id=` arrives with no session and is
+  answered 400.
+
+```js
+// Creates the session, and stores verifier_user_session.
+const started = await fetch("https://verifier.example.com/ui/interaction", {
+  method: "POST",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ dcql_query: query }),
+});
+
+// Reads it back. Without withCredentials this is a 400.
+const events = new EventSource("https://verifier.example.com/ui/notify", { withCredentials: true });
+```
+
+The server side of that is `api_server.cors.allowed_origins`: a browser
+refuses a credentialed cross-origin response unless the origin is named
+there explicitly, and `*` does not count.
+
+One more thing the widened cookie does not buy: a write that takes its
+session FROM the cookie has to come from a page this verifier serves.
+`POST /verification/session-preference` without `session_id` is the one
+such endpoint, and it checks `Sec-Fetch-Site` - and `Origin` where a
+client sends no Fetch Metadata - so a request made from a page on another
+origin is refused with 403 whatever the cookie says. Send `session_id` in
+the body from another origin; that path reads no cookie at all.
+
 **Prefer same-origin.** Putting the verifier behind the relying party's own
 reverse proxy - say `https://rp.example.com/verify/` - avoids all of this:
 no CORS entry, no cookie widening, and the session cookie stays host-only.

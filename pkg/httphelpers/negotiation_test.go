@@ -67,3 +67,42 @@ func TestPrefersJSONIgnoresAQualityOutsideTheGrammar(t *testing.T) {
 	assert.True(t, PrefersJSON("application/json;q=1, text/html;q=0.9"))
 	assert.False(t, PrefersJSON("application/json;q=0, text/html;q=0.1"))
 }
+
+// A media range's parameters may carry quoted values, and a quoted value
+// may contain a comma or a semicolon. Splitting on every one of them
+// detached text/html's q=0 into a range of its own, left text/html with
+// the default quality of 1, and served HTML to a client that had asked
+// for JSON and refused HTML by name.
+func TestPrefersJSONReadsSeparatorsOutsideQuotedValues(t *testing.T) {
+	for name, tc := range map[string]struct {
+		accept string
+		want   bool
+	}{
+		"a comma inside a quoted parameter": {
+			accept: `text/html;profile="https://example.com/a,b";q=0, application/json;q=0.9`,
+			want:   true,
+		},
+		"a semicolon inside a quoted parameter": {
+			accept: `text/html;profile="a;b";q=0, application/json;q=0.9`,
+			want:   true,
+		},
+		"an escaped quote inside a quoted parameter": {
+			accept: `text/html;profile="a\",b";q=0, application/json;q=0.9`,
+			want:   true,
+		},
+		"a quoted comma that does not change the ranking": {
+			accept: `text/html;profile="a,b";q=0.9, application/json;q=0.1`,
+			want:   false,
+		},
+		"an unterminated quote is still read as one range": {
+			accept: `text/html;profile="a,b;q=0, application/json;q=0.9`,
+			want:   false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := PrefersJSON(tc.accept); got != tc.want {
+				t.Errorf("PrefersJSON(%q) = %v, want %v", tc.accept, got, tc.want)
+			}
+		})
+	}
+}
