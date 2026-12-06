@@ -141,7 +141,14 @@ func (c *Client) verifyCircuitZkScope(
 		// T and where it came from, before the proof is checked. A
 		// time-binding mismatch is otherwise indistinguishable from a
 		// bad proof, and this line is what tells the two apart in a
-		// log. Per presentation, because T is.
+		// log.
+		//
+		// Here rather than once per response, because T is the
+		// PROVER's: circuitZkSessionFor deliberately leaves Now unset,
+		// so logging it before this loop printed 0001-01-01T00:00:00Z
+		// and an empty source for every response - the one line meant
+		// to explain a time-binding failure, saying nothing about the
+		// time anything was bound to.
 		c.log.Debug("zkp_req proof time", "scope", scope, "system_id", presentation.SystemID,
 			"t", presentationSession.Now.UTC().Format(openid4vp.ProofTimeLayout),
 			"t_source", presentationSession.NowSource)
