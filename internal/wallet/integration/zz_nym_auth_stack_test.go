@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/mdoc"
 	"github.com/SUNET/vc/pkg/openid4vci"
 	"github.com/SUNET/vc/pkg/testsupport/jwktest"
@@ -394,7 +395,7 @@ func TestStack_NymAuth(t *testing.T) {
 					require.NotNil(t, response.CredentialMetadata)
 					require.Len(t, response.CredentialMetadata.AuxiliaryData, 1)
 					entry := response.CredentialMetadata.AuxiliaryData[0]
-					assert.Equal(t, []string{nymAuthNamespace, "ssc"}, entry.Path)
+					assert.Equal(t, claimpath.Keys(nymAuthNamespace, "ssc"), entry.Path)
 					opening, err := base64.RawURLEncoding.DecodeString(entry.Opening)
 					require.NoError(t, err)
 					require.Len(t, opening, 16)
