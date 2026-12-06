@@ -614,7 +614,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 			// block above fixes.
 			var origin string
 			if req.DCAPI {
-				origin, err = c.dcAPIOrigin()
+				origin, err = c.dcAPIOriginFor(authCtx)
 				if err != nil {
 					c.log.Error(err, "cannot determine the DC API origin for the session transcript", "scope", scope)
 					return nil, err

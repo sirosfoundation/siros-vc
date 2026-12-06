@@ -359,6 +359,17 @@ type AuthorizationContext struct {
 	// back to the configuration.
 	ZkResponseURI string `json:"zk_response_uri,omitempty" bson:"zk_response_uri,omitempty"`
 
+	// ZkDCAPIOrigin is the expected_origins value this session's DC API
+	// request object was issued with, kept for the reason ZkResponseURI
+	// is: it is the other half of what a zkp_req proof's mdoc
+	// SessionTranscript is built over on that channel, and recomputing it
+	// at verification time reads verifier.public_url as it is NOW rather
+	// than as the wallet saw it.
+	//
+	// Empty means a session opened before this field existed, or one that
+	// never minted a DC API object, and falls back to the configuration.
+	ZkDCAPIOrigin string `json:"zk_dc_api_origin,omitempty" bson:"zk_dc_api_origin,omitempty"`
+
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
 	//
