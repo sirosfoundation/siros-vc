@@ -3,6 +3,7 @@ package apiv1
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -256,8 +257,20 @@ func TestUniqueCommitmentReset(t *testing.T) {
 	query := func(path claimpath.Pointer, key ...KeyValue) UniqueCommitmentQuery {
 		return UniqueCommitmentQuery{Scope: "nym_auth", Path: path, Key: key}
 	}
+	// What an operator does: look the record up, and reset it with the
+	// token that lookup returned. A reset is approved for a record, and a
+	// key does not name one.
+	resetRef := 0
 	reset := func(path claimpath.Pointer, key ...KeyValue) error {
-		return c.ResetUniqueCommitment(t.Context(), &ResetUniqueCommitmentRequest{UniqueCommitmentQuery: query(path, key...), EvidenceRef: "case-1"}, "operator")
+		q := query(path, key...)
+		token := ""
+		if found, err := c.LookupUniqueCommitment(t.Context(), &q); err == nil {
+			token = found.RecordToken
+		}
+		resetRef++
+		return c.ResetUniqueCommitment(t.Context(), &ResetUniqueCommitmentRequest{
+			UniqueCommitmentQuery: q, EvidenceRef: fmt.Sprintf("case-%d", resetRef), RecordToken: token,
+		}, "operator")
 	}
 	identifiers := func(pan string) KeyValue {
 		return KeyValue{Path: ssc, Inputs: map[string]string{"issuing_country": "SE", "personal_administrative_number": pan}}
@@ -293,6 +306,59 @@ func TestUniqueCommitmentReset(t *testing.T) {
 		require.ErrorAs(t, refusal.err, &detailed, rule)
 		assert.Equal(t, refusal.status, detailed.HTTPStatus, rule)
 	}
+}
+
+// A reset is approved for a RECORD, and a key does not name one. Between
+// the lookup an operator reads and the reset they send, another reset can
+// remove that record and the holder can register a new commitment - and a
+// reset naming only the key removed the new record, for a credential
+// nobody had approved removing, and answered 204.
+func TestUniqueCommitmentResetNeedsTheRecordItWasReadFrom(t *testing.T) {
+	c, derivations := nymAuthClient(t)
+	ssc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "ssc")
+	psc := claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "psc")
+	document := []byte(`{"birth_date":"2011-06-15"}`)
+	wallet := func(seed string) []openid4vci.AuxiliaryDataEntry {
+		commitment := sha256.Sum256([]byte(seed))
+		return []openid4vci.AuxiliaryDataEntry{{
+			Type: "hash_commitment", Alg: "sha-256", Path: psc,
+			Commitment: base64.RawURLEncoding.EncodeToString(commitment[:]),
+		}}
+	}
+	q := UniqueCommitmentQuery{Scope: "nym_auth", Path: psc, Key: []KeyValue{
+		{Path: ssc, Inputs: map[string]string{"issuing_country": "SE", "personal_administrative_number": "pan-700"}},
+	}}
+	resetWith := func(token, ref string) error {
+		return c.ResetUniqueCommitment(t.Context(), &ResetUniqueCommitmentRequest{
+			UniqueCommitmentQuery: q, EvidenceRef: ref, RecordToken: token,
+		}, "operator")
+	}
+
+	_, err := issueAuxiliaryData(t, c, "nym_auth", derivations, nymAuthSubject("pan-700"), document, wallet("first"))
+	require.NoError(t, err)
+
+	// The operator reads the record.
+	read, err := c.LookupUniqueCommitment(t.Context(), &q)
+	require.NoError(t, err)
+	require.NotEmpty(t, read.RecordToken, "a lookup must name the record it found")
+
+	// Somebody else resets it, and the holder registers a new commitment.
+	require.NoError(t, resetWith(read.RecordToken, "case-other"))
+	_, err = issueAuxiliaryData(t, c, "nym_auth", derivations, nymAuthSubject("pan-700"), document, wallet("second"))
+	require.NoError(t, err, "after the reset the next commitment is recorded")
+
+	// Only then is the form sent.
+	var refused *helpers.Error
+	require.ErrorAs(t, resetWith(read.RecordToken, "case-stale"), &refused)
+	assert.Equal(t, http.StatusConflict, refused.HTTPStatus)
+	assert.Equal(t, "record_replaced", refused.Title, "the operator is told to look it up again, not that the reference was used")
+
+	after, err := c.LookupUniqueCommitment(t.Context(), &q)
+	require.NoError(t, err, "the record nobody approved removing stays")
+	assert.NotEqual(t, read.RecordToken, after.RecordToken, "and it is a different record")
+
+	// Read again, it resets.
+	require.NoError(t, resetWith(after.RecordToken, "case-fresh"))
 }
 
 // The reset form offers each set of identifiers the openings read, and a
@@ -424,6 +490,10 @@ type memoryCommitments map[string]memoryRecord
 type memoryRecord struct {
 	commitment []byte
 	at         time.Time
+	// token names THIS record, as the real store's generation does: a
+	// record stored where none was is a new one, and a reset is approved
+	// for the record an operator read.
+	token string
 }
 
 func (m memoryCommitments) Reserve(_ context.Context, commitments []db.UniqueCommitment, at time.Time) (db.UniqueCommitmentReservation, error) {
@@ -433,7 +503,7 @@ func (m memoryCommitments) Reserve(_ context.Context, commitments []db.UniqueCom
 		record, ok := m[k]
 		switch {
 		case !ok:
-			m[k] = memoryRecord{commitment: c.Commitment, at: at}
+			m[k] = memoryRecord{commitment: c.Commitment, at: at, token: rand.Text()}
 			reserved.keys = append(reserved.keys, k)
 		case !bytes.Equal(record.commitment, c.Commitment):
 			reserved.release()
@@ -467,13 +537,17 @@ func (m memoryCommitments) Find(_ context.Context, key db.UniqueCommitmentKey) (
 	if !ok {
 		return db.UniqueCommitmentRecord{}, db.ErrNoDocuments
 	}
-	return db.UniqueCommitmentRecord{AcceptedAt: record.at}, nil
+	return db.UniqueCommitmentRecord{AcceptedAt: record.at, Token: record.token}, nil
 }
 
-func (m memoryCommitments) Reset(_ context.Context, key db.UniqueCommitmentKey, _ db.UniqueCommitmentReset) error {
+func (m memoryCommitments) Reset(_ context.Context, key db.UniqueCommitmentKey, approval db.UniqueCommitmentReset) error {
 	k := fmt.Sprint(key)
-	if _, ok := m[k]; !ok {
+	record, ok := m[k]
+	if !ok {
 		return db.ErrNoDocuments
+	}
+	if approval.RecordToken != record.token {
+		return db.ErrResetRecordReplaced
 	}
 	delete(m, k)
 	return nil

@@ -101,25 +101,35 @@ func (c *Client) ResetUniqueCommitment(ctx context.Context, req *ResetUniqueComm
 		return err
 	}
 	approval := db.UniqueCommitmentReset{ApprovedBy: approvedBy, EvidenceRef: req.EvidenceRef, At: time.Now(), RecordToken: req.RecordToken}
-	reset := 0
+	// One record, and the token says which. A key part whose openings read
+	// the same claims gives several candidate keys, and a lookup answers
+	// from the first that holds a record - so the other candidates hold
+	// records this approval was not read from, and a 409 from one of them
+	// says nothing about the one that was. They are skipped, and
+	// record_replaced is the answer only when no candidate holds the
+	// record the approval names.
+	var replaced error
 	for _, key := range keys {
 		err := c.uniqueCommitmentStore.Reset(ctx, key, approval)
 		switch {
 		case errors.Is(err, db.ErrNoDocuments):
 			continue
 		case errors.Is(err, db.ErrResetRecordReplaced):
-			return helpers.NewErrorDetailsWithStatus("record_replaced", err.Error(), http.StatusConflict)
+			replaced = err
+			continue
 		case errors.Is(err, db.ErrResetEvidenceUsed):
 			return helpers.NewErrorDetailsWithStatus("evidence_used", err.Error(), http.StatusConflict)
 		case err != nil:
 			return err
 		}
-		reset++
+		// The approval named one record and it has been reset. Nothing
+		// else can hold that token.
+		return nil
 	}
-	if reset == 0 {
-		return noCommitment()
+	if replaced != nil {
+		return helpers.NewErrorDetailsWithStatus("record_replaced", replaced.Error(), http.StatusConflict)
 	}
-	return nil
+	return noCommitment()
 }
 
 func noCommitment() error {

@@ -318,13 +318,24 @@ window.adminApp = function () {
                     this.hc.message = { kind: 'done', text: 'Commitment reset.' };
                 } else if (resp.status === 404) {
                     this.nothingRecorded();
-                } else if (resp.status === 409 && this.hc.found) {
-                    // The record moved under the form: another reset
-                    // removed it and the holder registered a new
-                    // commitment. Look it up again rather than approving
-                    // the removal of a record nobody read.
-                    this.hc.found = null;
-                    this.hc.message = { kind: 'error', text: 'This commitment changed since it was looked up. Find it again before resetting.' };
+                } else if (resp.status === 409) {
+                    // Two different 409s. record_replaced means the record
+                    // moved under the form - another reset removed it and
+                    // the holder registered a new commitment - so looking
+                    // it up again is the way out. evidence_used is not:
+                    // the reference has to change, and discarding the
+                    // lookup would send the operator round a loop that
+                    // cannot end.
+                    const body = await resp.json().catch(() => ({}));
+                    const err = (body && body.error) || {};
+                    if (err.title === 'record_replaced') {
+                        if (current()) {
+                            this.hc.found = null;
+                            this.hc.message = { kind: 'error', text: 'This commitment changed since it was looked up. Find it again before resetting.' };
+                        }
+                    } else if (current()) {
+                        this.hc.message = { kind: 'error', text: err.details || err.title || resp.statusText };
+                    }
                 } else {
                     const text = await errorMessage(resp);
                     if (current()) this.hc.message = { kind: 'error', text };
