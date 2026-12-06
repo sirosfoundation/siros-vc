@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/SUNET/vc/pkg/pki"
 )
 
 // A 401 answering a CACHED token is the token being stale, not the service
@@ -808,7 +810,7 @@ func TestRedactURLBlanksTheWholeUserinfo(t *testing.T) {
 // (net/http/client.go: `ue.(*url.Error).URL = loc`). Everything that
 // printed Do's error printed the thing the policy existed to hide.
 func TestARefusedRedirectDoesNotPrintTheLocation(t *testing.T) {
-	const location = "https://alice:s3cr3t@elsewhere.example/allocate?assertion=eyJhbGc"
+	const location = "https://alice:s3cr3t@elsewhere.example/allocate?client_assertion=eyJhbGc#tok=abc"
 
 	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", location)
@@ -827,7 +829,10 @@ func TestARefusedRedirectDoesNotPrintTheLocation(t *testing.T) {
 	if refusal == nil {
 		t.Fatal("a 3xx with a Location was not refused")
 	}
-	for _, secret := range []string{"alice", "s3cr3t"} {
+	// Userinfo is not the only place a credential fits: a Location is
+	// written by whoever answered, and a query or fragment it chose is
+	// theirs too.
+	for _, secret := range []string{"alice", "s3cr3t", "client_assertion", "eyJhbGc", "tok=abc"} {
 		if strings.Contains(refusal.Error(), secret) {
 			t.Errorf("the refusal names %q: %v", secret, refusal)
 		}
@@ -911,8 +916,15 @@ func TestATruncated401StillDiscardsTheToken(t *testing.T) {
 	defer c.Close()
 
 	// The refill worker allocates too, and each of its attempts would
-	// fetch its own token. Stop it, then measure.
+	// fetch its own token. Stop it, and drop the token it cached on its
+	// way out: Close cancels the allocation but leaves the cache, so the
+	// measured Take would legitimately reuse that token for its first
+	// request and the count would come out one short with nothing wrong.
 	c.Close()
+	c.tokenMu.Lock()
+	c.token, c.tokenExp = "", time.Time{}
+	c.tokenMu.Unlock()
+
 	tokensBefore := fake.tokenCalls.Load()
 	allocatesBefore := allocates.Load()
 
@@ -930,9 +942,68 @@ func TestATruncated401StillDiscardsTheToken(t *testing.T) {
 	if attempts < 2 {
 		t.Fatalf("the truncated 401 was tried %d time(s); its status was never looked at", attempts)
 	}
-	// And a fresh token every time, which is what discarding the refused
-	// one looks like from here.
-	if tokens != attempts {
-		t.Fatalf("%d allocate attempts fetched %d tokens; a token the service refused was kept and reused", attempts, tokens)
+	// And a fresh token for every one of them, which is what discarding
+	// the refused one looks like from here. At least, rather than
+	// exactly: the retry budget can run out between a token fetch and the
+	// allocate it was fetched for, which leaves one more token than
+	// attempts and is not a reuse.
+	if tokens < attempts {
+		t.Fatalf("%d allocate attempts fetched only %d tokens; a token the service refused was kept and reused", attempts, tokens)
 	}
+}
+
+// A signer that does not answer must not hold the whole client.
+//
+// pki.Signer takes a context and the PKCS#11 backend ignores it, so a
+// stalled HSM held an empty-pool Take past TakeFallbackTimeout and held
+// Close open behind the refill worker's token fetch. Neither bound this
+// package promises could be kept by a deployment using the one signer
+// backend it exists for.
+func TestAStalledSignerDoesNotOutlastTheCallsBound(t *testing.T) {
+	fake := newFakeStatusService(t)
+
+	release := make(chan struct{})
+	defer close(release)
+	stalled := &blockingSigner{Signer: softwareSigner(testKey(t)), until: release}
+
+	cfg := fastConfig(fake, testKey(t))
+	cfg.Signer = stalled
+	cfg.TakeFallbackTimeout = 150 * time.Millisecond
+	c, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Take, with nothing in the pool and a signer that never answers.
+	start := time.Now()
+	if _, err := c.Take(context.Background()); err == nil {
+		t.Fatal("a Take whose signer never answered must not yield an entry")
+	}
+	if elapsed := time.Since(start); elapsed > 2*cfg.TakeFallbackTimeout {
+		t.Fatalf("Take took %v with a stalled signer; its own fallback timeout is %v", elapsed, cfg.TakeFallbackTimeout)
+	}
+
+	// And Close, which waits on the refill worker.
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return while the signer was stalled")
+	}
+}
+
+// blockingSigner signs only once until is closed, which is what an HSM
+// that has stopped answering looks like from here.
+type blockingSigner struct {
+	pki.Signer
+	until chan struct{}
+}
+
+func (s *blockingSigner) Sign(ctx context.Context, digest []byte) ([]byte, error) {
+	<-s.until
+	return s.Signer.Sign(ctx, digest)
 }

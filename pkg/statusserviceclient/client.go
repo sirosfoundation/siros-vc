@@ -528,7 +528,29 @@ func redirectRefused(resp *http.Response) error {
 		target = resolved.String()
 	}
 	return fmt.Errorf("statusserviceclient: %s %s redirected to %s, and this client does not follow redirects away from a configured endpoint",
-		resp.Request.Method, redactURL(resp.Request.URL.String()), redactURL(target))
+		resp.Request.Method, redactLocation(resp.Request.URL.String()), redactLocation(target))
+}
+
+// redactLocation is redactURL for a URL that goes into a diagnostic: as
+// well as the userinfo, it drops the query and the fragment.
+//
+// Userinfo is not the only place a credential fits. A redirect target
+// comes from a Location header, and whoever wrote it chooses what to put
+// in it - `?client_assertion=<JWT>` is this issuer's signed identity in a
+// query string, and the refusal carrying it goes to the refill log like
+// every other error here. Scheme, host and path are what the
+// misconfiguration is diagnosed from; the rest is the sender's to choose,
+// and none of it is needed to say where the request was being sent.
+func redactLocation(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<unparseable url>"
+	}
+	if u.User != nil {
+		u.User = url.User("xxxxx")
+	}
+	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
+	return u.String()
 }
 
 // requireHTTPEndpoint rejects a missing endpoint, or one this client cannot

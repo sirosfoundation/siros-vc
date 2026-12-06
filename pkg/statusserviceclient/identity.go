@@ -60,9 +60,43 @@ func buildAssertion(ctx context.Context, issuerID string, signer pki.Signer, aud
 	// leave the device - and it converts an ASN.1 DER ECDSA signature to the
 	// JWS P1363 form for backends that return DER. alg and kid come from the
 	// signer.
-	signed, err := jose.MakeJWT(ctx, jwt.MapClaims{"jwk": jwkMap}, claims, signer)
+	signed, err := signWithin(ctx, func() (string, error) {
+		return jose.MakeJWT(ctx, jwt.MapClaims{"jwk": jwkMap}, claims, signer)
+	})
 	if err != nil {
 		return "", fmt.Errorf("sign client assertion: %w", err)
 	}
 	return signed, nil
+}
+
+// signWithin runs sign with the deadline ctx carries, whatever the signer
+// does with it.
+//
+// pki.Signer takes a context and the PKCS#11 backend ignores it: its Sign
+// is a blocking call into the module. A stalled HSM therefore held an
+// empty-pool Take or a SetStatus past TakeFallbackTimeout, and held Close
+// open behind the refill worker's token fetch - the two bounds this
+// package promises, neither of which it could keep.
+//
+// The goroutine outlives the call when that happens, and ends by itself
+// when the device answers; its result is dropped. That is the cost of
+// bounding a call the backend will not bound, and one goroutine per
+// stalled signature is a better answer than a client that cannot be
+// closed.
+func signWithin(ctx context.Context, sign func() (string, error)) (string, error) {
+	type signature struct {
+		signed string
+		err    error
+	}
+	done := make(chan signature, 1)
+	go func() {
+		signed, err := sign()
+		done <- signature{signed: signed, err: err}
+	}()
+	select {
+	case s := <-done:
+		return s.signed, s.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("the signer did not answer within this call's deadline: %w", ctx.Err())
+	}
 }
