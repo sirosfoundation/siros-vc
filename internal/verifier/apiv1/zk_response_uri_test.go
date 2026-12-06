@@ -47,3 +47,34 @@ func TestTheZkResponseURIComesFromTheSession(t *testing.T) {
 		assert.Equal(t, "https://verifier.example/verification/direct_post", got)
 	})
 }
+
+// The DC API channel's other half, for the same reason: expected_origins
+// is in the transcript a wallet proves over, so verification has to read
+// back the origin the request object was issued with rather than
+// recompute it from a configuration that may have moved.
+func TestTheDCAPIOriginComesFromTheSession(t *testing.T) {
+	client := &Client{cfg: &model.Cfg{Verifier: &model.Verifier{PublicURL: "https://verifier.example"}}}
+
+	authCtx := &cache.AuthorizationContext{ZkDCAPIOrigin: "https://as-issued.example"}
+	got, err := client.dcAPIOriginFor(authCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "https://as-issued.example", got)
+
+	client.cfg.Verifier.PublicURL = "https://moved.example"
+	got, err = client.dcAPIOriginFor(authCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "https://as-issued.example", got,
+		"a proof is bound to the origin the wallet saw, not to the one configured now")
+
+	// A session opened before the field, or one that never minted a DC
+	// API object, falls back to the configuration - canonicalised, as
+	// a browser emits it.
+	client.cfg.Verifier.PublicURL = "https://VERIFIER.example:443/ui"
+	got, err = client.dcAPIOriginFor(&cache.AuthorizationContext{})
+	require.NoError(t, err)
+	assert.Equal(t, "https://verifier.example", got)
+
+	got, err = client.dcAPIOriginFor(nil)
+	require.NoError(t, err)
+	assert.Equal(t, "https://verifier.example", got)
+}

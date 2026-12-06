@@ -3,6 +3,7 @@ package apiv1
 import (
 	"fmt"
 
+	"github.com/SUNET/vc/internal/verifier/cache"
 	"github.com/SUNET/vc/pkg/openid4vp"
 )
 
@@ -21,6 +22,21 @@ import (
 // serving it from some other host would produce a transcript the wallet did
 // not build, and verification fails - visibly, rather than by accepting
 // something unbound.
+// dcAPIOriginFor is dcAPIOrigin for a session that has one recorded.
+//
+// The session's own value wins where it has one: it is the origin the DC
+// API request object was ISSUED with, and the configuration can have
+// moved since - a changed public_url, or a replica configured with a
+// different one, recomputes an origin the wallet never saw and refuses a
+// valid proof. An empty one is a session opened before the field existed,
+// or one that never minted a DC API object.
+func (c *Client) dcAPIOriginFor(authCtx *cache.AuthorizationContext) (string, error) {
+	if authCtx != nil && authCtx.ZkDCAPIOrigin != "" {
+		return authCtx.ZkDCAPIOrigin, nil
+	}
+	return c.dcAPIOrigin()
+}
+
 func (c *Client) dcAPIOrigin() (string, error) {
 	raw := c.cfg.Verifier.PublicURL
 	if raw == "" {
