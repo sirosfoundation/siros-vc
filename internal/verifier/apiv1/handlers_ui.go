@@ -670,6 +670,12 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to construct response URI: %w", err)
 	}
+	// Pinned on the session, like the zkp_req offer above: this exact
+	// string goes into the request object below and into the mdoc
+	// SessionTranscript the wallet builds its proof over, so verification
+	// has to read back what was SENT rather than recompute it from a
+	// configuration that may have moved.
+	authorizationContext.ZkResponseURI = responseURI
 
 	// direct_post.jwt: encrypted, cross-device-network delivery. Nothing is
 	// conditional here any more - the mode follows the channel, and the DC

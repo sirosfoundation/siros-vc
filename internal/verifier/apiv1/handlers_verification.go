@@ -252,7 +252,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 		// A scope no credential query names belongs in the loop
 		// below, where it fails.
 		if query, known := c.requestedQueryExact(authCtx, scopeQueryIDs, scope); known && openid4vp.IsZkpReqFormat(query.Format) {
-			responseURI, err := c.zkResponseURI(scope)
+			responseURI, err := c.zkResponseURI(authCtx, scope)
 			if err != nil {
 				return nil, err
 			}
@@ -571,7 +571,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 			// "direct_post" responseURI can never verify against a
 			// recomputed transcript using a different one, regardless of
 			// whether the underlying disclosed claims are correct.
-			responseURI, err := c.zkResponseURI(scope)
+			responseURI, err := c.zkResponseURI(authCtx, scope)
 			if err != nil {
 				return nil, err
 			}

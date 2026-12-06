@@ -343,6 +343,22 @@ type AuthorizationContext struct {
 	// plainly for the same measured reason as the field above.
 	OfferedZkpReqProofSystems []string `json:"offered_zkp_req_proof_systems" bson:"offered_zkp_req_proof_systems"`
 
+	// ZkResponseURI is the response_uri this session's request object was
+	// issued with, kept for the same reason as the two offers above: it is
+	// part of the mdoc SessionTranscript a zkp_req proof is bound to, and
+	// recomputing it at verification time reads the configuration as it is
+	// NOW rather than as the wallet saw it.
+	//
+	// A public_url changed mid-session, or two replicas configured with
+	// different ones, therefore refused a genuinely valid proof with
+	// InvalidSumcheckProof - the same failure zkResponseURI's own comment
+	// records from a live deployment, reached without anyone deriving the
+	// URI differently.
+	//
+	// Empty means a session opened before this field existed, which falls
+	// back to the configuration.
+	ZkResponseURI string `json:"zk_response_uri,omitempty" bson:"zk_response_uri,omitempty"`
+
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
 	//
