@@ -58,6 +58,8 @@ type Apiv1 interface {
 	OAuthAuthorizationChallenge(ctx context.Context, req *apiv1.AuthorizationChallengeRequest) (*apiv1.AuthorizationChallengeResponse, error)
 	PrepareIssuance(ctx context.Context, req *apiv1.PrepareIssuanceRequest) (*apiv1.PrepareIssuanceReply, error)
 	PrepareLegacyIssuance(ctx context.Context, req *apiv1.LegacyPrepareIssuanceRequest) (*apiv1.PrepareIssuanceReply, error)
+	ResetUniqueCommitment(ctx context.Context, req *apiv1.ResetUniqueCommitmentRequest, approvedBy string) error
+	LookupUniqueCommitment(ctx context.Context, query *apiv1.UniqueCommitmentQuery) (*apiv1.UniqueCommitmentLookup, error)
 	IssuanceStatus(ctx context.Context, req *apiv1.IssuanceStatusRequest) (*apiv1.IssuanceStatusReply, error)
 	OAuthAuthorize(ctx context.Context, req *openid4vci.AuthorizeRequest) (*openid4vci.AuthorizationResponse, error)
 	OAuthAuthorizationConsent(ctx context.Context, req *apiv1.OauthAuthorizationConsentRequest) (*apiv1.OAuthAuthorizationConsentResponse, error)

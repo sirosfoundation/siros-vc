@@ -21,7 +21,7 @@ import (
 func TestOpeningInputs(t *testing.T) {
 	list := []Derivation{
 		{Lowercase: &LowercaseArgs{Input: claimpath.Ref{Path: claimpath.Keys("email")}}},
-		{HashCommitment: &HashCommitmentArgs{Path: claimpath.Keys("ns", "ssc"), Opening: OpeningArgs{
+		{HashCommitment: &HashCommitmentArgs{Path: claimpath.Keys("ns", "ssc"), Opening: &OpeningArgs{
 			HKDF: &HKDFOpeningArgs{SecretPath: "/unused", Inputs: []claimpath.Ref{{Path: claimpath.Keys("country")}, {Path: claimpath.Keys("subject", "pan")}, {Path: claimpath.Keys("absent")}}, Bytes: 16},
 		}}},
 	}

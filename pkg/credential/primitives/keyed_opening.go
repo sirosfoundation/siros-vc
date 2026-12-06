@@ -42,6 +42,8 @@ type HMACOpeningArgs = KeyedOpeningArgs[hmacSHA256]
 // ValueOpener is an hkdf or hmac opening: a function of the secret and the
 // values of its input claims.
 type ValueOpener interface {
+	// InputClaims are the input claims, in their configured order.
+	InputClaims() []claimpath.Ref
 	// OpenValues derives the opening from the values of the input claims,
 	// in their configured order.
 	OpenValues(values []string) ([]byte, error)
@@ -98,6 +100,9 @@ func (a *KeyedOpeningArgs[F]) name() string {
 }
 
 func (a *KeyedOpeningArgs[F]) inputs() []claimpath.Ref { return a.Inputs }
+
+// InputClaims implements ValueOpener.
+func (a *KeyedOpeningArgs[F]) InputClaims() []claimpath.Ref { return a.Inputs }
 
 func (a *KeyedOpeningArgs[F]) validate() error {
 	_, err := a.key()

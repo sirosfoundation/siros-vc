@@ -534,17 +534,17 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 	if err != nil {
 		return nil, err
 	}
-	documentData, toWallet, err := c.issueAuxiliaryData(ctx, scope, authContext, openingSource, documentData, fromWallet)
+	source, err := c.sourceDerivations(scope, authContext, openingSource)
+	if err != nil {
+		c.log.Error(err, "failed to read the derivations of the data source", "scope", scope)
+		return nil, err
+	}
+	applied, err := c.admitAuxiliaryData(ctx, scope, source, documentData, fromWallet, req.CredentialResponseEncryption != nil)
 	if err != nil {
 		c.log.Error(err, "failed to apply auxiliary data", "scope", scope)
 		return nil, err
 	}
-	if len(toWallet) > 0 && req.CredentialResponseEncryption == nil {
-		return nil, &openid4vci.Error{
-			Err:              openid4vci.ErrInvalidEncryptionParameters,
-			ErrorDescription: "this credential sends an opening: request credential_response_encryption",
-		}
-	}
+	documentData = applied.documentData
 
 	var credentials []openid4vci.Credential
 	var issueErr error
@@ -566,6 +566,7 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 	if issueErr == nil && len(credentials) == 0 {
 		issueErr = errors.New("no credentials were issued")
 	}
+	issueErr = c.settleUniqueCommitments(ctx, applied, issueErr)
 
 	formatAttr := metric.WithAttributes(attribute.String("format", format))
 	if issueErr != nil {
@@ -599,8 +600,8 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 		response.NotificationID = notificationID
 	}
 	c.recordIssuanceStatus(ctx, authContext.IssuanceID, IssuanceStatusCredentialIssued, "", 0)
-	if len(toWallet) > 0 {
-		response.AddAuxiliaryData(toWallet...)
+	if len(applied.toWallet) > 0 {
+		response.AddAuxiliaryData(applied.toWallet...)
 	}
 	return response, nil
 }
