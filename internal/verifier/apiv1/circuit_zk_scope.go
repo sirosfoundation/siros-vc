@@ -104,12 +104,6 @@ func (c *Client) verifyCircuitZkScope(
 		return nil, c.zkpReqError(scope, "cannot build the zkp_req session transcript", err, "dc_api", dcAPI)
 	}
 
-	// T and where it came from, before any proof is checked. A
-	// time-binding mismatch is otherwise indistinguishable from a bad
-	// proof, and this line is what tells the two apart in a log.
-	c.log.Debug("zkp_req proof time", "scope", scope,
-		"t", session.Now.UTC().Format("2006-01-02T15:04:05Z"), "t_source", session.NowSource)
-
 	credentials := make([]sdjwtvc.CredentialCache, 0, len(presentations))
 	for _, presentation := range presentations {
 		// Q comes from the presentation's own issuer chain, and the
@@ -136,6 +130,20 @@ func (c *Client) verifyCircuitZkScope(
 		presentationSession := session
 		presentationSession.Now = proofTime
 		presentationSession.NowSource = proofTimeSource
+
+		// T and where it came from, before any proof is checked. A
+		// time-binding mismatch is otherwise indistinguishable from a
+		// bad proof, and this line is what tells the two apart in a
+		// log.
+		//
+		// Here rather than once per response, because T is the
+		// PROVER's: circuitZkSessionFor deliberately leaves Now unset,
+		// so logging it before this loop printed 0001-01-01T00:00:00Z
+		// and an empty source for every response - the one line meant
+		// to explain a time-binding failure, saying nothing about the
+		// time anything was bound to.
+		c.log.Debug("zkp_req proof time", "scope", scope, "system_id", presentation.SystemID,
+			"t", presentationSession.Now.UTC().Format("2006-01-02T15:04:05Z"), "t_source", presentationSession.NowSource)
 
 		issuerKey, err := c.circuitZkIssuerKey(ctx, presentation, presentationSession.DocType, time.Now())
 		if err != nil {
