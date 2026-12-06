@@ -381,7 +381,17 @@ func (h *UniqueCommitments) rearm(ctx context.Context, rows []uniqueCommitmentRo
 	defer cancel()
 	for _, row := range rows {
 		if err := h.backend.rearmCommitment(ctx, row.key(), row.Commitment, call); err != nil {
-			return fmt.Errorf("%w, and the commitments it had kept could not be made releasable again: %v", reason, err)
+			// The DATABASE error is what this wraps, and the reason
+			// it was rearming comes along as text. Wrapped the other
+			// way round, a conflict that then failed to clean up
+			// unwrapped as an ordinary UniqueCommitmentConflict and
+			// was answered as one - while the rows this call made
+			// permanent stayed permanent, because the release that
+			// follows removes a row BY its releasable_by and this is
+			// what was meant to put it back. A commitment no
+			// credential was issued for then sat on the key until an
+			// operator reset it, and nothing in the answer said so.
+			return fmt.Errorf("the commitments this call had kept could not be made releasable again after %v: %w", reason, err)
 		}
 	}
 	return reason

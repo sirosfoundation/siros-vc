@@ -511,6 +511,37 @@ func testAFailedKeepLeavesNothingBehind(
 		assert.NoError(t, findErr, "the restored record stays")
 	})
 
+	t.Run("a rollback that fails is reported as the failure it is", func(t *testing.T) {
+		// A keep that finds a conflict on its confirming read rolls back
+		// what it had made permanent, and the rollback can fail.
+		// Wrapping the CONFLICT there made the answer an ordinary
+		// conflict: the caller classified it as "another commitment is
+		// on record" and threw the database error away, while the rows
+		// this call made permanent stayed permanent - the release that
+		// follows removes a row by its releasable_by, which is exactly
+		// what the rollback failed to put back.
+		key := keyOf("rollback fails")
+		replace := func() {
+			assert.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{
+				ApprovedBy: "operator", EvidenceRef: "case-rollback-fails", At: now,
+			}))
+			assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now))
+		}
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now))
+
+		faulty := &UniqueCommitments{Service: store.Service, backend: &unrearmable{
+			uniqueCommitmentBackend: &resetAfterKeep{uniqueCommitmentBackend: store.backend, during: replace},
+		}}
+		err := reserveAndKeep(ctx, faulty, []UniqueCommitment{{key, first}}, now)
+		require.Error(t, err)
+
+		assert.ErrorIs(t, err, errCannotRearm, "the database failure must reach the caller")
+		var conflict *UniqueCommitmentConflict
+		assert.False(t, errors.As(err, &conflict),
+			"a rollback that failed is not an ordinary conflict, and answering it as one hides rows nothing can remove")
+		assert.Contains(t, err.Error(), "commitment", "and the reason it was rolling back is still in the message")
+	})
+
 	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
 		key := keyOf("reset mid-keep")
 		reset := func() {
@@ -755,4 +786,17 @@ func (b *staleAfterRead) record(ctx context.Context, key storedKey) (uniqueCommi
 		after()
 	}
 	return row, err
+}
+
+// errCannotRearm is the failure of unrearmable.
+var errCannotRearm = errors.New("the row could not be made releasable again")
+
+// unrearmable lets a keep claim its rows and then fails every rollback,
+// which is the ordering a database failure during settlement produces.
+type unrearmable struct {
+	uniqueCommitmentBackend
+}
+
+func (b *unrearmable) rearmCommitment(context.Context, storedKey, string, string) error {
+	return errCannotRearm
 }
