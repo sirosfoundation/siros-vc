@@ -391,3 +391,33 @@ func TestZkpReqOfferWithSystemIDValuesPasses(t *testing.T) {
 		})
 	}
 }
+
+// And an offer made only of proof_system_values is refused for the same
+// reason: the response side intersects the two lists, so a proof-system
+// filter with no system_id_values beside it permits nothing - including
+// the circuits whose proof system was just named.
+func TestZkpReqProofSystemOnlyOfferIsRefusedWhenNymAuthVerifies(t *testing.T) {
+	cfg := nymAuthCfg(t)
+	cfg.Verifier.PreferredVPFormats = &openid4vp.VPFormatsSupported{
+		ZkpReq: &openid4vp.ZkpReqFormat{ProofSystemValues: []string{"longfellow-libzk-v1"}},
+	}
+
+	err := checkNymAuthVerifier(cfg)
+	require.Error(t, err, "an offer that permits nothing started")
+	assert.Contains(t, err.Error(), "system_id_values", "the message must name what to add")
+
+	// The same escape hatch as the envelope: with nothing coming back to
+	// be bound to the offer, a request-only verifier may send it.
+	cfg.Verifier.NymAuth.Enable = false
+	assert.NoError(t, checkNymAuthVerifier(cfg))
+
+	// Named beside system_id_values it is an ordinary second filter.
+	cfg = nymAuthCfg(t)
+	cfg.Verifier.PreferredVPFormats = &openid4vp.VPFormatsSupported{
+		ZkpReq: &openid4vp.ZkpReqFormat{
+			ProofSystemValues: []string{"longfellow-libzk-v1"},
+			SystemIDValues:    []string{"urn:circuits:longfellow:nym_auth:v1"},
+		},
+	}
+	assert.NoError(t, checkNymAuthVerifier(cfg))
+}

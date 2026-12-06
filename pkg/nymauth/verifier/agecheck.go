@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -60,6 +61,12 @@ type AgeCheck struct {
 
 // Bounds maps an age_check to the circuits' (E, C).
 //
+// An age_check that names no date at all is refused rather than mapped.
+// Both sentinels together disable both of the circuit's comparisons, so
+// the proof would state nothing about the subject's birth date while
+// being published as a successful age check - the one answer this must
+// never produce.
+//
 // The mapping is from SPEC section 3, and the ±1 day on the exclusive
 // forms is the whole of it: the circuit's comparisons are INCLUSIVE, so
 // "gt d" has to be expressed as "ge d+1" and "lt d" as "le d-1".
@@ -73,6 +80,10 @@ func (a AgeCheck) Bounds() (AgeBounds, error) {
 	}
 	if a.LE != "" && a.LT != "" {
 		return AgeBounds{}, fmt.Errorf("nymauth: age_check sets both le and lt; they are two spellings of one upper bound")
+	}
+
+	if a.GE == "" && a.GT == "" && a.LE == "" && a.LT == "" {
+		return AgeBounds{}, errors.New("nymauth: age_check sets no bound; ge, gt, le or lt names the date the subject's birth date is compared against")
 	}
 
 	bounds := AgeBounds{Earliest: NoLowerBound, Cutoff: NoUpperBound}
