@@ -226,7 +226,8 @@ func TestAReferenceProofVerifiesThroughTheDispatch(t *testing.T) {
 				"the published pseudonym must be the one the proof established")
 
 			// And it reaches the scope cache as the claim a consumer reads.
-			credential := circuitZkCredential("scope", f.presentation(), verified)
+			credential, err := circuitZkCredential("scope", f.presentation(), verified)
+			require.NoError(t, err)
 			assert.Equal(t, base64.RawURLEncoding.EncodeToString(f.pseudonym), credential.Credential["nym"])
 			assert.Equal(t, true, credential.Credential["old_enough"])
 		})
