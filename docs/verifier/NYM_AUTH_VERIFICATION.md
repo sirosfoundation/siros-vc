@@ -135,6 +135,16 @@ is not the same thing — that is a filter nothing matches.) What must
 not be left behind is a filter naming fewer proof systems than the
 circuits beside it.
 
+The reverse — `proof_system_values` with **no** `system_id_values` — is
+refused at startup. The response side builds its allowlist by
+intersecting the two arrays, so a proof-system filter with nothing
+beside it permits nothing at all, including the circuits whose proof
+system it just named: the request would reach the wallet complete and
+every presentation it produced would be refused as naming a system the
+request never offered. List the circuits in `system_id_values` beside
+the proof systems. As with the envelope form below, the check only
+applies when `verifier.nym_auth.enable` is on.
+
 The wallet chooses between whatever survives both filters. This
 Verifier refuses any `system_id` it did not offer, and refuses at
 startup any entry whose `system_id` it does not recognise rather than
@@ -556,6 +566,8 @@ configuration uses.
 | `the handover for this channel is pending shared vectors` | a delivery channel with no defined transcript |
 | `starts with neither` | `verifier_id` is not one of the two forms v0.4 defines |
 | `is the pre-v0.4 name` | configuration still says `circuit_zk` / `circuit_id_values` / `circuit_proof_system_values` |
+| `names proof_system_values with no system_id_values` | a proof-system filter with no circuits beside it, which permits nothing |
+| `age_check sets no bound` | an `age_check` req item with no `ge`, `gt`, `le` or `lt`, which would compare nothing and publish as a successful age check |
 | `takes exactly 1` | `issuer_key_set` carries more than the Document Signer certificate (both systems take exactly one) |
 | `is outside this verifier's window` | the prover's `proof_time` is beyond the skew or the max age; the detail names both limits |
 | `proof_time_form` / `proof_time_not_tdate` | `proof_time` is not the exact 20-byte tag-0 form |
