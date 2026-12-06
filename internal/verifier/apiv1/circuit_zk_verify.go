@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -372,6 +373,12 @@ func circuitZkVerifierRequest(session circuitZkSession, issuerKey *ecdsa.PublicK
 
 	inputs := make([]verifier.CircuitInput, 0, len(items))
 	for _, item := range items {
+		if item.FnID == openid4vp.FunctionPseudonym {
+			if err := circuitZkPseudonymVersion(item); err != nil {
+				return verifier.Request{}, err
+			}
+			continue
+		}
 		if item.FnID != verifier.FunctionAgeCheck {
 			// Only the predicates this build can map. A pseudonym
 			// function contributes no circuit input of its own - it
@@ -394,6 +401,62 @@ func circuitZkVerifierRequest(session circuitZkSession, issuerKey *ecdsa.PublicK
 		DocType:            session.DocType,
 		VerifierInput:      session.VerifierInput,
 	}, nil
+}
+
+// pseudonymVersion is the only `ver` the circuits implement.
+const pseudonymVersion = 1
+
+// circuitZkPseudonymVersion refuses a pseudonym item asking for a version
+// this build does not implement.
+//
+// `ver` reached nothing: not the backend selection, not the public
+// inputs, not the proof bytes. A request changed from ver 1 to ver 2 was
+// therefore satisfied by a perfectly ordinary version-1 proof, and the
+// rulebook's own unsatisfiability vector for ver 2
+// (err_pseudonym_ver_2.json, expecting pseudonym_ver_unsupported) was
+// vendored beside a verifier that accepted it.
+//
+// Checked where the request is turned into a verification, and nowhere
+// else: the request BUILDER may still send any version, because sending
+// a shape this build does not model is how a wallet gets tested - the
+// same escape hatch the envelope offer has. What must not happen is
+// checking such a request against a statement that means something else.
+//
+// An ABSENT ver is left alone here. The rulebook refuses that too, but it
+// is the profile check's business, and this one is about not verifying
+// the wrong statement rather than about completing that check.
+func circuitZkPseudonymVersion(item openid4vp.ReqItem) error {
+	raw, present := item.Params["ver"]
+	if !present {
+		return nil
+	}
+	version, ok := asWholeNumber(raw)
+	if !ok || version != pseudonymVersion {
+		return fmt.Errorf("zkp_req: pseudonym item %q asks for ver %v, and this build implements version %d; a proof of another version is indistinguishable from a version-%d one here, so the request is refused rather than checked against a statement it does not make",
+			item.Return, raw, pseudonymVersion, pseudonymVersion)
+	}
+	return nil
+}
+
+// asWholeNumber reads a req parameter that should be an integer. JSON
+// decodes one as float64 and YAML as int, and a req item reaches here
+// from either.
+func asWholeNumber(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if v != math.Trunc(v) {
+			return 0, false
+		}
+		return int(v), true
+	case json.Number:
+		n, err := v.Int64()
+		return int(n), err == nil
+	}
+	return 0, false
 }
 
 // circuitZkAgeBounds maps an age_check req item's parameters to the
