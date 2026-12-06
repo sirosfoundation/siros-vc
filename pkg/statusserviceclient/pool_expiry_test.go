@@ -209,26 +209,29 @@ func TestTake_ReleasesAndStopsWhenEveryAllocationIsBornExpired(t *testing.T) {
 	// would then be allocating alongside the path under test.
 	c := fastPoolClient(t, server.URL, 1, time.Second)
 
-	if _, err := c.Take(context.Background()); err == nil {
-		t.Fatal("Take must not return an entry inside the expiry skew window")
+	// The worker runs a pass of its own as soon as New returns, and keeps
+	// running: counting its allocations against Take's while both are in
+	// flight is what made this test depend on timing - equal counters only
+	// mean equal SO FAR. Stop it and drive each of the two paths once, so
+	// the totals are final by the time they are read.
+	c.Close()
+
+	// One refill pass. Before the fix this never finished: refill pushed a
+	// born-expired entry, take() discarded it and signalled another
+	// refill, and the loop ran as fast as the service answered.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.pool.pass(context.Background())
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a refill pass did not finish: a configuration error that cannot change between attempts must not be retried into a loop")
 	}
 
-	// One allocation from the background refill (PoolSize 1) and one from
-	// Take's fallback, each released. What must NOT happen is unbounded
-	// growth: before this fix the refill pushed born-expired entries, take()
-	// discarded them and signalled another refill, and the loop never ended.
-	//
-	// The refill runs in its own goroutine, so its release lands after Take
-	// has already returned. Wait for the counts to settle rather than
-	// reading them straight away - a single unsynchronised read passes or
-	// fails on timing, which is how the first version of this test passed
-	// once and failed under -count.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt32(&releases) == atomic.LoadInt32(&allocations) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	if _, err := c.Take(context.Background()); err == nil {
+		t.Fatal("Take must not return an entry inside the expiry skew window")
 	}
 
 	gotAlloc := atomic.LoadInt32(&allocations)
@@ -268,13 +271,13 @@ func TestPoolTake_QueuesExpiredEntriesForReclaim(t *testing.T) {
 	p.mu.Unlock()
 
 	if len(queued) != 1 {
-		t.Fatalf("stale = %v, want the one expired entry queued for reclaim", queued)
+		t.Fatalf("stale = %v, want the one expired entry queued for invalidation", queued)
 	}
 	if queued[0].Index != 7 || queued[0].ListURL != stale.ListURL {
-		t.Errorf("queued %+v, want the expired entry itself - reclaim needs its list and index", queued[0])
+		t.Errorf("queued %+v, want the expired entry itself - invalidateStale needs its list and index", queued[0])
 	}
 
-	// And the refill loop has to be woken, or the reclaim waits for the
+	// And the refill loop has to be woken, or the PATCH waits for the
 	// next periodic tick even though the pool is otherwise healthy.
 	select {
 	case <-p.wake:
@@ -283,7 +286,7 @@ func TestPoolTake_QueuesExpiredEntriesForReclaim(t *testing.T) {
 	}
 }
 
-// reclaim marks each queued entry INVALID on the service and empties the
+// invalidateStale marks each queued entry INVALID on the service and empties the
 // queue. Without this the queue is just a different place to leak.
 func TestPoolReclaim_MarksQueuedEntriesInvalid(t *testing.T) {
 	type patch struct {
@@ -302,6 +305,11 @@ func TestPoolReclaim_MarksQueuedEntriesInvalid(t *testing.T) {
 	})
 
 	c := fastPoolClient(t, server.URL, 0, 0)
+	// New starts a pass straight away, whatever RefillInterval says, and
+	// that worker would drain the queue installed below before the
+	// explicit call reaches it. Stop it first, as the allocation
+	// idempotency test does.
+	c.Close()
 
 	c.pool.mu.Lock()
 	c.pool.stale = []Entry{
@@ -310,7 +318,7 @@ func TestPoolReclaim_MarksQueuedEntriesInvalid(t *testing.T) {
 	}
 	c.pool.mu.Unlock()
 
-	c.pool.reclaim(context.Background())
+	c.pool.invalidateStale(context.Background())
 
 	mu.Lock()
 	got := append([]patch(nil), patches...)
@@ -332,7 +340,7 @@ func TestPoolReclaim_MarksQueuedEntriesInvalid(t *testing.T) {
 	remaining := len(c.pool.stale)
 	c.pool.mu.Unlock()
 	if remaining != 0 {
-		t.Errorf("stale = %d after reclaim, want the queue drained", remaining)
+		t.Errorf("stale = %d after invalidateStale, want the queue drained", remaining)
 	}
 }
 
@@ -347,7 +355,7 @@ func TestPoolReclaim_DoesNotHoldTheLockDuringTheCall(t *testing.T) {
 
 	server := statusOnlyServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		// The test only means anything while the call is actually in
-		// flight: without this it could check the lock before reclaim ever
+		// flight: without this it could check the lock before invalidateStale ever
 		// took it, and pass against a version that holds it throughout.
 		once.Do(func() { close(inFlight) })
 		<-release // the update hangs until the test lets it finish
@@ -355,6 +363,11 @@ func TestPoolReclaim_DoesNotHoldTheLockDuringTheCall(t *testing.T) {
 	})
 
 	c := fastPoolClient(t, server.URL, 0, 0)
+	// New starts a pass straight away, whatever RefillInterval says, and
+	// that worker would drain the queue installed below before the
+	// explicit call reaches it. Stop it first, as the allocation
+	// idempotency test does.
+	c.Close()
 
 	c.pool.mu.Lock()
 	c.pool.stale = []Entry{{ListURL: server.URL + "/lists/aaa", ListID: "aaa", Index: 1}}
@@ -364,7 +377,7 @@ func TestPoolReclaim_DoesNotHoldTheLockDuringTheCall(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.pool.reclaim(context.Background())
+		c.pool.invalidateStale(context.Background())
 	}()
 
 	// Wait until the PATCH is actually in flight, then - and only then -
@@ -385,7 +398,7 @@ func TestPoolReclaim_DoesNotHoldTheLockDuringTheCall(t *testing.T) {
 	c.pool.mu.Unlock()
 
 	if _, ok := c.pool.take(); !ok {
-		t.Error("take() must still be served while a reclaim is in flight")
+		t.Error("take() must still be served while an invalidation pass is in flight")
 	}
 
 	close(release)

@@ -58,7 +58,11 @@
 // repository's own existing tolerance for the identical shape of problem in
 // internal/issuer/apiv1/handlers_bbs.go's invalidateStatusEntry (a status
 // entry allocated for a credential that then fails to issue is left VALID
-// and unreferenced rather than reclaimed). Persisting pool state across
+// and unreferenced rather than reclaimed). Marking such an index INVALID,
+// which this package does where it can, settles what the index SAYS and
+// gives no capacity back: siros-status-service allocates by advancing a
+// per-list cursor and has no release API, so an allocated index is spent
+// whatever is written to it afterwards. Persisting pool state across
 // restarts was judged not worth the added complexity - a datastore, a
 // recovery path, cross-process coordination - for a loss this small and
 // this harmless.

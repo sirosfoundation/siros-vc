@@ -60,7 +60,7 @@ func TestAnExpiredEntryDoesNotCountTowardTheTarget(t *testing.T) {
 }
 
 // A sweep of a pool with nothing expired changes nothing, so the periodic
-// pass costs an idle deployment no allocations and no reclaims.
+// pass costs an idle deployment no allocations and no PATCHes.
 func TestASweepOfALivePoolChangesNothing(t *testing.T) {
 	c := &Client{cfg: Config{PoolSize: 2, LowWaterMark: 1}, log: logger.NewSimple("test")}
 	p := newPool(c)
@@ -89,28 +89,28 @@ func TestReclaimStopsSoItCannotStarveRefill(t *testing.T) {
 	c := fastPoolClient(t, server.URL, 1, time.Second)
 
 	p := newPool(c)
-	queued := p.maxReclaimPerPass + 10
+	queued := p.maxInvalidatePerPass + 10
 	p.mu.Lock()
 	for i := range queued {
 		p.stale = append(p.stale, entryAt(uint64(i), time.Now().Add(-time.Hour)))
 	}
 	p.mu.Unlock()
 
-	p.reclaim(t.Context())
+	p.invalidateStale(t.Context())
 
-	assert.Equal(t, int64(p.maxReclaimPerPass), released.Load(), "one pass must stop at its budget")
+	assert.Equal(t, int64(p.maxInvalidatePerPass), released.Load(), "one pass must stop at its budget")
 
 	// What it did not reach is still queued, in order, so the next pass
 	// starts where this one stopped and no slot is forgotten.
 	p.mu.Lock()
 	remaining := append([]Entry{}, p.stale...)
 	p.mu.Unlock()
-	require.Len(t, remaining, queued-p.maxReclaimPerPass)
-	assert.Equal(t, uint64(p.maxReclaimPerPass), remaining[0].Index,
+	require.Len(t, remaining, queued-p.maxInvalidatePerPass)
+	assert.Equal(t, uint64(p.maxInvalidatePerPass), remaining[0].Index,
 		"the next pass must resume at the first entry this one did not reach")
 
 	// And the next pass finishes the job.
-	p.reclaim(t.Context())
+	p.invalidateStale(t.Context())
 	assert.Equal(t, int64(queued), released.Load())
 	p.mu.Lock()
 	assert.Empty(t, p.stale)
@@ -131,12 +131,12 @@ func TestReclaimAlwaysReleasesAtLeastOne(t *testing.T) {
 
 	p := newPool(c)
 	// A budget already spent by the time the first release returns.
-	p.reclaimBudget = 10 * time.Millisecond
+	p.invalidateBudget = 10 * time.Millisecond
 	p.mu.Lock()
 	p.stale = []Entry{entryAt(1, time.Now()), entryAt(2, time.Now())}
 	p.mu.Unlock()
 
-	p.reclaim(t.Context())
+	p.invalidateStale(t.Context())
 
 	assert.Equal(t, int64(1), released.Load(), "the budget is checked after the first release, never before it")
 	p.mu.Lock()

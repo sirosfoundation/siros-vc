@@ -163,7 +163,12 @@ func TestPoolRefillsBelowLowWaterMark(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Drain to right at the low-water mark boundary.
+	// The third Take drops the pool to LowWaterMark and wakes the refill
+	// worker, which can push entries back before the fourth Take or before
+	// the size is read. Hold allocation shut for the drain, so the size
+	// below is the one this test produced rather than whichever one the
+	// worker happened to reach.
+	release := fake.holdAllocations()
 	for range 4 {
 		if _, err := c.Take(context.Background()); err != nil {
 			t.Fatalf("Take: %v", err)
@@ -173,6 +178,8 @@ func TestPoolRefillsBelowLowWaterMark(t *testing.T) {
 		t.Fatalf("pool len after draining 4 = %d, want 1", got)
 	}
 
+	// And then let the worker, already woken, do its job.
+	release()
 	deadline = time.Now().Add(2 * time.Second)
 	for c.PoolLen() < 5 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

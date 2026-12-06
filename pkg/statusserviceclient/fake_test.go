@@ -50,6 +50,11 @@ type fakeStatusService struct {
 	statusFailures      atomic.Int32
 	statusFailureStatus int
 
+	// allocateGate, when non-nil, makes every /allocate block until it is
+	// closed, so a test can drain the pool and read its size without the
+	// refill worker putting entries back in between.
+	allocateGate chan struct{}
+
 	allocateCalls   atomic.Int32
 	tokenCalls      atomic.Int32
 	statusCallCount atomic.Int32
@@ -179,6 +184,17 @@ func (f *fakeStatusService) handleAllocate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	f.mu.Lock()
+	gate := f.allocateGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+	}
+
 	if n := f.allocateFailures.Load(); n > 0 {
 		f.allocateFailures.Add(-1)
 		http.Error(w, "injected failure", f.allocateFailureStatus)
@@ -261,4 +277,23 @@ func (f *fakeStatusService) url(path string) string {
 	}
 	u.Path = path
 	return u.String()
+}
+
+// holdAllocations makes every /allocate block until the returned function
+// is called. The pool's size is then whatever the test left it at, rather
+// than whatever the refill worker reached between two statements.
+func (f *fakeStatusService) holdAllocations() func() {
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.allocateGate = gate
+	f.mu.Unlock()
+
+	release := sync.OnceFunc(func() {
+		f.mu.Lock()
+		f.allocateGate = nil
+		f.mu.Unlock()
+		close(gate)
+	})
+	f.t.Cleanup(release)
+	return release
 }

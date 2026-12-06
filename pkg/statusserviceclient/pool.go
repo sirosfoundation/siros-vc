@@ -68,30 +68,31 @@ type pool struct {
 	// waiting for the next periodic tick.
 	wake chan struct{}
 
-	// reclaimBudget and maxReclaimPerPass bound one reclaim pass, so it
-	// cannot hold the single refill worker for the whole backlog. Fields
-	// rather than constants because they are this pool's pacing, and a
-	// test that has to wait out the real ones is a test nobody runs.
-	reclaimBudget     time.Duration
-	maxReclaimPerPass int
+	// invalidateBudget and maxInvalidatePerPass bound one pass over the
+	// stale queue, so it cannot hold the single refill worker for the
+	// whole backlog. Fields rather than constants because they are this
+	// pool's pacing, and a test that has to wait out the real ones is a
+	// test nobody runs.
+	invalidateBudget     time.Duration
+	maxInvalidatePerPass int
 }
 
 // maxStaleBacklog bounds the queue above.
 //
-// Reclaiming is best-effort and one-shot, like releaseUnusable itself, so
+// Marking is best-effort and one-shot, like invalidateUnusable itself, so
 // the queue only grows while the status service is refusing PATCHes - and
-// a client that cannot reach the service is already leaking slots, which
-// is the failure this bounds rather than fixes. Dropping the oldest costs
-// one leaked index, which is what not having reclaimed at all would have
-// cost; growing without limit costs memory, which is worse.
+// a client that cannot reach the service is already leaving indexes that
+// read VALID, which is the failure this bounds rather than fixes. Dropping
+// the oldest leaves one such index, which is what not having queued it at
+// all would have left; growing without limit costs memory, which is worse.
 const maxStaleBacklog = 1024
 
 func newPool(c *Client) *pool {
 	return &pool{
-		c:                 c,
-		wake:              make(chan struct{}, 1),
-		reclaimBudget:     defaultReclaimBudget,
-		maxReclaimPerPass: defaultMaxReclaimPerPass,
+		c:                    c,
+		wake:                 make(chan struct{}, 1),
+		invalidateBudget:     defaultInvalidateBudget,
+		maxInvalidatePerPass: defaultMaxInvalidatePerPass,
 	}
 }
 
@@ -106,7 +107,7 @@ func newPool(c *Client) *pool {
 // verifier resolving it is the one who finds out.
 //
 // Discarded locally is not the end of it: the index is still allocated to
-// this issuer on the service, so each one goes on the reclaim queue to be
+// this issuer on the service, so each one goes on the invalidation queue to be
 // marked INVALID by the refill loop. Without that, a quiet issuer that
 // idles and refills repeatedly consumes list capacity it never uses, one
 // index per cycle, for as long as it runs.
@@ -138,7 +139,7 @@ func (p *pool) take() (Entry, bool) {
 
 	if discarded > 0 {
 		// Wake the refill loop even if the pool is still comfortably full,
-		// so the reclaim happens promptly rather than at the next tick.
+		// so the PATCH happens promptly rather than at the next tick.
 		select {
 		case p.wake <- struct{}{}:
 		default:
@@ -164,51 +165,52 @@ func (p *pool) take() (Entry, bool) {
 	return e, true
 }
 
-// queueStaleLocked adds an expired entry to the reclaim queue. Callers hold
+// queueStaleLocked adds an expired entry to the invalidation queue. Callers hold
 // p.mu.
 func (p *pool) queueStaleLocked(e Entry) {
 	if len(p.stale) >= maxStaleBacklog {
 		dropped := p.stale[0]
 		p.stale = p.stale[1:]
-		p.c.log.Error(nil, "the status-entry reclaim backlog is full; dropping the oldest entry, whose slot stays reserved on the service",
+		p.c.log.Error(nil, "the status-entry invalidation backlog is full; dropping the oldest entry, whose index goes on reading VALID",
 			"list_url", redactURL(dropped.ListURL), "index", dropped.Index, "backlog", maxStaleBacklog)
 	}
 	p.stale = append(p.stale, e)
 }
 
-// reclaim marks every queued stale entry INVALID on the status service, so
-// an index that expired in the pool does not stay reserved to this issuer
-// for good.
+// invalidateStale marks every queued stale entry INVALID on the status
+// service, so an index that expired in the pool does not go on reading
+// VALID. It gives no capacity back - see invalidateUnusable - and the queue
+// exists so that the PATCHes stay off the issuance path.
 //
 // The queue is drained under the lock and the PATCHes are sent outside it:
 // a network call with the pool mutex held would block every take() for the
 // duration, which is the issuance path this whole package is arranged to
 // keep clear.
 //
-// One shot per entry, matching releaseUnusable's own contract - a release
-// that does not land costs one leaked slot, which is exactly what not
-// trying costs. Re-queueing a failed release would turn an unreachable
+// One shot per entry, matching invalidateUnusable's own contract - a PATCH
+// that does not land leaves the index reading VALID, which is exactly what
+// not trying leaves. Re-queueing a failed one would turn an unreachable
 // service into unbounded growth instead.
-func (p *pool) reclaim(ctx context.Context) {
+func (p *pool) invalidateStale(ctx context.Context) {
 	// Bounded, because this runs on the ONLY refill worker and refill
 	// comes after it.
 	//
-	// Every release is a PATCH that can take the whole request timeout -
-	// ten seconds by default - and the backlog holds up to
-	// maxStaleBacklog entries. Draining it whole means a pass that leaves
-	// the pool untouched for as long as that takes: fifty timed-out
-	// releases is eight minutes during which no entry is allocated, every
-	// issuance falls through to the synchronous path, and the pool it was
-	// meant to fill stays empty. A slot left reserved one pass longer
-	// costs a slot; refill starved for eight minutes costs every issuance
-	// in them.
+	// Every entry is a PATCH that can take the whole request timeout - ten
+	// seconds by default - and the backlog holds up to maxStaleBacklog
+	// entries. Draining it whole means a pass that leaves the pool
+	// untouched for as long as that takes: fifty timed-out PATCHes is
+	// eight minutes during which no entry is allocated, every issuance
+	// falls through to the synchronous path, and the pool it was meant to
+	// fill stays empty. An index that goes on reading VALID one pass
+	// longer costs nothing anyone can observe; refill starved for eight
+	// minutes costs every issuance in them.
 	//
 	// So each pass gets a budget, and what it does not reach goes back on
 	// the FRONT of the queue for the next one. Unattempted entries are
-	// re-queued; a release that was attempted and failed is still dropped
-	// on the floor, as releaseUnusable's one-shot contract says, so an
+	// re-queued; one that was attempted and failed is still dropped on the
+	// floor, as invalidateUnusable's one-shot contract says, so an
 	// unreachable service cannot grow the backlog.
-	deadline := time.Now().Add(p.reclaimBudget)
+	deadline := time.Now().Add(p.invalidateBudget)
 
 	p.mu.Lock()
 	stale := p.stale
@@ -217,40 +219,40 @@ func (p *pool) reclaim(ctx context.Context) {
 
 	for i, e := range stale {
 		if ctx.Err() != nil {
-			// Shutting down. The rest stay unreclaimed, which is the
+			// Shutting down. The rest stay unmarked, which is the
 			// bounded restart loss the package comment already describes.
 			return
 		}
-		if i >= p.maxReclaimPerPass || (i > 0 && time.Now().After(deadline)) {
+		if i >= p.maxInvalidatePerPass || (i > 0 && time.Now().After(deadline)) {
 			p.requeueStale(stale[i:])
 			return
 		}
-		p.c.releaseUnusable(ctx, e)
+		p.c.invalidateUnusable(ctx, e)
 	}
 }
 
-// defaultReclaimBudget is how long one reclaim pass may spend before handing the
-// worker back to refill.
+// defaultInvalidateBudget is how long one pass over the stale queue may
+// spend before handing the worker back to refill.
 //
 // About a third of the default refill interval: long enough to clear an
 // ordinary backlog in one pass, short enough that a pathological one still
 // leaves most of the interval for allocation. It is checked AFTER the
-// first release rather than before it, so a pass always makes progress
-// even when a single release overruns the whole budget - otherwise one
-// slow service would park the queue for ever.
-const defaultReclaimBudget = 10 * time.Second
+// first entry rather than before it, so a pass always makes progress even
+// when a single PATCH overruns the whole budget - otherwise one slow
+// service would park the queue for ever.
+const defaultInvalidateBudget = 10 * time.Second
 
-// defaultMaxReclaimPerPass is how many entries one reclaim pass may release.
+// defaultMaxInvalidatePerPass is how many entries one pass may mark.
 //
 // It bounds a pass that is fast but enormous - a service failing quickly
 // rather than slowly - so the worker returns to refill instead of working
 // through a full backlog in one go.
-const defaultMaxReclaimPerPass = 32
+const defaultMaxInvalidatePerPass = 32
 
 // requeueStale puts entries this pass did not reach back at the FRONT of
 // the queue, oldest first, so the next pass starts where this one stopped.
 //
-// The cap is honoured here as it is in queueStaleLocked: if releases were
+// The cap is honoured here as it is in queueStaleLocked: if entries were
 // queued while this pass ran, the oldest are the ones dropped, and they
 // are named in the log for the same reason.
 func (p *pool) requeueStale(unreached []Entry) {
@@ -261,13 +263,13 @@ func (p *pool) requeueStale(unreached []Entry) {
 	for len(p.stale) > maxStaleBacklog {
 		dropped := p.stale[0]
 		p.stale = p.stale[1:]
-		p.c.log.Error(nil, "the status-entry reclaim backlog is full; dropping the oldest entry, whose slot stays reserved on the service",
+		p.c.log.Error(nil, "the status-entry invalidation backlog is full; dropping the oldest entry, whose index goes on reading VALID",
 			"list_url", redactURL(dropped.ListURL), "index", dropped.Index, "backlog", maxStaleBacklog)
 	}
 }
 
 // sweepExpired moves every entry that has expired out of the pool and onto
-// the reclaim queue, and reports how many.
+// the invalidation queue, and reports how many.
 //
 // Without it an expired entry still counts toward PoolSize, because only
 // take() ever removes one. After an idle spell every entry can be expired
@@ -349,17 +351,17 @@ func (p *pool) run(stopCh <-chan struct{}) {
 	}
 }
 
-// pass is one cycle of the refill loop: drop what has expired, reclaim
-// what the budget allows, then top the pool back up.
+// pass is one cycle of the refill loop: drop what has expired, mark what
+// the budget allows, then top the pool back up.
 //
 // Sweeping first is what makes the deficit refill works from a count of
 // USABLE entries, and it also puts anything that expired while the pool
-// sat idle in front of this pass's reclaim rather than the next one's.
+// sat idle in front of this pass's marking rather than the next one's.
 func (p *pool) pass(ctx context.Context) {
 	if swept := p.sweepExpired(); swept > 0 {
 		p.c.log.Debug("swept expired status entries out of the pool", "entries", swept)
 	}
-	p.reclaim(ctx)
+	p.invalidateStale(ctx)
 	p.refill(ctx)
 }
 
@@ -393,7 +395,7 @@ func (p *pool) refill(ctx context.Context) {
 			// backgroundRetry has no maxElapsed, so this MUST be permanent
 			// or the retry itself would spin on it.
 			if p.c.expired(e) {
-				p.c.releaseUnusable(ctx, e)
+				p.c.invalidateUnusable(ctx, e)
 				return permanent(fmt.Errorf("status service allocated an entry expiring at %s, within the %s skew: check AllocateExpiry against the service's maximum lifetime",
 					e.Exp.Format(time.RFC3339), entryExpirySkew))
 			}
@@ -465,7 +467,7 @@ func (c *Client) Take(ctx context.Context) (Entry, error) {
 			// attempts. So hand this one back and stop: at most one slot is
 			// spent, and the caller gets the configuration error straight
 			// away instead of after the whole retry budget.
-			c.releaseUnusable(ctx, e)
+			c.invalidateUnusable(ctx, e)
 			return permanent(fmt.Errorf("status service allocated an entry expiring at %s, within the %s skew: check AllocateExpiry against the service's maximum lifetime",
 				e.Exp.Format(time.RFC3339), entryExpirySkew))
 		}
@@ -489,22 +491,35 @@ func (e *poolExhaustedError) Error() string {
 }
 func (e *poolExhaustedError) Unwrap() []error { return []error{ErrPoolExhausted, e.cause} }
 
-// releaseUnusable marks an entry INVALID that was allocated but can never be
-// issued, so the slot is not left reserved-but-unused on the service.
+// invalidateUnusable marks an entry INVALID that was allocated but can
+// never be issued.
+//
+// It does NOT give the index back. siros-status-service allocates by
+// advancing a per-list cursor (ReserveCursorAndRecord: `cursor = cursor + 1`)
+// and has no release API; PATCH /status only writes the bitmap and
+// schedules a republish, leaving the cursor where it is. The capacity is
+// spent the moment the index is allocated, whatever happens next, and this
+// does not change that.
+//
+// What it does is settle what the index SAYS. An allocated-but-unissued
+// index reads VALID - zero in the bitmap - so anything that ever cites it
+// in a credential would verify. Writing INVALID makes it read as revoked
+// instead, which is the honest answer for an index no credential was
+// issued against.
 //
 // Best-effort and one-shot on purpose: this runs on a path that is already
-// failing, and retrying the release would spend the caller's remaining time
-// budget on cleanup rather than on the error it is about to return. A
-// release that does not land costs one leaked slot, which is the same cost
-// as not trying - never worse.
-func (c *Client) releaseUnusable(ctx context.Context, e Entry) {
+// failing, and retrying would spend the caller's remaining time budget on
+// cleanup rather than on the error it is about to return. A PATCH that does
+// not land leaves the index reading VALID, which is the same as not having
+// tried - never worse.
+func (c *Client) invalidateUnusable(ctx context.Context, e Entry) {
 	listID, err := ListIDFromURL(e.ListURL)
 	if err != nil {
-		c.log.Error(err, "cannot determine the list ID to release an unusable status entry", "list_url", redactURL(e.ListURL))
+		c.log.Error(err, "cannot determine the list ID to invalidate an unusable status entry", "list_url", redactURL(e.ListURL))
 		return
 	}
 	if err := c.setStatusOnce(ctx, listID, e.Index, StatusInvalid); err != nil {
-		c.log.Error(err, "could not release an unusable status entry; the slot stays reserved on the service",
+		c.log.Error(err, "could not mark an unusable status entry INVALID; the index stays spent and reads VALID",
 			"list_id", listID, "index", e.Index)
 	}
 }
