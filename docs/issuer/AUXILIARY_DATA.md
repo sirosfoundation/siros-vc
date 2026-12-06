@@ -203,7 +203,8 @@ POST /api/v1/auxiliary_data/reset
     {"path": ["eu.europa.ec.eudi.nym_auth.1", "ssc"],
      "inputs": {"issuing_country": "SE", "personal_administrative_number": "pan-200"}}
   ],
-  "evidence_ref": "case-1234"
+  "evidence_ref": "case-1234",
+  "record_token": "4QK7RJHTZ2YV6N3PQXW8MCDB5F"
 }
 ```
 
@@ -224,8 +225,18 @@ secret and an input order, so the claims of either find a person's record.
 case record. The reset is stored with it, and one reference resets one
 commitment.
 
-The lookup answers 200 with `recorded_at`, or 404 when nothing is on
-record. The reset answers:
+`record_token` is the `record_token` the lookup answered with, sent back
+unchanged. It names the record the reset was approved for, which a key
+does not: between the lookup an operator reads and the reset they send,
+another reset can remove that record and the holder can register a new
+commitment, and a reset naming only the key removed the new record - a
+credential nobody had approved removing - and answered 204. An approval
+for a record the key no longer holds is refused with 409.
+
+The lookup answers 200 with `recorded_at` and `record_token`, or 404 when
+nothing is on record. The token is opaque: it names the record, changes
+whenever a record is stored where none was, and means nothing outside
+these two calls. The reset answers:
 
 | Answer | Meaning |
 | --- | --- |
@@ -233,7 +244,7 @@ record. The reset answers:
 | 400 | The scope has no unique entry with this path and key, or a part has no value, or its inputs fit no `hkdf` or `hmac` opening. |
 | 403 | The caller is anonymous: a reset needs an API token or an OIDC admin session. |
 | 404 | Nothing is on record for this key value, or a concurrent reset removed it first. |
-| 409 | The evidence reference already reset an earlier commitment. |
+| 409 | The evidence reference already reset an earlier commitment, or the key holds a different record than `record_token` names. |
 
 Each call is logged with the scope, the entry, the operator and the
 outcome, and a reset with its evidence reference. A reset adds a row to
@@ -241,7 +252,8 @@ outcome, and a reset with its evidence reference. A reset adds a row to
 reference and the SHA-256 of the commitment, and then removes the
 commitment. The row stays: the table holds every approval, including one a
 concurrent reset beat, which answered 404. A retry with the same reference
-completes a reset interrupted between the two steps.
+completes a reset interrupted between the two steps, as long as the key
+still holds the record the approval named.
 
 Both are admin API routes. Where `apigw.api_server.api_auth.rules` are
 set, an operator needs a rule such as:

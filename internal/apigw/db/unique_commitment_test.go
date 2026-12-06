@@ -120,16 +120,16 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	assert.Equal(t, 1, winners, "one writer is accepted")
 
 	approval := UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "case-1", At: now}
-	require.NoError(t, store.Reset(ctx, key, approval))
+	require.NoError(t, resetApproved(ctx, store, key, approval))
 	require.NoError(t, accept(UniqueCommitment{key, second}), "after a reset the next commitment is stored")
 
-	assert.ErrorIs(t, store.Reset(ctx, keyOf("nobody on record"), approval), ErrNoDocuments, "a reset needs a commitment on record")
-	assert.ErrorIs(t, store.Reset(ctx, key, approval), ErrResetEvidenceUsed, "an evidence reference resets one commitment")
+	assert.ErrorIs(t, resetApproved(ctx, store, keyOf("nobody on record"), approval), ErrNoDocuments, "a reset needs a commitment on record")
+	assert.ErrorIs(t, resetApproved(ctx, store, key, approval), ErrResetEvidenceUsed, "an evidence reference resets one commitment")
 	conflictAt(t, accept(UniqueCommitment{key, first}), 0, "a refused reset leaves the commitment on record")
-	assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "Case-1", At: now}),
+	assert.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "Case-1", At: now}),
 		"evidence references that differ in case are distinct")
 	require.NoError(t, accept(UniqueCommitment{key, first}))
-	assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "Case-1 ", At: now}),
+	assert.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "Case-1 ", At: now}),
 		"evidence references that differ by a trailing space are distinct")
 
 	// Of two accepts that share a fresh row, the second runs while the first
@@ -193,7 +193,7 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	// while the accept stored another.
 	removed, later := keyOf("a person reset during an accept"), keyOf("a person accepted after that reset")
 	during := func() {
-		require.NoError(t, store.Reset(ctx, removed, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "case-during", At: now}))
+		require.NoError(t, resetApproved(ctx, store, removed, UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "case-during", At: now}))
 	}
 	require.NoError(t, reserveAndKeep(ctx, interleaved(t, store, later, during), []UniqueCommitment{{removed, first}, {later, first}}, now))
 	_, err = store.Find(ctx, removed)
@@ -205,8 +205,14 @@ func testUniqueCommitmentStoreContract(t *testing.T, store *UniqueCommitments) {
 	contested := keyOf("a contested person")
 	require.NoError(t, accept(UniqueCommitment{contested, first}))
 	sameRef := UniqueCommitmentReset{ApprovedBy: "operator", EvidenceRef: "case-contested", At: now}
-	during = func() { assert.NoError(t, store.Reset(ctx, contested, sameRef), "the reset that runs first succeeds") }
-	assert.ErrorIs(t, interleaved(t, store, contested, during).Reset(ctx, contested, sameRef), ErrNoDocuments, "the other found the commitment gone")
+	during = func() {
+		assert.NoError(t, resetApproved(ctx, store, contested, sameRef), "the reset that runs first succeeds")
+	}
+	contestedRecord, err := store.Find(ctx, contested)
+	require.NoError(t, err)
+	contestedRef := sameRef
+	contestedRef.RecordToken = contestedRecord.Token
+	assert.ErrorIs(t, interleaved(t, store, contested, during).Reset(ctx, contested, contestedRef), ErrNoDocuments, "the other found the commitment gone")
 	k, err := storedKeyOf(contested)
 	require.NoError(t, err)
 	_, err = store.backend.resetPrevious(ctx, k, sameRef.EvidenceRef)
@@ -421,7 +427,7 @@ func testAFailedKeepLeavesNothingBehind(
 		stale := &UniqueCommitments{Service: store.Service, backend: &staleAfterRead{
 			uniqueCommitmentBackend: store.backend,
 			after: func() {
-				assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{
+				assert.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{
 					ApprovedBy: "operator", EvidenceRef: "case-stale-reset-1", At: now,
 				}), "the first reset removes the commitment it read")
 				// The holder comes back with the same commitment, and
@@ -434,7 +440,7 @@ func testAFailedKeepLeavesNothingBehind(
 		}}
 
 		assert.ErrorIs(t, stale.Reset(ctx, key, UniqueCommitmentReset{
-			ApprovedBy: "operator", EvidenceRef: "case-stale-reset-2", At: now,
+			ApprovedBy: "operator", EvidenceRef: "case-stale-reset-2", At: now, RecordToken: before.Generation,
 		}), ErrNoDocuments, "an approval read before the reissuance must not remove the reissuance's record")
 
 		_, findErr := store.Find(ctx, key)
@@ -444,10 +450,71 @@ func testAFailedKeepLeavesNothingBehind(
 			"and the key must still refuse a different commitment")
 	})
 
+	t.Run("an approval read before another reset is refused, not applied to the new record", func(t *testing.T) {
+		// The operator's own window: they look a record up, somebody
+		// else resets it, a wallet registers a new commitment, and only
+		// then do they send the reset. Naming the key alone, the stale
+		// form deleted the new record and reported success. The approval
+		// carries the token the lookup gave it, so it can only remove
+		// the record it was read from.
+		key := keyOf("stale operator form")
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now))
+
+		read, err := store.Find(ctx, key)
+		require.NoError(t, err)
+		require.NotEmpty(t, read.Token, "a lookup must name the record it found")
+
+		require.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{
+			ApprovedBy: "other operator", EvidenceRef: "case-stale-form-1", At: now,
+		}))
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now),
+			"the holder comes back and a new record is stored")
+
+		assert.ErrorIs(t, store.Reset(ctx, key, UniqueCommitmentReset{
+			ApprovedBy: "operator", EvidenceRef: "case-stale-form-2", At: now, RecordToken: read.Token,
+		}), ErrResetRecordReplaced, "an approval for a record the key no longer holds must be refused")
+
+		_, findErr := store.Find(ctx, key)
+		assert.NoError(t, findErr, "the record nobody approved removing must still be there")
+	})
+
+	t.Run("a row stored again after a reset is a new record", func(t *testing.T) {
+		// A reservation whose row a reset removes stores it again, and
+		// the row that goes back is a NEW record: a credential is issued
+		// against it that nobody has approved removing. Re-inserting the
+		// reservation's own row verbatim gave the restored record the
+		// identity of the one that was reset, so an approval read before
+		// the reset could still delete it.
+		removed, other := keyOf("restored after a reset"), keyOf("stored beside it")
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{removed, first}}, now))
+
+		read, err := store.Find(ctx, removed)
+		require.NoError(t, err)
+
+		during := func() {
+			assert.NoError(t, resetApproved(ctx, store, removed, UniqueCommitmentReset{
+				ApprovedBy: "operator", EvidenceRef: "case-restored", At: now,
+			}))
+		}
+		require.NoError(t, reserveAndKeep(ctx, interleaved(t, store, other, during),
+			[]UniqueCommitment{{removed, first}, {other, first}}, now))
+
+		restored, err := store.Find(ctx, removed)
+		require.NoError(t, err, "the keep stores the removed row again")
+		assert.NotEqual(t, read.Token, restored.Token, "the row stored again is a new record, not the one that was reset")
+
+		assert.ErrorIs(t, store.Reset(ctx, removed, UniqueCommitmentReset{
+			ApprovedBy: "operator", EvidenceRef: "case-restored-2", At: now, RecordToken: read.Token,
+		}), ErrResetRecordReplaced, "the approval for the reset record must not reach the restored one")
+
+		_, findErr := store.Find(ctx, removed)
+		assert.NoError(t, findErr, "the restored record stays")
+	})
+
 	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
 		key := keyOf("reset mid-keep")
 		reset := func() {
-			assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{
+			assert.NoError(t, resetApproved(ctx, store, key, UniqueCommitmentReset{
 				ApprovedBy: "operator", EvidenceRef: "case-reset-mid-keep", At: now,
 			}))
 			assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now),
@@ -583,6 +650,18 @@ func (b *interleavedBackend) deleteCommitment(ctx context.Context, key storedKey
 }
 
 // interleaved is store with during run at the first write to key.
+// resetApproved is what an operator does: look the record up, and reset it
+// with the token that lookup returned. A reset is approved for a RECORD,
+// so the token is how the approval says which one.
+func resetApproved(ctx context.Context, store *UniqueCommitments, key UniqueCommitmentKey, approval UniqueCommitmentReset) error {
+	record, err := store.Find(ctx, key)
+	if err != nil {
+		return err
+	}
+	approval.RecordToken = record.Token
+	return store.Reset(ctx, key, approval)
+}
+
 // reserveAndKeep reserves the commitments and keeps them, as an issuance that
 // succeeds does.
 func reserveAndKeep(ctx context.Context, store *UniqueCommitments, commitments []UniqueCommitment, at time.Time) error {

@@ -34,6 +34,16 @@ type ResetUniqueCommitmentRequest struct {
 	UniqueCommitmentQuery
 	// EvidenceRef references the operator's case record of the reset.
 	EvidenceRef string `json:"evidence_ref" validate:"required,max=256"`
+	// RecordToken is the record_token the lookup returned for the record
+	// being reset, sent back unchanged.
+	//
+	// Required, because the approval is for a RECORD and not for a key.
+	// Between the lookup an operator reads and the reset they send,
+	// another reset can remove that record and an issuance put a new one
+	// in its place - and a reset naming only the key deleted the new
+	// record, for a credential nobody approved removing, and reported
+	// success.
+	RecordToken string `json:"record_token" validate:"required,max=64"`
 }
 
 // KeyValue is the value of a key part: Value as the credential carries
@@ -52,6 +62,9 @@ type KeyValue struct {
 // recorded.
 type UniqueCommitmentLookup struct {
 	RecordedAt time.Time `json:"recorded_at"`
+	// RecordToken names this record. It is opaque, and a reset sends it
+	// back so the approval can only remove the record it was read from.
+	RecordToken string `json:"record_token"`
 }
 
 // LookupUniqueCommitment finds the commitment on record for a key value.
@@ -70,7 +83,7 @@ func (c *Client) LookupUniqueCommitment(ctx context.Context, query *UniqueCommit
 			return nil, err
 		}
 		if found == nil || record.AcceptedAt.Before(found.RecordedAt) {
-			found = &UniqueCommitmentLookup{RecordedAt: record.AcceptedAt}
+			found = &UniqueCommitmentLookup{RecordedAt: record.AcceptedAt, RecordToken: record.Token}
 		}
 	}
 	if found == nil {
@@ -87,13 +100,15 @@ func (c *Client) ResetUniqueCommitment(ctx context.Context, req *ResetUniqueComm
 	if err != nil {
 		return err
 	}
-	approval := db.UniqueCommitmentReset{ApprovedBy: approvedBy, EvidenceRef: req.EvidenceRef, At: time.Now()}
+	approval := db.UniqueCommitmentReset{ApprovedBy: approvedBy, EvidenceRef: req.EvidenceRef, At: time.Now(), RecordToken: req.RecordToken}
 	reset := 0
 	for _, key := range keys {
 		err := c.uniqueCommitmentStore.Reset(ctx, key, approval)
 		switch {
 		case errors.Is(err, db.ErrNoDocuments):
 			continue
+		case errors.Is(err, db.ErrResetRecordReplaced):
+			return helpers.NewErrorDetailsWithStatus("record_replaced", err.Error(), http.StatusConflict)
 		case errors.Is(err, db.ErrResetEvidenceUsed):
 			return helpers.NewErrorDetailsWithStatus("evidence_used", err.Error(), http.StatusConflict)
 		case err != nil:

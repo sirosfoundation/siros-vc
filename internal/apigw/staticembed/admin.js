@@ -286,7 +286,11 @@ window.adminApp = function () {
                 if (!resp || !current()) return;
                 if (resp.ok) {
                     const body = await resp.json();
-                    if (current()) this.hc.found = { recordedAt: new Date(body.recorded_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) };
+                    // recordToken names the record this lookup found. The
+                    // reset sends it back, so the approval can only remove
+                    // the record the operator read - not one stored after
+                    // another reset and a new issuance replaced it.
+                    if (current()) this.hc.found = { recordedAt: new Date(body.recorded_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), recordToken: body.record_token };
                 } else if (resp.status === 404) {
                     if (current()) this.nothingRecorded();
                 } else {
@@ -307,13 +311,20 @@ window.adminApp = function () {
             const current = () => generation === this.hc.generation;
             try {
                 const resp = await this.commitmentCall('/api/v1/auxiliary_data/reset',
-                    { ...this.commitmentQuery(), evidence_ref: this.hc.evidence }, current);
+                    { ...this.commitmentQuery(), evidence_ref: this.hc.evidence, record_token: this.hc.found?.recordToken ?? '' }, current);
                 if (!resp || !current()) return;
                 if (resp.ok) {
                     this.clearCommitmentForm();
                     this.hc.message = { kind: 'done', text: 'Commitment reset.' };
                 } else if (resp.status === 404) {
                     this.nothingRecorded();
+                } else if (resp.status === 409 && this.hc.found) {
+                    // The record moved under the form: another reset
+                    // removed it and the holder registered a new
+                    // commitment. Look it up again rather than approving
+                    // the removal of a record nobody read.
+                    this.hc.found = null;
+                    this.hc.message = { kind: 'error', text: 'This commitment changed since it was looked up. Find it again before resetting.' };
                 } else {
                     const text = await errorMessage(resp);
                     if (current()) this.hc.message = { kind: 'error', text };

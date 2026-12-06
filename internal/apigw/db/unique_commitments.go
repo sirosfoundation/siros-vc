@@ -181,8 +181,7 @@ func (h *UniqueCommitments) reserve(ctx context.Context, commitments []UniqueCom
 			return nil, err
 		}
 		rows = append(rows, uniqueCommitmentRow{Scope: k.Scope, Path: k.Path, KeyHash: k.KeyHash,
-			Commitment: base64.RawURLEncoding.EncodeToString(c.Commitment), AcceptedAt: at.UTC(), ReleasableBy: call,
-			Generation: rand.Text()})
+			Commitment: base64.RawURLEncoding.EncodeToString(c.Commitment), AcceptedAt: at.UTC(), ReleasableBy: call})
 	}
 	for i, row := range rows {
 		if err := h.acceptRow(ctx, row, i); err != nil {
@@ -253,6 +252,16 @@ func (h *UniqueCommitments) refuse(ctx context.Context, rows []uniqueCommitmentR
 // removal names the row's call, so a row its storer kept meanwhile stays.
 func (h *UniqueCommitments) acceptRow(ctx context.Context, row uniqueCommitmentRow, index int) error {
 	for range acceptRounds {
+		// A fresh one per attempt, because this may be STORING the row
+		// rather than finding it: a reset removed a row and this call
+		// puts one back, and reusing the generation the reservation was
+		// built with would hand the restored record the identity of the
+		// one that was reset. A second reset holding that identity would
+		// then remove a record this call went on to keep. An insert that
+		// finds a row leaves it alone, generation included, so a
+		// re-accept of the same commitment still reads back whatever the
+		// stored row has.
+		row.Generation = rand.Text()
 		if err := h.backend.insertCommitment(ctx, row); err != nil {
 			return err
 		}
@@ -450,7 +459,7 @@ func (h *UniqueCommitments) Find(ctx context.Context, key UniqueCommitmentKey) (
 		span.SetStatus(codes.Error, err.Error())
 		return UniqueCommitmentRecord{}, err
 	}
-	return UniqueCommitmentRecord{AcceptedAt: row.AcceptedAt}, nil
+	return UniqueCommitmentRecord{AcceptedAt: row.AcceptedAt, Token: row.Generation}, nil
 }
 
 // Reset implements UniqueCommitmentStore.
@@ -482,6 +491,14 @@ func (h *UniqueCommitments) reset(ctx context.Context, key UniqueCommitmentKey, 
 	stored, err := h.backend.record(ctx, k)
 	if err != nil {
 		return err
+	}
+	if approval.RecordToken != stored.Generation {
+		// The approval was given for a record this key no longer holds.
+		// Between the operator reading it and sending this, another
+		// reset removed it and an issuance put a new one in its place -
+		// and with the identity dropped, a stale form deleted the new
+		// record and reported success.
+		return ErrResetRecordReplaced
 	}
 	previous, err := sha256Of(stored.Commitment)
 	if err != nil {

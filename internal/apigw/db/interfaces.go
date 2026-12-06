@@ -142,6 +142,13 @@ func (e *UniqueCommitmentConflict) Error() string {
 type UniqueCommitmentRecord struct {
 	// AcceptedAt is when the commitment was recorded.
 	AcceptedAt time.Time
+	// Token names THIS record, opaquely. A reset is approved for the
+	// record an operator looked at, and carrying the token from that
+	// lookup into the reset is what says so: between the two, another
+	// reset can remove the record and an issuance put a new one in its
+	// place, and a reset that named only the key deleted the new one and
+	// reported success.
+	Token string
 }
 
 // UniqueCommitmentReset is the operator approval behind a reset.
@@ -149,11 +156,19 @@ type UniqueCommitmentReset struct {
 	ApprovedBy  string
 	EvidenceRef string
 	At          time.Time
+	// RecordToken is the token the operator's lookup returned for the
+	// record this approval is for. A reset whose key holds a different
+	// record is refused with ErrResetRecordReplaced.
+	RecordToken string
 }
 
 // ErrResetEvidenceUsed is returned when an evidence reference already reset
 // an earlier commitment of the same key.
 var ErrResetEvidenceUsed = errors.New("this reference already reset an earlier commitment")
+
+// ErrResetRecordReplaced is returned when the key no longer holds the
+// record the approval was given for.
+var ErrResetRecordReplaced = errors.New("the key holds a different record than the one this reset was approved for; look it up again")
 
 // Ensure concrete types implement the interfaces
 var (
