@@ -295,6 +295,33 @@ func testAFailedKeepLeavesNothingBehind(
 			"and the key must still refuse a different commitment")
 	})
 
+	t.Run("a keep that fails after another reservation issued against the row it kept leaves it", func(t *testing.T) {
+		// The mirror of the case above, and the one the kept_by match
+		// alone does not answer: THIS call is the one that made the row
+		// permanent, so the row is its own to give back - but another
+		// reservation of the same commitment relied on that and issued a
+		// credential before this one failed.
+		key := keyOf("shared after keep")
+		faulty := &UniqueCommitments{Service: store.Service, backend: &keptThenUnreadable{uniqueCommitmentBackend: store.backend}}
+
+		reservation, err := faulty.Reserve(ctx, []UniqueCommitment{{key, first}}, now)
+		require.NoError(t, err)
+
+		// Its keep claims the row and then fails on the confirming
+		// read, with the other reservation's whole keep in between.
+		faulty.backend.(*keptThenUnreadable).between = func() {
+			assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now),
+				"the other reservation keeps the commitment and issues against it")
+		}
+		require.ErrorIs(t, reservation.Keep(ctx), errRecordUnreadable)
+
+		_, findErr := store.Find(ctx, key)
+		require.NoError(t, findErr, "the commitment the other reservation issued against must still be on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
+			"and the key must still refuse a different commitment")
+	})
+
 	t.Run("a reset replaces a row between the keep and the confirmation", func(t *testing.T) {
 		key := keyOf("reset mid-keep")
 		reset := func() {
@@ -342,6 +369,35 @@ func (b *unreadableAfterKeep) keepCommitments(ctx context.Context, rows []unique
 }
 
 func (b *unreadableAfterKeep) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
+	if b.kept {
+		return uniqueCommitmentRow{}, errRecordUnreadable
+	}
+	return b.uniqueCommitmentBackend.record(ctx, key)
+}
+
+// keptThenUnreadable lets THIS call's keep claim the rows, runs between
+// once - which is where another reservation keeps the same commitment and
+// issues against it - and then fails the read that would confirm them.
+type keptThenUnreadable struct {
+	uniqueCommitmentBackend
+	between func()
+	kept    bool
+}
+
+func (b *keptThenUnreadable) keepCommitments(ctx context.Context, rows []uniqueCommitmentRow, call string) error {
+	if err := b.uniqueCommitmentBackend.keepCommitments(ctx, rows, call); err != nil {
+		return err
+	}
+	if !b.kept {
+		b.kept = true
+		if between := b.between; between != nil {
+			between()
+		}
+	}
+	return nil
+}
+
+func (b *keptThenUnreadable) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
 	if b.kept {
 		return uniqueCommitmentRow{}, errRecordUnreadable
 	}

@@ -404,9 +404,21 @@ func uniqueKeyHash(key []claimpath.Pointer, texts []string) ([]byte, error) {
 
 // clearUnsent removes the value doc holds at each to_issuer path the wallet
 // sent no entry for.
+//
+// A path whose claim is not there to remove is not an error: the object
+// above it may be absent, or present and null - `{"commitments":null}` is
+// what a source that knows the credential has a commitments object but
+// has no value for it produces - and an optional entry the wallet left out
+// is exactly the case where nothing was ever written beneath it.
+// setCommitment turns those nulls into objects on the way IN, which is
+// where it matters; on the way out there is simply nothing to delete.
 func clearUnsent(doc *commitmentDocument, toIssuer, fromWallet []openid4vci.AuxiliaryDataEntry) error {
 	for _, entry := range toIssuer {
 		if entryLike(fromWallet, entry) != nil {
+			continue
+		}
+		if _, present, err := doc.shape.Get(doc.claims, entry.Path); err != nil || !present {
+			// Nothing stored there, or nothing that can hold it.
 			continue
 		}
 		if err := doc.shape.Delete(doc.claims, entry.Path); err != nil {

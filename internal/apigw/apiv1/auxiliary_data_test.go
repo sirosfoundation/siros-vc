@@ -574,6 +574,40 @@ func TestAuxiliaryDataSDJWT(t *testing.T) {
 	}
 }
 
+// An optional to_issuer entry the wallet left out is cleared from the
+// document - and there may be nothing there to clear. The object above it
+// can be absent, or present and null, which is what a source that knows
+// the credential has a commitments object but has no value for it
+// produces. Neither may fail the issuance.
+func TestAnUnsentOptionalEntryIsClearedWhateverIsAboveIt(t *testing.T) {
+	psc := claimpath.Keys("commitments", "psc")
+	vctm := &sdjwtvc.VCTM{VCT: "https://example.org/example", Claims: []sdjwtvc.Claim{{Path: psc, SD: "always"}}}
+	c := &Client{log: logger.NewSimple("test"), cfg: &model.Cfg{Common: &model.Common{CredentialMetadata: map[string]*model.CredentialMetadata{
+		"example": {Format: "dc+sd-jwt", VCTM: vctm, AuxiliaryData: &openid4vci.AuxiliaryDataSupported{
+			ToIssuer: []openid4vci.AuxiliaryDataEntry{{Type: "hash_commitment", Alg: "sha-256", Path: psc, Encoding: "hex"}},
+		}},
+	}}}}
+
+	for name, documentData := range map[string]string{
+		"absent parent": `{"given_name":"Alex"}`,
+		"null parent":   `{"given_name":"Alex","commitments":null}`,
+		"empty parent":  `{"given_name":"Alex","commitments":{}}`,
+		"a stale value": `{"given_name":"Alex","commitments":{"psc":"aa"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			applied, err := c.applyAuxiliaryData(t.Context(), "example", nestedSource(nil, nil), []byte(documentData), nil)
+			require.NoError(t, err, "an optional entry the wallet left out must not fail the issuance")
+
+			var doc map[string]any
+			require.NoError(t, json.Unmarshal(applied.documentData, &doc))
+			if commitments, ok := doc["commitments"].(map[string]any); ok {
+				_, present := commitments["psc"]
+				assert.False(t, present, "an entry the wallet did not send must not be left in the credential")
+			}
+		})
+	}
+}
+
 // Nested verified claims reload from a Mongo-backed store as bson.D and
 // bson.A, and a dotted opening input must still resolve in them.
 func TestSourceDerivationsReadsClaimsFromTheMongoStore(t *testing.T) {

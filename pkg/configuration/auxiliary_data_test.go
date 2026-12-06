@@ -278,6 +278,15 @@ func TestCheckAuxiliaryDataSDJWT(t *testing.T) {
 		"a path the VCTM does not declare": {func(c *model.Cfg) {
 			meta(c).AuxiliaryData.ToIssuer[0].Path = claimpath.Keys("commitments", "other")
 		}, "the VCTM declares no claim"},
+		"a key part that selects more than one claim": {func(c *model.Cfg) {
+			// The VCTM may well declare it, so every other check here
+			// passes; issuance then reads it with Shape.Get, whose
+			// LocateOne refuses a pointer that selects more than one,
+			// and a configuration that starts cannot issue.
+			nationalities := claimpath.New(claimpath.Key("nationalities"), claimpath.All())
+			meta(c).VCTM.Claims = append(meta(c).VCTM.Claims, claim("", true, nationalities))
+			uniquePSC(c, nationalities)
+		}, "selects more than one claim"},
 		"a key part that holds the entry": {func(c *model.Cfg) {
 			meta(c).VCTM.Claims = append(meta(c).VCTM.Claims, claim("", true, claimpath.Keys("commitments")))
 			uniquePSC(c, claimpath.Keys("commitments"))

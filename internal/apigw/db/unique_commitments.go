@@ -54,6 +54,10 @@ type uniqueCommitmentBackend interface {
 	// It is how a keep that made rows permanent and then failed gives them
 	// back, and the kept_by match is what keeps it to its own.
 	rearmCommitment(ctx context.Context, key storedKey, commitment, call string) error
+	// disownCommitment empties the kept_by of the kept row of key that
+	// holds commitment, so no rollback can take it back. It is what a keep
+	// says when it succeeds on a row another reservation made permanent.
+	disownCommitment(ctx context.Context, key storedKey, commitment string) error
 	insertReset(ctx context.Context, row uniqueCommitmentResetRow) error
 	// resetPrevious returns the previous commitment hash the reset with
 	// evidenceRef recorded for key.
@@ -265,7 +269,7 @@ func (h *UniqueCommitments) keep(ctx context.Context, rows []uniqueCommitmentRow
 		if err := h.backend.keepCommitments(ctx, rows, call); err != nil {
 			return h.rearm(ctx, rows, call, err)
 		}
-		kept, err := h.allKept(ctx, rows)
+		kept, err := h.allKept(ctx, rows, call)
 		if kept && err == nil {
 			return nil
 		}
@@ -324,7 +328,16 @@ func (h *UniqueCommitments) rearm(ctx context.Context, rows []uniqueCommitmentRo
 
 // allKept reports whether each key holds its row with an empty releasable_by.
 // It stores again a row that was removed.
-func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitmentRow) (bool, error) {
+//
+// A row that is kept but that some OTHER call made permanent is disowned
+// before it counts as kept. This call is about to issue a credential
+// against it, and the call that made it permanent may still fail
+// afterwards and roll back - which would delete the record of a credential
+// that was issued, and let the key take a different commitment with no
+// operator reset. Clearing kept_by leaves the row permanent and owned by
+// nobody, so neither call can take it back; a row this call made permanent
+// itself stays its own, because that one it may still give back.
+func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitmentRow, call string) (bool, error) {
 	kept := true
 	for i, row := range rows {
 		stored, err := h.backend.record(ctx, row.key())
@@ -340,6 +353,10 @@ func (h *UniqueCommitments) allKept(ctx context.Context, rows []uniqueCommitment
 			return false, &UniqueCommitmentConflict{Index: i}
 		case stored.ReleasableBy != "":
 			kept = false
+		case stored.KeptBy != "" && stored.KeptBy != call:
+			if err := h.backend.disownCommitment(ctx, row.key(), row.Commitment); err != nil {
+				return false, err
+			}
 		}
 	}
 	return kept, nil

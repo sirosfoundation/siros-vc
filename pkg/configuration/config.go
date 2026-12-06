@@ -693,6 +693,15 @@ func checkUniqueKey(meta *model.CredentialMetadata, hc *primitives.HashCommitmen
 	for _, part := range hc.Unique.Key {
 		_, isToIssuer := toIssuer[part.String()]
 		switch {
+		case !part.SelectsOne():
+			// A key part names ONE claim whose value the record key is
+			// taken from, and issuance reads it with Shape.Get, whose
+			// LocateOne refuses a pointer that selects more than one.
+			// A null component passes every check below - the type
+			// metadata may well declare the claim - so without this the
+			// configuration starts and every issuance carrying the
+			// commitment fails instead.
+			return fmt.Errorf("key part %s selects more than one claim; a key part names the one claim its value is taken from", part)
 		case hc.Path.HasPrefix(part):
 			return fmt.Errorf("key part %s holds the entry %s, which every commitment changes", part, hc.Path)
 		case !claimDeclared(meta, part):
