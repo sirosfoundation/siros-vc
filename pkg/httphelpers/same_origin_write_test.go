@@ -18,6 +18,7 @@ func TestSameOriginWriteTrustsOnlyThisServicesOwnPage(t *testing.T) {
 		publicURL    string
 		secFetchSite string
 		origin       string
+		referer      string
 		want         bool
 	}{
 		// Fetch Metadata, which a page cannot forge.
@@ -49,8 +50,18 @@ func TestSameOriginWriteTrustsOnlyThisServicesOwnPage(t *testing.T) {
 		"an IPv6 public_url written long":     {publicURL: "https://[2001:0DB8:0:0:0:0:0:1]", origin: "https://[2001:db8::1]", want: true},
 		"a non-default port still has to fit": {publicURL: "https://service.example:8443", origin: publicURL, want: false},
 
-		// Neither header establishes anything, so it establishes nothing.
-		"neither header": {want: false},
+		// A same-origin GET fetch sends no Origin, and a browser sends no
+		// Fetch Metadata at all to a plain-HTTP origin. Referer is then
+		// the only thing the request carries, and refusing on its own
+		// page's GET is what broke issuance on an HTTP deployment.
+		"no metadata, a GET from our own page":     {publicURL: "http://service.example", referer: "http://service.example/authorization/consent?id=7", want: true},
+		"no metadata, a GET from another page":     {publicURL: "http://service.example", referer: "http://evil.example/page", want: false},
+		"an https GET fetch from our own page":     {referer: publicURL + "/ui/consent", want: true},
+		"a Referer that cannot be canonicalised":   {referer: "not a URL", want: false},
+		"Origin answers it even if Referer agrees": {origin: "https://evil.example", referer: publicURL + "/ui", want: false},
+
+		// None of the three establishes anything, so it establishes nothing.
+		"no browser headers at all": {want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -60,6 +71,9 @@ func TestSameOriginWriteTrustsOnlyThisServicesOwnPage(t *testing.T) {
 			}
 			if tc.origin != "" {
 				c.Request.Header.Set("Origin", tc.origin)
+			}
+			if tc.referer != "" {
+				c.Request.Header.Set("Referer", tc.referer)
 			}
 			configured := tc.publicURL
 			if configured == "" {
