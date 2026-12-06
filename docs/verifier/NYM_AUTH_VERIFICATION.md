@@ -312,11 +312,25 @@ requires it, and config load refuses `source_format` on a preset of any
 other format, where it would mean nothing.
 
 `validate: nym_auth` is optional and checks the preset against the rulebook
-at startup, where you can still do something about it. It is the same set
-of rules the shared conformance vectors state, so a preset that passes it
-is one the other implementations agree is satisfiable — with one deliberate
-exception: `known-offender-matching-psc` is refused **whatever the allowlist
-says**. A psc is a commitment the holder already knows, and nothing yet
+at startup, where you can still do something about it. It is **partial**:
+it checks the rules the shared conformance vectors state as MUSTs, so a
+preset that fails it is one the other implementations would refuse — but
+passing it is not a guarantee that a wallet can answer the request. Two
+gaps to know about:
+
+- a `pseudonym` item is accepted with its `config` alone. The
+  unsatisfiability vectors refuse an item that names no `ver` or `prf`,
+  and this check does not — see
+  `TestNymAuthProfileAcceptsTheRulebookExample`, which passes without
+  either.
+- `source_format` is checked for presence only, as the section above says;
+  a value no wallet knows passes.
+
+A preset that starts is therefore a preset worth sending to a wallet, not
+one a wallet is known to answer. The matcher vectors are what settle that.
+
+One rule is enforced beyond the vectors: `known-offender-matching-psc` is
+refused **whatever the allowlist says**. A psc is a commitment the holder already knows, and nothing yet
 specifies how a Verifier conveys one to a wallet, so a preset naming it
 cannot be sent even by a deployment that has the circuit. Adding one does
 not lift the refusal; a specified mechanism would.
@@ -533,7 +547,8 @@ configuration uses.
 | `verifier.nym_auth is not enabled` | the request asked for `zkp_req` and this verifier cannot answer |
 | `cannot be used without a PDP` | `trust.pdp_url` is empty, so every issuer would be trusted |
 | `no trust evaluator is configured` | no evaluator at all; no issuer key can be trusted |
-| `is not trusted for docType` | the PDP declined the chain, or could not be reached |
+| `is not trusted for docType` | the PDP declined the chain, or the certificate dates do not hold — a decision, answered 4xx |
+| `could not be evaluated for docType` | the PDP could not be reached or timed out — no decision was made, answered 5xx and unclassified |
 | `the issuer key is on P-384` | the DS certificate's key is not P-256 |
 | `is not one this request offered` | the response named a circuit or proof system outside `preferred_vp_formats` |
 | `requires "direct_post.jwt"` | a redirect presentation whose response was not encrypted |
