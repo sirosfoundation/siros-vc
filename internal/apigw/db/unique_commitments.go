@@ -65,9 +65,10 @@ type uniqueCommitmentBackend interface {
 	// resetPrevious returns the previous commitment hash the reset with
 	// evidenceRef recorded for key.
 	resetPrevious(ctx context.Context, key storedKey, evidenceRef string) (string, error)
-	// deleteCommitment removes the row of key that holds commitment, and
-	// reports whether there was one.
-	deleteCommitment(ctx context.Context, key storedKey, commitment string) (bool, error)
+	// deleteCommitment removes the row of key that holds commitment and
+	// was stored as generation, and reports whether there was one. The
+	// generation is what keeps it to the record its caller read.
+	deleteCommitment(ctx context.Context, key storedKey, commitment, generation string) (bool, error)
 }
 
 // storedKey is a UniqueCommitmentKey as the rows store it: the path
@@ -101,6 +102,18 @@ type uniqueCommitmentRow struct {
 	// give the row back, so a keep that fails after a DIFFERENT one made
 	// the same commitment permanent leaves the issuance on record.
 	KeptBy string `bson:"kept_by" db:"kept_by"`
+	// Generation names THIS row, and changes only when a row is stored
+	// where none was. A row re-accepted for the same commitment keeps the
+	// generation the stored row has, because the insert leaves that row in
+	// place - so the generation is the record, not the commitment.
+	//
+	// It is what a reset deletes BY. Deleting by key and commitment alone
+	// matched a row stored after the reset read the one it approved: two
+	// resets reading the same commitment, with a reissuance recording that
+	// commitment again between them, had the second delete the new
+	// issuance's record and report success. The approval was for the
+	// record that was read, and now so is the deletion.
+	Generation string `bson:"generation" db:"generation"`
 }
 
 // key is the key the row is stored under.
@@ -168,7 +181,8 @@ func (h *UniqueCommitments) reserve(ctx context.Context, commitments []UniqueCom
 			return nil, err
 		}
 		rows = append(rows, uniqueCommitmentRow{Scope: k.Scope, Path: k.Path, KeyHash: k.KeyHash,
-			Commitment: base64.RawURLEncoding.EncodeToString(c.Commitment), AcceptedAt: at.UTC(), ReleasableBy: call})
+			Commitment: base64.RawURLEncoding.EncodeToString(c.Commitment), AcceptedAt: at.UTC(), ReleasableBy: call,
+			Generation: rand.Text()})
 	}
 	for i, row := range rows {
 		if err := h.acceptRow(ctx, row, i); err != nil {
@@ -452,7 +466,11 @@ func (h *UniqueCommitments) Reset(ctx context.Context, key UniqueCommitmentKey, 
 }
 
 // reset records the approval before it removes the commitment, and the
-// approval stays. A retry with the same evidence reference completes a reset
+// approval stays. The removal names the generation of the record it read,
+// so an approval can only remove the record it was given for: two resets
+// reading the same commitment, with a reissuance recording that commitment
+// again between them, had the second delete the new issuance'"'"'s record and
+// report success. A retry with the same evidence reference completes a reset
 // interrupted between the two, and is refused once the key holds another
 // commitment. When a concurrent reset removed the commitment first, reset
 // returns ErrNoDocuments.
@@ -481,7 +499,7 @@ func (h *UniqueCommitments) reset(ctx context.Context, key UniqueCommitmentKey, 
 	if recorded != previous {
 		return ErrResetEvidenceUsed
 	}
-	removed, err := h.backend.deleteCommitment(ctx, k, stored.Commitment)
+	removed, err := h.backend.deleteCommitment(ctx, k, stored.Commitment, stored.Generation)
 	if err != nil {
 		return err
 	}

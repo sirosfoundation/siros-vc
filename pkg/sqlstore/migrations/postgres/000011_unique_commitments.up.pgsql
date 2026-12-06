@@ -16,6 +16,11 @@ CREATE TABLE unique_commitments (
     -- concurrent reservation of the same commitment both see a row they did
     -- not keep, and leave the issuance that keeps it on record.
     kept_by VARCHAR(32) NOT NULL,
+    -- Names THIS row, and changes only when a row is stored where none
+    -- was. A reset deletes by it, so an approval can only remove the
+    -- record it was given for - not one a reissuance stored, under the
+    -- same commitment, after the approval was read.
+    generation VARCHAR(32) NOT NULL,
     PRIMARY KEY (scope, path, key_hash)
 );
 

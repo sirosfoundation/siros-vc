@@ -25,6 +25,9 @@ SET @exact_table = CONCAT(' ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE 
 -- or empty while it is still releasable: a keep that failed afterwards gives
 -- back the rows IT made permanent and only those, so a retry and a concurrent
 -- reservation of the same commitment leave the issuance on record.
+-- generation names THIS row and changes only when a row is stored where none
+-- was: a reset deletes by it, so an approval can only remove the record it was
+-- given for, not one a reissuance stored under the same commitment after.
 SET @s = CONCAT('CREATE TABLE unique_commitments (
     scope         VARCHAR(128) NOT NULL,
     path          VARCHAR(256) NOT NULL,
@@ -33,6 +36,7 @@ SET @s = CONCAT('CREATE TABLE unique_commitments (
     accepted_at   DATETIME(6) NOT NULL,
     releasable_by VARCHAR(32) NOT NULL,
     kept_by       VARCHAR(32) NOT NULL,
+    generation    VARCHAR(32) NOT NULL,
     PRIMARY KEY (scope, path, key_hash)
 )', @exact_table);
 PREPARE s FROM @s; EXECUTE s; DEALLOCATE PREPARE s;

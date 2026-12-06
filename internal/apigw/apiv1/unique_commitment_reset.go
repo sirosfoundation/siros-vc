@@ -143,6 +143,21 @@ func (c *Client) uniqueEntry(query *UniqueCommitmentQuery) (model.UniqueEntry, e
 		fmt.Sprintf("scope %q has no unique entry %s with key %v", query.Scope, query.Path, key), http.StatusBadRequest)
 }
 
+// maxKeyCandidates bounds the keys one lookup or reset derives.
+//
+// A key part answered with inputs rather than a value has one candidate
+// text per opening that reads exactly those claims, and the key is the
+// PRODUCT of its parts - so the count is a product of two numbers the
+// configuration sets, and the request chooses which parts contribute to
+// it. Sixteen parts with four openings each is 4^16 keys built before any
+// store call, which is an allocation no request should be able to ask
+// for. The product is counted as the parts are read, so nothing is built
+// before it is refused.
+//
+// 256 is far past any real configuration: a key is a handful of parts and
+// a part has one opening per key still in rotation.
+const maxKeyCandidates = 256
+
 // keyHashes returns the record keys the values can name. A part derived
 // with hkdf or hmac gives one value per distinct opening of the source
 // scopes.
@@ -154,6 +169,11 @@ func (c *Client) keyHashes(scope string, entry model.UniqueEntry, values []KeyVa
 			return nil, err
 		}
 		candidates = append(candidates, texts)
+	}
+	if !withinKeyCandidates(candidates) {
+		return nil, helpers.NewErrorDetailsWithStatus("too_many_keys",
+			fmt.Sprintf("these key parts name more than %d keys between them, because each part given inputs is tried with every opening that reads them; give a value for the parts that have one",
+				maxKeyCandidates), http.StatusBadRequest)
 	}
 	key := entry.KeyPaths()
 	var hashes [][]byte
@@ -266,6 +286,24 @@ func derivedText(opening primitives.ValueOpener, entry openid4vci.AuxiliaryDataE
 		return "", err
 	}
 	return carrier.claimText(entry.Encoding, commitment)
+}
+
+// withinKeyCandidates reports whether the choices make at most
+// maxKeyCandidates keys between them.
+//
+// Multiplied step by step and stopped at the limit, so the count itself
+// cannot overflow on the configuration it exists to refuse: 16 parts of 4
+// is 4^16, and a few more parts than that passes what an int holds and
+// comes back a small number.
+func withinKeyCandidates(candidates [][]string) bool {
+	product := 1
+	for _, texts := range candidates {
+		product *= len(texts)
+		if product > maxKeyCandidates {
+			return false
+		}
+	}
+	return true
 }
 
 // combinations returns every choice of one text per part.

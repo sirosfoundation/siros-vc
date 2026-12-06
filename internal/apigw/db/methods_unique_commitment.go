@@ -107,8 +107,8 @@ func (m *mongoUniqueCommitments) resetPrevious(ctx context.Context, key storedKe
 	return row.PreviousSHA256, nil
 }
 
-func (m *mongoUniqueCommitments) deleteCommitment(ctx context.Context, key storedKey, commitment string) (bool, error) {
-	filter := bson.M{"scope": key.Scope, "path": key.Path, "key_hash": key.KeyHash, "commitment": commitment}
+func (m *mongoUniqueCommitments) deleteCommitment(ctx context.Context, key storedKey, commitment, generation string) (bool, error) {
+	filter := bson.M{"scope": key.Scope, "path": key.Path, "key_hash": key.KeyHash, "commitment": commitment, "generation": generation}
 	result, err := m.records.DeleteOne(ctx, filter)
 	if err != nil {
 		return false, err

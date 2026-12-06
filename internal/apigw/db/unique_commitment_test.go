@@ -382,7 +382,9 @@ func testAFailedKeepLeavesNothingBehind(
 				// What the owner's rollback leaves behind, done
 				// directly because the owner is held inside its own
 				// keep while this runs.
-				_, err := store.backend.deleteCommitment(ctx, storedK, base64.RawURLEncoding.EncodeToString(first))
+				row, err := store.backend.record(ctx, storedK)
+				assert.NoError(t, err)
+				_, err = store.backend.deleteCommitment(ctx, storedK, row.Commitment, row.Generation)
 				assert.NoError(t, err)
 			},
 		}}
@@ -394,6 +396,49 @@ func testAFailedKeepLeavesNothingBehind(
 
 		_, findErr := store.Find(ctx, key)
 		require.NoError(t, findErr, "the commitment the second reservation issued against must be on record")
+		var conflict *UniqueCommitmentConflict
+		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
+			"and the key must still refuse a different commitment")
+	})
+
+	t.Run("a reset removes only the record its approval was read from", func(t *testing.T) {
+		// Two resets read the same commitment. The first removes it and
+		// a reissuance records the SAME commitment again - a different
+		// record, for a credential nobody approved removing. Deleting
+		// by key and commitment alone, the second reset removed that
+		// new record and reported success, leaving the key free to take
+		// a different commitment with no approval naming it.
+		key := keyOf("stale reset")
+		require.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now))
+
+		storedK, err := storedKeyOf(key)
+		require.NoError(t, err)
+		before, err := store.backend.record(ctx, storedK)
+		require.NoError(t, err)
+
+		// The second reset reads the record, and everything else
+		// happens before it reaches its delete.
+		stale := &UniqueCommitments{Service: store.Service, backend: &staleAfterRead{
+			uniqueCommitmentBackend: store.backend,
+			after: func() {
+				assert.NoError(t, store.Reset(ctx, key, UniqueCommitmentReset{
+					ApprovedBy: "operator", EvidenceRef: "case-stale-reset-1", At: now,
+				}), "the first reset removes the commitment it read")
+				// The holder comes back with the same commitment, and
+				// this is a new record of a new issuance.
+				assert.NoError(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, first}}, now))
+				after, err := store.backend.record(ctx, storedK)
+				assert.NoError(t, err)
+				assert.NotEqual(t, before.Generation, after.Generation, "a row stored where none was is a new record")
+			},
+		}}
+
+		assert.ErrorIs(t, stale.Reset(ctx, key, UniqueCommitmentReset{
+			ApprovedBy: "operator", EvidenceRef: "case-stale-reset-2", At: now,
+		}), ErrNoDocuments, "an approval read before the reissuance must not remove the reissuance's record")
+
+		_, findErr := store.Find(ctx, key)
+		assert.NoError(t, findErr, "the reissued commitment must still be on record")
 		var conflict *UniqueCommitmentConflict
 		assert.ErrorAs(t, reserveAndKeep(ctx, store, []UniqueCommitment{{key, second}}, now), &conflict,
 			"and the key must still refuse a different commitment")
@@ -532,9 +577,9 @@ func (b *interleavedBackend) insertCommitment(ctx context.Context, row uniqueCom
 	return b.uniqueCommitmentBackend.insertCommitment(ctx, row)
 }
 
-func (b *interleavedBackend) deleteCommitment(ctx context.Context, key storedKey, commitment string) (bool, error) {
+func (b *interleavedBackend) deleteCommitment(ctx context.Context, key storedKey, commitment, generation string) (bool, error) {
 	b.interleave(key)
-	return b.uniqueCommitmentBackend.deleteCommitment(ctx, key, commitment)
+	return b.uniqueCommitmentBackend.deleteCommitment(ctx, key, commitment, generation)
 }
 
 // interleaved is store with during run at the first write to key.
@@ -614,4 +659,21 @@ func (b *takenBackBeforeDisown) disownCommitment(ctx context.Context, key stored
 		before()
 	}
 	return b.uniqueCommitmentBackend.disownCommitment(ctx, key, commitment)
+}
+
+// staleAfterRead runs after once, immediately after the first record read
+// returns: the caller then carries on with a row that is no longer the one
+// the key holds.
+type staleAfterRead struct {
+	uniqueCommitmentBackend
+	after func()
+}
+
+func (b *staleAfterRead) record(ctx context.Context, key storedKey) (uniqueCommitmentRow, error) {
+	row, err := b.uniqueCommitmentBackend.record(ctx, key)
+	if after := b.after; after != nil && err == nil {
+		b.after = nil
+		after()
+	}
+	return row, err
 }
