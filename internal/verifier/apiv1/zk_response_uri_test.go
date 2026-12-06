@@ -78,3 +78,32 @@ func TestTheDCAPIOriginComesFromTheSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://verifier.example", got)
 }
+
+// A reload and a resume both mint a fresh DC API request object, and
+// expected_origins has to stay the origin the SESSION was opened with.
+//
+// Derived from the configuration each time, a public_url changed
+// mid-session handed the wallet one origin while verification read back
+// another - the proof built over the reissued one would be refused by the
+// verifier that reissued it.
+func TestAReissuedDCAPIRequestKeepsTheSessionsOrigin(t *testing.T) {
+	client := &Client{cfg: &model.Cfg{Verifier: &model.Verifier{PublicURL: "https://verifier.example"}}}
+	authCtx := &cache.AuthorizationContext{ZkDCAPIOrigin: "https://as-opened.example"}
+
+	// What the reissue puts in expected_origins, and what verification
+	// reads back, are the same value and stay so when the configuration
+	// moves - which is the whole point.
+	client.cfg.Verifier.PublicURL = "https://moved.example"
+	reissued, err := client.dcAPIOriginFor(authCtx)
+	require.NoError(t, err)
+	verified, err := client.dcAPIOriginFor(authCtx)
+	require.NoError(t, err)
+	assert.Equal(t, reissued, verified)
+	assert.Equal(t, "https://as-opened.example", reissued)
+
+	// The configuration is still what a session with none falls back to,
+	// so a deployment that never pinned one is unaffected.
+	fresh, err := client.dcAPIOriginFor(&cache.AuthorizationContext{})
+	require.NoError(t, err)
+	assert.Equal(t, "https://moved.example", fresh)
+}
