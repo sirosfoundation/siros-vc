@@ -1240,3 +1240,52 @@ func TestEveryDiagnosticDropsTheQueryAndFragment(t *testing.T) {
 		}
 	}
 }
+
+// A malformed Location leaks before any redirect policy can run.
+//
+// net/http parses the Location header before it calls CheckRedirect, and
+// when that fails it reports `failed to parse Location header %q` with
+// the RAW header in it. refuseRedirect never sees such a response, so
+// nothing this client does about redirects stands in front of it - and
+// the API methods propagate or log the error.
+//
+// This drives it through the API methods rather than c.do alone, because
+// a sanitiser nothing is wired to is not a fix: the three call sites went
+// on using http.Client.Do directly while the test of the helper passed.
+func TestAMalformedRedirectLocationIsNotPrinted(t *testing.T) {
+	const leaky = "https://alice:s3cr3t@host/x?client_assertion=eyJhbGc#%zz"
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", leaky)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	cfg := fastConfig(newFakeStatusService(t), testKey(t))
+	cfg.ASURL = redirector.URL
+	cfg.IngestionURL = redirector.URL
+	cfg.TakeFallbackTimeout = 100 * time.Millisecond
+	c, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	c.Close() // stop the worker; Take still allocates
+
+	_, takeErr := c.Take(context.Background())
+	if takeErr == nil {
+		t.Fatal("a redirected endpoint must not yield an entry")
+	}
+	setErr := c.SetStatus(context.Background(), "list-a", 1, StatusInvalid)
+	if setErr == nil {
+		t.Fatal("a redirected endpoint must not accept a status update")
+	}
+
+	for _, err := range []error{takeErr, setErr} {
+		for _, secret := range []string{"alice", "s3cr3t", "client_assertion", "eyJhbGc"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("the error names %q: %v", secret, err)
+			}
+		}
+	}
+}

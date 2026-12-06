@@ -518,9 +518,32 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		// Rebuilt rather than mutated: the error is the caller's, and
 		// Err is kept so allocateDispatchIsRetryable still finds the
 		// net.DNSError or net.OpError underneath.
-		return resp, &url.Error{Op: uerr.Op, URL: redactURL(uerr.URL), Err: uerr.Err}
+		return resp, &url.Error{Op: uerr.Op, URL: redactURL(uerr.URL), Err: unprintableLocation(uerr.Err)}
 	}
 	return resp, err
+}
+
+// locationParseMessage is what net/http says when a Location header will
+// not parse, with the RAW header in it: `failed to parse Location header
+// %q: %v` (net/http/client.go). It happens BEFORE CheckRedirect runs, so
+// no redirect policy of ours can stand in front of it.
+const locationParseMessage = "failed to parse Location header "
+
+// unprintableLocation replaces a Location-parse failure with one that
+// prints nothing.
+//
+// A Location is written by whoever answered, and one too malformed to
+// parse is one that cannot be redacted either - the same reason redactURL
+// returns "<unparseable url>" rather than the string it could not read.
+// The reason it would not parse may BE the secret.
+//
+// Only that message: every other error keeps its chain, which is what the
+// retry classification reads.
+func unprintableLocation(err error) error {
+	if err == nil || !strings.Contains(err.Error(), locationParseMessage) {
+		return err
+	}
+	return errors.New("the response redirected to a Location this client will not follow, and the header could not be parsed - it is not printed, because a URL that will not parse cannot be redacted either")
 }
 
 // refuseRedirect stops the HTTP client following a redirect, because every

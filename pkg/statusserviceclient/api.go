@@ -236,7 +236,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, int64, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return "", 0, err // network error: retryable
 	}
@@ -321,7 +321,7 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		if allocateDispatchIsRetryable(err) {
 			return Entry{}, err
@@ -560,7 +560,7 @@ func (c *Client) setStatusOnce(ctx context.Context, listID string, idx uint64, s
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return err
 	}
