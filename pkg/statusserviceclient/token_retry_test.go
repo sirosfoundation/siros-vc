@@ -796,3 +796,143 @@ func TestRedactURLBlanksTheWholeUserinfo(t *testing.T) {
 		}
 	}
 }
+
+// The refusal must not print the target it is refusing.
+//
+// A Location header is written by whoever answered, and this client's
+// endpoints are configured: a redirect away from one is a
+// misconfiguration or an attack, and in either case the URL it names may
+// carry credentials. refuseRedirect redacted it - and then net/http threw
+// that away, because a CheckRedirect error comes back as a *url.Error
+// whose URL field is assigned the RAW Location
+// (net/http/client.go: `ue.(*url.Error).URL = loc`). Everything that
+// printed Do's error printed the thing the policy existed to hide.
+func TestARefusedRedirectDoesNotPrintTheLocation(t *testing.T) {
+	const location = "https://alice:s3cr3t@elsewhere.example/allocate?assertion=eyJhbGc"
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", location)
+		w.WriteHeader(http.StatusPermanentRedirect)
+	}))
+	defer redirector.Close()
+
+	// What this client does now.
+	resp, err := (&http.Client{CheckRedirect: refuseRedirect}).Get(redirector.URL + "/token")
+	if err != nil {
+		t.Fatalf("the 3xx must come back as a response: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	refusal := redirectRefused(resp)
+	if refusal == nil {
+		t.Fatal("a 3xx with a Location was not refused")
+	}
+	for _, secret := range []string{"alice", "s3cr3t"} {
+		if strings.Contains(refusal.Error(), secret) {
+			t.Errorf("the refusal names %q: %v", secret, refusal)
+		}
+	}
+	if !strings.Contains(refusal.Error(), "elsewhere.example") {
+		t.Errorf("the refusal must still say where it was sent: %v", refusal)
+	}
+
+	// And what returning an error from CheckRedirect does instead, which
+	// is why it no longer does.
+	leaky := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		return errors.New("statusserviceclient: redirected to <redacted>")
+	}}
+	_, err = leaky.Get(redirector.URL + "/token") //nolint:bodyclose // the redirect response body is closed by net/http
+	if err == nil {
+		t.Fatal("a CheckRedirect error must fail the call")
+	}
+	if !strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("net/http no longer carries the raw Location, so this test's premise is stale: %v", err)
+	}
+}
+
+// A 3xx with no Location is not a redirect away from anywhere, so it is
+// left to the status classification like any other response.
+func TestAThreeHundredWithNoLocationIsNotARefusedRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer server.Close()
+
+	resp, err := (&http.Client{CheckRedirect: refuseRedirect}).Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if refusal := redirectRefused(resp); refusal != nil {
+		t.Fatalf("a 304 was refused as a redirect: %v", refusal)
+	}
+}
+
+// A 401 whose body stops halfway is still a 401, and the token it
+// rejected still has to leave the cache.
+//
+// The body read came first, so a truncated response returned before the
+// status was ever looked at: allocation failed permanently without
+// discarding the token, and every status update that followed reused the
+// token the service had just refused.
+func TestATruncated401StillDiscardsTheToken(t *testing.T) {
+	fake := newFakeStatusService(t)
+
+	var allocates atomic.Int32
+	truncating := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allocates.Add(1)
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("the test server cannot be hijacked, so the body cannot be truncated")
+			return
+		}
+		conn, buffered, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		// Content-Length promises far more than what follows, and then
+		// the connection goes away: io.ReadAll fails with an unexpected
+		// EOF, exactly as a connection dropped mid-body does.
+		_, _ = buffered.WriteString("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: 4096\r\n\r\nnope")
+		_ = buffered.Flush()
+		_ = conn.Close()
+	}))
+	defer truncating.Close()
+
+	cfg := fastConfig(fake, testKey(t))
+	cfg.IngestionURL = truncating.URL
+	cfg.TakeFallbackTimeout = 100 * time.Millisecond
+	c, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	// The refill worker allocates too, and each of its attempts would
+	// fetch its own token. Stop it, then measure.
+	c.Close()
+	tokensBefore := fake.tokenCalls.Load()
+	allocatesBefore := allocates.Load()
+
+	if _, err := c.Take(context.Background()); err == nil {
+		t.Fatal("a truncated 401 must not yield an entry")
+	}
+
+	attempts := allocates.Load() - allocatesBefore
+	tokens := fake.tokenCalls.Load() - tokensBefore
+
+	// Retried at all: a 401 is rejected at authentication before any
+	// handler runs, so it proves no index was reserved. Read first, the
+	// truncation was reported as a permanent failure and the single
+	// attempt stood.
+	if attempts < 2 {
+		t.Fatalf("the truncated 401 was tried %d time(s); its status was never looked at", attempts)
+	}
+	// And a fresh token every time, which is what discarding the refused
+	// one looks like from here.
+	if tokens != attempts {
+		t.Fatalf("%d allocate attempts fetched %d tokens; a token the service refused was kept and reused", attempts, tokens)
+	}
+}

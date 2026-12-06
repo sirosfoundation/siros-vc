@@ -490,12 +490,45 @@ func urlParseReason(err error) string {
 // The access token and the assertion are the two things this package holds
 // that are worth stealing, so neither is allowed to travel somewhere the
 // configuration did not name.
+//
+// It returns http.ErrUseLastResponse rather than an error of its own, and
+// the refusal is written by redirectRefused from the response instead.
+// net/http renders a CheckRedirect failure as a *url.Error and then
+// assigns the RAW Location header to its URL field (net/http/client.go,
+// `ue.(*url.Error).URL = loc`) - not resolved, not redacted, not even
+// password-stripped the way the rest of that function strips URLs. So a
+// policy that carefully redacted the target handed the unredacted one to
+// everything that prints Do's error, which is every caller of this
+// package.
 func refuseRedirect(req *http.Request, via []*http.Request) error {
-	// redactURL, not URL.Redacted: that keeps the username, and the
-	// redirect TARGET comes from a Location header - whoever wrote it
-	// chooses what credentials to put in it.
+	return http.ErrUseLastResponse
+}
+
+// redirectRefused is the refusal refuseRedirect no longer writes: the
+// 3xx comes back as an ordinary response, and this turns it into the
+// sentence, with every URL in it put through redactURL.
+//
+// redactURL, not URL.Redacted: that keeps the username, and the redirect
+// TARGET comes from a Location header - whoever wrote it chooses what
+// credentials to put in it.
+//
+// A 3xx with no Location is not a redirect away from anywhere - a 304,
+// or a 300 with the choices in the body - and is left to the status
+// classification like any other response.
+func redirectRefused(resp *http.Response) error {
+	if resp.StatusCode < http.StatusMultipleChoices || resp.StatusCode >= http.StatusBadRequest {
+		return nil
+	}
+	location := resp.Header.Get("Location")
+	if location == "" {
+		return nil
+	}
+	target := location
+	if resolved, err := resp.Request.URL.Parse(location); err == nil {
+		target = resolved.String()
+	}
 	return fmt.Errorf("statusserviceclient: %s %s redirected to %s, and this client does not follow redirects away from a configured endpoint",
-		via[len(via)-1].Method, redactURL(via[len(via)-1].URL.String()), redactURL(req.URL.String()))
+		resp.Request.Method, redactURL(resp.Request.URL.String()), redactURL(target))
 }
 
 // requireHTTPEndpoint rejects a missing endpoint, or one this client cannot

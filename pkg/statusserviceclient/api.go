@@ -242,16 +242,26 @@ func (c *Client) fetchToken(ctx context.Context) (string, int64, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if err := redirectRefused(resp); err != nil {
+		return "", 0, err
+	}
+
 	// Not discarded: a connection dropped after the headers, or mid-body,
 	// is a transient network failure. Swallowing it here turns it into a
 	// JSON decode error below, which is marked permanent and stops the
 	// retry loop - the one case the loop exists for.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", 0, fmt.Errorf("read token response: %w", err)
-	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+	// The status before the read error. A response whose body stopped
+	// halfway still arrived with a status line, and that line is what
+	// says whether these credentials were rejected. Returning the read
+	// error first made a 401 look like a hiccup, so the retry loop sent
+	// the same rejected assertion again until it ran out of time.
 	if err := classifyStatus(resp.StatusCode, body); err != nil {
 		return "", 0, err
+	}
+	if readErr != nil {
+		return "", 0, fmt.Errorf("read token response: %w", readErr)
 	}
 
 	var tr tokenResponse
@@ -324,15 +334,24 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if err := redirectRefused(resp); err != nil {
+		// Not retryable, which is what the old CheckRedirect error
+		// already came to through allocateDispatchIsRetryable: a
+		// configured endpoint that answers with a redirect answers
+		// every attempt with one.
+		return Entry{}, permanent(err)
+	}
+
 	// Unlike fetchToken, a truncated response here is NOT retryable: the
 	// service writes the response after it has committed the reservation,
 	// so a body that stops halfway is the strongest evidence there is that
 	// an index was allocated and its identity lost.
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		c.log.Error(err, "allocate response was truncated; the reserved index is lost and will stay VALID and unreferenced")
-		return Entry{}, permanent(fmt.Errorf("read allocate response (an index was probably reserved and its identity lost): %w", err))
-	}
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+	// The status, and any token invalidation, before the read error. A
+	// truncated 401 is still a 401, and returning the read error first
+	// left the rejected token in the cache - so every status update that
+	// followed reused it and every allocation retried behind it.
 	if resp.StatusCode == http.StatusUnauthorized {
 		// The token THIS request sent was rejected (e.g. the AS
 		// restarted its trust store, or it expired right at the skew
@@ -343,6 +362,10 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 	}
 	if err := classifyAllocateStatus(resp.StatusCode, respBody); err != nil {
 		return Entry{}, err
+	}
+	if readErr != nil {
+		c.log.Error(readErr, "allocate response was truncated; the reserved index is lost and will stay VALID and unreferenced")
+		return Entry{}, permanent(fmt.Errorf("read allocate response (an index was probably reserved and its identity lost): %w", readErr))
 	}
 
 	var ar allocateResponse
@@ -538,16 +561,27 @@ func (c *Client) setStatusOnce(ctx context.Context, listID string, idx uint64, s
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// A truncated response here only costs the error message its detail,
-	// but propagate it anyway rather than reporting a misleading status.
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("read status response: %w", err)
+	if err := redirectRefused(resp); err != nil {
+		return err
 	}
+
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+	// The status, and any token invalidation, before the read error, for
+	// the reason allocate gives: a truncated 401 is still a 401, and the
+	// token it rejected has to leave the cache either way.
 	if resp.StatusCode == http.StatusUnauthorized {
 		c.discardToken(token)
 	}
-	return classifyResourceStatus(resp.StatusCode, respBody)
+	if err := classifyResourceStatus(resp.StatusCode, respBody); err != nil {
+		return err
+	}
+	// A truncated response here only costs the error message its detail,
+	// but propagate it anyway rather than reporting a misleading status.
+	if readErr != nil {
+		return fmt.Errorf("read status response: %w", readErr)
+	}
+	return nil
 }
 
 // SetStatus updates the status of a previously allocated index, retrying

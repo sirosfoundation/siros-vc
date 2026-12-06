@@ -202,8 +202,6 @@ func TestPoolRefillsBelowLowWaterMark(t *testing.T) {
 // TestTakeDoesNotRetryAmbiguousAllocateFailure.
 func TestTakeFallbackRetriesTransientFailures(t *testing.T) {
 	fake := newFakeStatusService(t)
-	fake.allocateFailures.Store(2)
-	fake.allocateFailureStatus = http.StatusUnauthorized
 
 	cfg := fastConfig(fake, testKey(t))
 	cfg.PoolSize = 1 // never satisfied by the background loop alone in time; forces Take's fallback path once drained
@@ -213,13 +211,28 @@ func TestTakeFallbackRetriesTransientFailures(t *testing.T) {
 	}
 	defer c.Close()
 
-	// Drain whatever the background loop may have already put in, so the
-	// next Take is guaranteed to hit the fallback path.
+	// Stop the refill worker BEFORE arming anything, and arm after
+	// draining. It is live otherwise, and nothing stops it consuming both
+	// injected failures and then putting an entry in the pool between the
+	// drain and the measured Take - which would return from the pool, and
+	// the test would pass without the fallback path having run at all,
+	// broken or not. Close only stops the worker; Take still allocates.
+	c.Close()
+
+	// Drain whatever the worker put in before it stopped, so the measured
+	// Take is guaranteed to hit the fallback path.
 	for c.PoolLen() > 0 {
 		if _, err := c.Take(context.Background()); err != nil {
 			t.Fatalf("draining Take: %v", err)
 		}
 	}
+	if got := c.PoolLen(); got != 0 {
+		t.Fatalf("pool len after draining = %d, want 0", got)
+	}
+
+	fake.allocateFailureStatus = http.StatusUnauthorized
+	fake.allocateFailures.Store(2)
+	before := fake.allocateCalls.Load()
 
 	start := time.Now()
 	entry, err := c.Take(context.Background())
@@ -231,6 +244,14 @@ func TestTakeFallbackRetriesTransientFailures(t *testing.T) {
 	}
 	if entry.ListURL == "" {
 		t.Fatal("got an empty entry back")
+	}
+	// The whole point: this Take, and no other caller, made all three
+	// attempts.
+	if got := fake.allocateCalls.Load() - before; got != 3 {
+		t.Fatalf("the measured Take made %d allocate attempts, want 3 (two refused, one served)", got)
+	}
+	if n := fake.allocateFailures.Load(); n != 0 {
+		t.Fatalf("%d injected failures were never served, so the retries did not go through them", n)
 	}
 }
 
