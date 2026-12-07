@@ -42,6 +42,17 @@ func TestAReqHandleCannotOverwriteThePresentationMetadata(t *testing.T) {
 			},
 			verified: map[string][]byte{},
 		},
+		"a pseudonym returned under the proof time's name": {
+			presentation: openid4vp.ZkpPresentation{SystemID: nymauth.SystemVegaNymAuth},
+			verified:     map[string][]byte{nymauth.ClaimProofTime: pseudonym},
+		},
+		"a satisfied predicate under the proof time's name": {
+			presentation: openid4vp.ZkpPresentation{
+				SystemID:  nymauth.SystemVegaNymAuth,
+				Satisfied: []string{nymauth.ClaimProofTime},
+			},
+			verified: map[string][]byte{},
+		},
 		"a satisfied predicate under the proof system's name": {
 			presentation: openid4vp.ZkpPresentation{
 				SystemID:  nymauth.SystemVegaNymAuth,

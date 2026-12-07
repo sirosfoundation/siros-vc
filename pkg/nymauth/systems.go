@@ -120,13 +120,17 @@ func SourceFormat(systemID string) (string, bool) {
 const (
 	ClaimCircuitID   = "circuit_id"
 	ClaimProofSystem = "proof_system"
+	// ClaimProofTime is published for a presentation that carries a
+	// proof_time, so a consumer comparing two pseudonyms can tell how old
+	// each one's proof is.
+	ClaimProofTime = "proof_time"
 )
 
 // ReservedClaims names every claim a verified presentation writes for
 // itself, in a stable order.
-func ReservedClaims() []string { return []string{ClaimCircuitID, ClaimProofSystem} }
+func ReservedClaims() []string { return []string{ClaimCircuitID, ClaimProofSystem, ClaimProofTime} }
 
 // ReservedClaim reports whether handle would land on one of them.
 func ReservedClaim(handle string) bool {
-	return handle == ClaimCircuitID || handle == ClaimProofSystem
+	return handle == ClaimCircuitID || handle == ClaimProofSystem || handle == ClaimProofTime
 }
