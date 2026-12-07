@@ -780,6 +780,13 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 		return "", "", errors.New("the encrypted response names a different session than the key it was encrypted to")
 	}
 
+	// Before counting, because the count cannot see what it does not
+	// hold. See refuseUnusableOIDCPresentations.
+	if err := refuseUnusableOIDCPresentations(vpResponse); err != nil {
+		c.log.Error(err, "encrypted direct_post carried a presentation this flow cannot use", "state", vpResponse.State)
+		return "", "", err
+	}
+
 	// This flow maps one credential to the OIDC claims it issues, so several
 	// would leave nothing to choose between them. Refuse rather than pick.
 	tokens := make([]string, 0, len(vpResponse.VPToken))
@@ -792,6 +799,38 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 	}
 
 	return vpResponse.State, tokens[0], nil
+}
+
+// refuseUnusableOIDCPresentations rejects a response carrying a
+// presentation this flow has no way to use.
+//
+// Every vp_token entry reaches VPTokenRaw; only the string-shaped ones
+// also reach VPToken, because an object presentation - circuit_zk is
+// the first - has to keep its bytes and cannot be a string. This flow
+// maps ONE credential to the OIDC claims it issues and reads only the
+// string map, so an entry that exists in one and not the other is a
+// presentation it will not look at.
+//
+// Counted rather than ignored, because the check below is a refusal of
+// ambiguity: "several would leave nothing to choose between them,
+// refuse rather than pick". A response carrying one string token beside
+// an object-only entry is exactly that ambiguity, and counting the
+// string map alone let it through as a clean single presentation while
+// the other was dropped without a word.
+//
+// A refusal and not a best effort: the wallet sent something it was
+// asked for and this endpoint cannot honour it, which is this
+// verifier's configuration to fix - an OIDC flow should not be
+// advertising a format it has no claims mapping for.
+func refuseUnusableOIDCPresentations(vpResponse openid4vp.VPResponse) error {
+	for credentialID := range vpResponse.VPTokenRaw {
+		if _, usable := vpResponse.VPToken[credentialID]; !usable {
+			return fmt.Errorf(
+				"the response carries a %q presentation that is not a string token, and this OIDC flow has no claims mapping for one; "+
+					"it would have been dropped without being counted", credentialID)
+		}
+	}
+	return nil
 }
 
 // ProcessDirectPost processes a direct_post response from a wallet
