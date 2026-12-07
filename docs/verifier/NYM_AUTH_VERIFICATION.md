@@ -565,7 +565,7 @@ configuration uses.
 | `cannot be used without a PDP` | `trust.pdp_url` is empty, so every issuer would be trusted |
 | `no trust evaluator is configured` | no evaluator at all; no issuer key can be trusted |
 | `is not trusted for docType` | the PDP declined the chain, or the certificate dates do not hold — a decision, answered 4xx |
-| `could not be evaluated for docType` | the PDP could not be reached or timed out — no decision was made, answered 5xx and unclassified |
+| `could not be evaluated for docType` | the PDP could not be reached or timed out — no decision was made, answered 500 `zkp_req_verifier_fault` |
 | `the issuer key is on P-384` | the DS certificate's key is not P-256 |
 | `is not one this request offered` | the response named a circuit or proof system outside `preferred_vp_formats` |
 | `requires "direct_post.jwt"` | a redirect presentation whose response was not encrypted — `zkp_req_response_mode_insecure` |
