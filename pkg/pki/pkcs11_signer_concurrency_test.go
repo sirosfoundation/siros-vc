@@ -91,3 +91,70 @@ func TestPKCS11Signer_ConcurrentSignsDoNotCollide(t *testing.T) {
 	assert.Emptyf(t, failures, "%d of %d concurrent signatures failed; one session carries one operation at a time: %v",
 		len(failures), goroutines*perGoroutine, failures)
 }
+
+// Close must not pull the session out from under a signature that is
+// still inside the module.
+//
+// A caller can abandon a Sign that is still running: a context deadline
+// returns to the caller while the goroutine stays in the C call. If
+// Close then ran unsynchronised it would CloseSession, release the
+// module and nil the context while C_Sign was executing against them -
+// at best a failure in an unrelated component, at worst a call into an
+// unloaded library.
+//
+// So teardown waits, and a signature that arrives after it is refused
+// with an error rather than a nil dereference.
+func TestPKCS11Signer_CloseWaitsForAnActiveSignature(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	hsm := setupLocalSoftHSM2(t)
+	useSoftHSMConf(t, hsm)
+	hsm.generateKeyPair(t, "EC", "teardown-signer")
+
+	signer, err := pki.NewPKCS11Signer(&pki.PKCS11Config{
+		ModulePath: hsm.modulePath,
+		SlotID:     hsm.slotID,
+		PIN:        hsm.userPIN,
+		KeyLabel:   "teardown-signer",
+	})
+	require.NoError(t, err)
+
+	// Signatures still going while Close is called, which is the shape
+	// a client's refill worker leaves behind when it gives up on its
+	// own context and the process then shuts the signer down.
+	const inFlight = 6
+	started := make(chan struct{}, inFlight)
+	var wg sync.WaitGroup
+	for range inFlight {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started <- struct{}{}
+			for range 20 {
+				// Either answer is correct: a signature that got in
+				// before the teardown, or a refusal because it did
+				// not. A panic or a corrupted signature is not.
+				if sig, err := signer.Sign(t.Context(), []byte("teardown")); err == nil {
+					assert.NotEmpty(t, sig)
+				}
+			}
+		}()
+	}
+	for range inFlight {
+		<-started
+	}
+
+	assert.NoError(t, signer.Close())
+	wg.Wait()
+
+	// And afterwards it refuses rather than reaching for a module that
+	// is no longer loaded.
+	_, err = signer.Sign(t.Context(), []byte("after close"))
+	assert.Error(t, err, "signing after Close must be refused, not attempted")
+
+	// Idempotent: releasing the module twice would take it away from
+	// another user of the same library.
+	assert.NoError(t, signer.Close())
+}
