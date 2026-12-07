@@ -3,12 +3,16 @@ package apiv1
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/SUNET/vc/pkg/logger"
+	"github.com/SUNET/vc/pkg/model"
 )
 
 // A verifier fault must carry its status EXPLICITLY, because the layer
@@ -69,6 +73,44 @@ func TestAVerifierFaultIsAnExplicit500WhateverItsTextSays(t *testing.T) {
 			assert.NotContains(t, err.Error(), "circuit artifact")
 		})
 	}
+}
+
+// A refusal's CAUSE has to reach the log, because the detail that
+// reaches the wallet does not carry it.
+//
+// zkp_req_proof_did_not_verify covers two different things - a proof
+// the library read and rejected, and one the binding refused on its own
+// guards before any circuit saw it - and the detail names only the
+// handle. Without the cause in the log line, an operator reading the
+// WARN cannot tell whether a cryptographic check ran at all, which is
+// exactly what the operator documentation promises they can.
+//
+// zkpReqRefusal has carried the cause since it was written, for "a log
+// line and a test" per its own comment. Nothing printed it.
+func TestARefusalLogsTheCauseTheWalletIsNotTold(t *testing.T) {
+	dir := t.TempDir()
+	log, err := logger.New("czk", dir, false)
+	require.NoError(t, err)
+	client := &Client{log: log, cfg: &model.Cfg{Verifier: &model.Verifier{}}}
+
+	// The binding refusal the documentation singles out: a proof past
+	// the ABI's cap, which never reached a circuit.
+	cause := errors.New("nymauth/vega: the proof cannot be read: it is 524290 bytes, and this ABI takes at most 524289")
+	err = client.zkpReqError("pid", "zkp_req proof did not verify",
+		refuseZkpReq(CodeZkpReqProofDidNotVerify, `the proof did not verify for handle "nym"`, cause))
+
+	var shaped *helpers.Error
+	require.ErrorAs(t, err, &shaped)
+	assert.NotContains(t, shaped.Err, "524290", "the wallet is told the handle, not this verifier's internals")
+
+	written, readErr := os.ReadFile(filepath.Join(dir, "czk.log"))
+	require.NoError(t, readErr)
+	line := string(written)
+
+	assert.Contains(t, line, CodeZkpReqProofDidNotVerify)
+	assert.Contains(t, line, "524290",
+		"an operator cannot tell a binding refusal from a verification failure without the cause")
+	assert.Contains(t, line, "the proof cannot be read")
 }
 
 // The other half of the same line: a real refusal inside the chain is
