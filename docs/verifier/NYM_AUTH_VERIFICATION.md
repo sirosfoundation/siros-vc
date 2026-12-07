@@ -623,9 +623,22 @@ Both ZK ABIs share one status enum between the prover and the verifier, and
 both carry "the proof is wrong" and "the library panicked" in it: a panic
 caught at the FFI boundary, a circuit artifact that will not parse, or a
 circuit this build of the library does not implement is a fault of ours, and
-only a status that genuinely means the proof was read and rejected answers
-`zkp_req_proof_did_not_verify`. If you see that code, a proof really was
-checked.
+answers `zkp_req_verifier_fault`.
+
+`zkp_req_proof_did_not_verify` is what is left, and it covers two things,
+so **do not read it as proof that a cryptographic check ran**:
+
+- the library read the proof and rejected it — the statement does not hold,
+  the proof is not valid, or it verifies for values this verifier did not
+  name; and
+- the binding refused the proof bytes before the library saw them, on its
+  own guards: a proof that is empty, or larger than the ABI's cap (512 KiB
+  for Vega).
+
+Both are the holder's to fix and neither is a fault of ours, which is why
+they share a code. The second never reached a circuit, and the log line
+beside the refusal is what tells them apart: a binding refusal names the
+size or the emptiness, a verification failure names the handle.
 
 ## What this does not do
 
