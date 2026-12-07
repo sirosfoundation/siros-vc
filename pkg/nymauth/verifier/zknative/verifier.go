@@ -289,34 +289,67 @@ func goBytes(b []byte) C.NymAuthBytes {
 	return C.NymAuthBytes{ptr: (*C.uint8_t)(unsafe.Pointer(&b[0])), len: C.size_t(len(b))}
 }
 
+// The ABI statuses this binding can see. Named because -5 is a
+// verification that ran and came out false, while -2, -3 and -100 are a
+// request or an artifact this process got wrong - two very different
+// things to log, alert on, or show a user, and the caller cannot draw
+// that line from a message string.
+const (
+	StatusInvalidInput        int32 = -1
+	StatusBadCircuit          int32 = -2
+	StatusUnsupportedCircuit  int32 = -3
+	StatusMalformedCredential int32 = -4
+	StatusNotSatisfied        int32 = -5
+	StatusProverFailure       int32 = -6
+	StatusProofRefused        int32 = -7
+	StatusInternalPanic       int32 = -100
+)
+
+// Error is a non-OK status, carrying the code so a caller can tell a
+// refused proof from a broken circuit without parsing a string.
+type Error struct {
+	Call   string
+	Status int32
+	Detail string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("zknative: %s: %s (status=%d): %s", e.Call, statusMeaning(e.Status), e.Status, e.Detail)
+}
+
+// StatusOf returns the ABI status behind err, and false for an error
+// that did not come from the library.
+func StatusOf(err error) (int32, bool) {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status, true
+	}
+	return 0, false
+}
+
 // statusError names what the status code means, and carries the
 // library's own message when it wrote one.
-//
-// The codes are worth naming because -5 is a verification that ran and
-// came out false, while the rest are a request or an artifact this
-// process got wrong - two very different things to log, alert on, or
-// show a user.
 func statusError(call string, status C.int32_t, errOut *C.char) error {
-	return fmt.Errorf("zknative: %s: %s (status=%d): %s", call, statusMeaning(int32(status)), int32(status), takeErrorString(errOut))
+	return &Error{Call: call, Status: int32(status), Detail: takeErrorString(errOut)}
 }
 
 func statusMeaning(status int32) string {
 	switch status {
-	case -1:
+	case StatusInvalidInput:
 		return "invalid input"
-	case -2:
+	case StatusBadCircuit:
 		return "bad circuit"
-	case -3:
+	case StatusUnsupportedCircuit:
 		return "unsupported circuit"
-	case -4:
+	case StatusMalformedCredential:
 		return "malformed credential"
-	case -5:
+	case StatusNotSatisfied:
 		return "the statement is not satisfied"
-	case -6:
+	case StatusProverFailure:
 		return "prover failure"
-	case -7:
+	case StatusProofRefused:
 		return "proof refused"
-	case -100:
+	case StatusInternalPanic:
 		return "an internal panic was caught at the boundary"
 	default:
 		return "unknown status"

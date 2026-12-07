@@ -49,11 +49,11 @@ func (n *VegaVerifier) Close() error {
 // same distinction Longfellow's ABI draws internally.
 func (n *VegaVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([32]byte, error) {
 	if n == nil || n.v == nil {
-		return [32]byte{}, fmt.Errorf("nymauth: the Vega verifier is closed or nil")
+		return [32]byte{}, backendFault(fmt.Errorf("nymauth: the Vega verifier is closed or nil"))
 	}
 	native, err := req.Native()
 	if err != nil {
-		return [32]byte{}, err
+		return [32]byte{}, backendFault(err)
 	}
 
 	// TranscriptSeed is deliberately not passed on. It is Longfellow's
@@ -70,10 +70,38 @@ func (n *VegaVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([32]
 		VerifierInput:   native.VerifierInput[:],
 	}, proof)
 	if err != nil {
-		return [32]byte{}, err
+		return [32]byte{}, vegaFault(err)
 	}
 	if err := checkClaimed(revealed, claimed); err != nil {
 		return [32]byte{}, err
 	}
 	return revealed, nil
+}
+
+// vegaFault marks the statuses that are this verifier's own.
+//
+// ZK_NYM_INTERNAL is documented by the library as "the library panicked";
+// shapes that will not parse and shapes that are not an approved circuit
+// are the artifact this process loaded; and an argument that was null or
+// past its cap is one this process assembled. None of them looked at the
+// proof.
+//
+// What is left belongs to the holder: a proof that is not valid, a proof
+// that verifies for values this verifier did not name, a malformed input
+// - the proof's own framing, since the rest of the statement has been
+// through Request.Check by the time this runs - and the four prove-side
+// refusals the shared status enum carries.
+//
+// StatusOf answers StatusInternal for an error that did not come from the
+// library, which lands in the same place: nothing checked the proof.
+func vegaFault(err error) error {
+	switch zknative_vega.StatusOf(err) {
+	case zknative_vega.StatusProofInvalid, zknative_vega.StatusMismatch,
+		zknative_vega.StatusInvalidInput,
+		zknative_vega.StatusRefusedSeedMismatch, zknative_vega.StatusRefusedIssuerSignature,
+		zknative_vega.StatusRefusedDeviceSignature, zknative_vega.StatusRefusedCredential:
+		return err
+	default:
+		return backendFault(err)
+	}
 }
