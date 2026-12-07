@@ -2,6 +2,7 @@ package openid4vp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,11 +38,55 @@ func TestVPResponseKeepsObjectPresentationsRaw(t *testing.T) {
 
 	// Byte-for-byte what arrived, because a re-encoding is exactly
 	// what a duplicate check can no longer see.
-	assert.JSONEq(t, `[{"circuit_id": "urn:c", "results": {"h": {"satisfied": true}}}]`, string(raw))
+	//
+	// assert.Equal and not assert.JSONEq: JSONEq decodes both sides and
+	// compares the values, so it is blind to the one property this line
+	// exists to pin. Re-encoded bytes, reordered members, a dropped
+	// duplicate - every one of them passes a JSON comparison, and every
+	// one of them is the bug.
+	assert.Equal(t, `[{"circuit_id": "urn:c", "results": {"h": {"satisfied": true}}}]`, string(raw),
+		"the exact bytes that arrived, spacing included")
 
 	// Every entry, not only the object one, so a caller never has to
 	// ask which map an entry is in.
 	assert.Contains(t, response.VPTokenRaw, "pid")
+}
+
+// A repeated member survives in the raw bytes, which is the whole
+// reason they are kept.
+//
+// Go keeps the LAST of a repeated key, so after a decode the first
+// value is gone and nothing downstream can tell the response ever
+// carried two. The duplicate check runs on these bytes; if they were
+// re-encoded, or compared as JSON, both copies would already have
+// collapsed into one and the check would have nothing to find.
+//
+// This is the case the test above could not have caught on its own: a
+// JSON comparison decodes both sides, so a token that lost its
+// duplicate still matches one that never had it.
+func TestVPResponseKeepsARepeatedMemberInTheRawBytes(t *testing.T) {
+	const body = `{
+	  "state": "s",
+	  "vp_token": {
+	    "nym_attestation": [{"circuit_id": "urn:c", "circuit_id": "urn:evil"}]
+	  }
+	}`
+
+	var response VPResponse
+	require.NoError(t, json.Unmarshal([]byte(body), &response))
+
+	raw := string(response.VPTokenRaw["nym_attestation"])
+	assert.Equal(t, `[{"circuit_id": "urn:c", "circuit_id": "urn:evil"}]`, raw)
+	assert.Equal(t, 2, strings.Count(raw, `"circuit_id"`),
+		"both copies must still be there; after a decode only the last one is")
+
+	// And the decode really does lose it, so the line above is not
+	// asserting something that would hold either way.
+	var decoded []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &decoded))
+	require.Len(t, decoded, 1)
+	assert.Equal(t, "urn:evil", decoded[0]["circuit_id"],
+		"Go keeps the last of a repeated key - this is what the raw bytes exist to survive")
 }
 
 // Admitting one more legitimate shape is not admitting everything.
