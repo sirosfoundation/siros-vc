@@ -4,9 +4,11 @@ package verifier
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative"
 	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative_vega"
@@ -58,6 +60,33 @@ func TestVegaStatusesAreSplitIntoFaultsAndRefusals(t *testing.T) {
 	t.Run("fault: an error from outside the library", func(t *testing.T) {
 		assert.ErrorIs(t, vegaFault(errors.New("something else entirely")), ErrBackendFault)
 	})
+
+	// With one exception, and it matters: the binding guards the PROOF
+	// bytes itself, before the library sees them, and those bytes are
+	// the holder's. Read as a fault, a proof one byte over MaxProof
+	// answers 500 at ERROR - a log line and an alert any holder can
+	// produce at will, by sending a bigger proof.
+	t.Run("refusal: a proof the binding would not read", func(t *testing.T) {
+		// A real request, because the wrapper derives the statement
+		// before it reaches the proof guard - and a request this
+		// verifier could not build IS a fault, which is what an empty
+		// one would have measured instead.
+		_, err := (&VegaVerifier{v: &zknative_vega.Verifier{}}).Verify(
+			testRequest(t), [32]byte{}, make([]byte, zknative_vega.MaxProof+1))
+		require.Error(t, err)
+		assert.ErrorIs(t, err, zknative_vega.ErrProofUnusable)
+		assert.NotErrorIs(t, err, ErrBackendFault, "an oversized proof is the holder's, not this verifier's")
+
+		// The boundary itself: MaxProof is a size this ABI takes, so
+		// the guard must not fire on it. This verifier has no keys, so
+		// it fails at the next step - which is the assertion: the
+		// failure is no longer the proof's.
+		_, atLimit := (&VegaVerifier{v: &zknative_vega.Verifier{}}).Verify(
+			testRequest(t), [32]byte{}, make([]byte, zknative_vega.MaxProof))
+		require.Error(t, atLimit)
+		assert.NotErrorIs(t, atLimit, zknative_vega.ErrProofUnusable,
+			"MaxProof is a size this ABI takes; the guard is for what is over it")
+	})
 }
 
 func TestLongfellowStatusesAreSplitIntoFaultsAndRefusals(t *testing.T) {
@@ -91,5 +120,13 @@ func TestLongfellowStatusesAreSplitIntoFaultsAndRefusals(t *testing.T) {
 
 	t.Run("fault: an error from outside the library", func(t *testing.T) {
 		assert.ErrorIs(t, longfellowFault(errors.New("something else entirely")), ErrBackendFault)
+	})
+
+	// The same exception on this side: a proof the binding refuses on
+	// its own guard is the holder's, and carries no ABI status for the
+	// switch above to read.
+	t.Run("refusal: a proof the binding would not read", func(t *testing.T) {
+		err := longfellowFault(fmt.Errorf("%w: there is none", zknative.ErrProofUnusable))
+		assert.NotErrorIs(t, err, ErrBackendFault)
 	})
 }

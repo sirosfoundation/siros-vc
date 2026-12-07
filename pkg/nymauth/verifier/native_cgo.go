@@ -3,6 +3,7 @@
 package verifier
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative"
@@ -87,6 +88,12 @@ func (n *NativeVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([3
 // An error carrying no status at all is a fault: it did not come from the
 // library, so nothing looked at the proof.
 func longfellowFault(err error) error {
+	if errors.Is(err, zknative.ErrProofUnusable) {
+		// The binding's own guard on the proof bytes, which are the
+		// holder's. It carries no ABI status, so the default below
+		// would read it as a fault of ours.
+		return err
+	}
 	status, fromLibrary := zknative.StatusOf(err)
 	if !fromLibrary {
 		return backendFault(err)
