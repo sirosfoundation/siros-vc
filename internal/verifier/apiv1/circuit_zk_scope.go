@@ -55,7 +55,21 @@ func (c *Client) zkpReqError(scope string, what string, err error, fields ...any
 		c.log.Error(err, what, append([]any{"scope", scope}, fields...)...)
 		return zkpReqFault()
 	}
-	c.log.Warn(what, append([]any{"scope", scope, "code", refusal.Code, "detail", refusal.Detail}, fields...)...)
+	// cause, because detail is what the WALLET is told and the two are
+	// not the same thing. zkp_req_proof_did_not_verify covers both a
+	// proof the library read and rejected and one the binding refused
+	// on its own guards - empty, or past the ABI's size cap - and the
+	// detail names only the handle, so without the cause an operator
+	// cannot tell whether a circuit ever saw the proof. The refusal has
+	// carried it for exactly this all along; nothing printed it.
+	//
+	// Server-side only: this is a log line, not the response, so the
+	// public answer is unchanged.
+	logged := append([]any{"scope", scope, "code", refusal.Code, "detail", refusal.Detail}, fields...)
+	if refusal.Err != nil {
+		logged = append(logged, "cause", refusal.Err.Error())
+	}
+	c.log.Warn(what, logged...)
 	return refusal.HTTPError()
 }
 
