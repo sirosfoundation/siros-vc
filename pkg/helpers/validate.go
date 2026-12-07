@@ -19,6 +19,7 @@ import (
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/logger"
 	"github.com/SUNET/vc/pkg/model"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vci"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/sqlstore"
@@ -490,6 +491,23 @@ func NewValidator() (*validator.Validate, error) {
 		}
 	}, model.APIAuthJWKS{})
 
+	// Register struct-level validation for EmbeddedPresentationConfig: an
+	// empty allowed_origins list is not a list.
+	//
+	// required_if is satisfied by a non-nil slice, so `allowed_origins: []`
+	// written out in full passed validation while an omitted
+	// allowed_origins did not - the same configuration, opening the same
+	// nothing, answered two different ways. VerifierCORS refuses both at
+	// startup (internal/verifier/middleware/embedded_presentation.go), so
+	// it was configuration validation alone that disagreed; it now says the
+	// same thing.
+	validate.RegisterStructValidation(func(sl validator.StructLevel) {
+		cfg := sl.Current().Interface().(model.EmbeddedPresentationConfig)
+		if cfg.Enable && len(cfg.AllowedOrigins) == 0 {
+			sl.ReportError(cfg.AllowedOrigins, "AllowedOrigins", "AllowedOrigins", "embedded_presentation_allowed_origins_required", "")
+		}
+	}, model.EmbeddedPresentationConfig{})
+
 	// Register struct-level validation for VerificationPresetScope: a
 	// "mso_mdoc_zk" format override has no meaning without a zk_system_type.
 	//
@@ -513,6 +531,19 @@ func NewValidator() (*validator.Validate, error) {
 		// value is not judged - see VerificationPresetScope.SourceFormat.
 		if scope.SourceFormat != "" && !openid4vp.IsZkpReqFormat(scope.Format) {
 			sl.ReportError(scope.Format, "Format", "Format", "source_format_requires_circuit_zk_format", scope.Format)
+		}
+		// A req handle names the claim its result is published under, and
+		// a verified circuit_zk presentation already carries circuit_id and
+		// proof_system. A handle spelled like one of those overwrote the
+		// metadata instead of sitting beside it, so the credential said its
+		// proof system was a pseudonym, or its circuit was `true`. What the
+		// req MEANS is deliberately not judged here - this is not a
+		// judgement about the request but a collision with what this
+		// verifier publishes about every one of them.
+		for _, item := range scope.Req {
+			if nymauth.ReservedClaim(item.Return) {
+				sl.ReportError(scope.Req, "Req", "Req", "req_return_is_a_reserved_claim", item.Return)
+			}
 		}
 	}, model.VerificationPresetScope{})
 

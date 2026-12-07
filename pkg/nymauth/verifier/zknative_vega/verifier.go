@@ -69,6 +69,16 @@ const (
 // ErrClosed is a call on a verifier whose keys have been released.
 var ErrClosed = errors.New("nymauth/vega: the verifier is closed")
 
+// ErrProofUnusable is a proof this binding refused on its own guards,
+// before the library saw it.
+//
+// Marked rather than returned as a plain error, because a caller cannot
+// otherwise tell it from a failure of this process. The proof bytes are
+// the HOLDER's, and a statusless error that a caller reads as its own
+// fault answers an oversized proof with a 500 at ERROR - which a holder
+// can then produce at will, by sending one byte too many.
+var ErrProofUnusable = errors.New("nymauth/vega: the proof cannot be read")
+
 // Statement is ZkNymStatement: the values the VERIFIER names.
 //
 // Every one of them is this verifier's own. Time comes from the
@@ -175,10 +185,10 @@ func (v *Verifier) Verify(statement Statement, proof []byte) ([PseudonymBytes]by
 		return out, ErrClosed
 	}
 	if len(proof) == 0 {
-		return out, fmt.Errorf("nymauth/vega: no proof")
+		return out, fmt.Errorf("%w: there is none", ErrProofUnusable)
 	}
 	if len(proof) > MaxProof {
-		return out, fmt.Errorf("nymauth/vega: the proof is %d bytes; this ABI takes at most %d", len(proof), MaxProof)
+		return out, fmt.Errorf("%w: it is %d bytes, and this ABI takes at most %d", ErrProofUnusable, len(proof), MaxProof)
 	}
 	if err := statement.check(); err != nil {
 		return out, err
