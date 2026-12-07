@@ -568,7 +568,8 @@ configuration uses.
 | `could not be evaluated for docType` | the PDP could not be reached or timed out — no decision was made, answered 5xx and unclassified |
 | `the issuer key is on P-384` | the DS certificate's key is not P-256 |
 | `is not one this request offered` | the response named a circuit or proof system outside `preferred_vp_formats` |
-| `requires "direct_post.jwt"` | a redirect presentation whose response was not encrypted |
+| `requires "direct_post.jwt"` | a redirect presentation whose response was not encrypted — `zkp_req_response_mode_insecure` |
+| `the proof system could not check` | the ZK library faulted before reading the proof — a 500, not a refused proof |
 | `circuits.allow is empty` | enabled, but nothing is allowed, so nothing could verify |
 | `the handover for this channel is pending shared vectors` | a delivery channel with no defined transcript |
 | `starts with neither` | `verifier_id` is not one of the two forms v0.4 defines |
@@ -596,8 +597,9 @@ The vocabulary is shared: this path's own codes are `zkp_req_no_presentation`,
 `zkp_req_wrong_channel`, `zkp_req_issuer_key_set_empty`,
 `zkp_req_issuer_key_set_size`, `zkp_req_issuer_key_not_a_certificate`,
 `zkp_req_issuer_not_trusted`, `zkp_req_issuer_key_wrong_curve`,
-`zkp_req_issuer_key_not_ecdsa`, `zkp_req_proof_did_not_verify`,
-`zkp_req_no_pseudonym_for_handle` and `zkp_req_nothing_checked`, and a
+`zkp_req_issuer_key_not_ecdsa`, `zkp_req_response_mode_insecure`,
+`zkp_req_proof_did_not_verify`, `zkp_req_no_pseudonym_for_handle` and
+`zkp_req_nothing_checked`, and a
 response refused on its **shape** carries the shared matcher's own reason
 code unchanged — the Rust matcher, the Kotlin and Swift SDKs and this
 verifier all name that failure the same way. If a wallet and this verifier
@@ -605,8 +607,25 @@ disagree about a response, the code is what to compare across the two.
 
 A verifier that is misconfigured, or built without the `zknative` tag, is
 deliberately **not** in this vocabulary: it has not refused a presentation,
-it cannot judge one, so those stay 5xx and unclassified rather than telling
-a wallet author its presentation is bad when the fault is ours.
+it cannot judge one, so those answer **500 `zkp_req_verifier_fault`** at
+ERROR rather than telling a wallet author its presentation is bad when the
+fault is ours.
+
+The status is explicit, and that matters: an error left to the shared HTTP
+layer has its status inferred from the words in its text, where
+`authentication` answers 401 and `malformed` answers 400 — words a trust
+service or a database puts in its own failures. A `zkp_req_verifier_fault`
+body says only that this end failed; what failed is in the log line beside
+it, with the scope, because a fault's text is this verifier's internals.
+
+A **proof system that could not run** is one of these, not a refused proof.
+Both ZK ABIs share one status enum between the prover and the verifier, and
+both carry "the proof is wrong" and "the library panicked" in it: a panic
+caught at the FFI boundary, a circuit artifact that will not parse, or a
+circuit this build of the library does not implement is a fault of ours, and
+only a status that genuinely means the proof was read and rejected answers
+`zkp_req_proof_did_not_verify`. If you see that code, a proof really was
+checked.
 
 ## What this does not do
 
