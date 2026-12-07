@@ -30,10 +30,11 @@ import (
 // author hunting for a defect that is not there.
 const (
 	// The presentation, as it arrived.
-	CodeZkpReqNoPresentation      = "zkp_req_no_presentation"
-	CodeZkpReqProofTimeMissing    = "zkp_req_proof_time_missing"
-	CodeZkpReqProofTimeOutOfRange = "zkp_req_proof_time_out_of_range"
-	CodeZkpReqWrongChannel        = "zkp_req_wrong_channel"
+	CodeZkpReqNoPresentation       = "zkp_req_no_presentation"
+	CodeZkpReqProofTimeMissing     = "zkp_req_proof_time_missing"
+	CodeZkpReqProofTimeOutOfRange  = "zkp_req_proof_time_out_of_range"
+	CodeZkpReqWrongChannel         = "zkp_req_wrong_channel"
+	CodeZkpReqResponseModeInsecure = "zkp_req_response_mode_insecure"
 
 	// The issuer key set it carries.
 	CodeZkpReqIssuerKeySetEmpty   = "zkp_req_issuer_key_set_empty"

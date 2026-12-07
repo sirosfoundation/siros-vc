@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SUNET/vc/internal/verifier/cache"
 	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/logger"
 	"github.com/SUNET/vc/pkg/model"
@@ -79,10 +80,15 @@ func TestZkpReqIssuerKeyRefusalsAreClassified(t *testing.T) {
 		code         string
 	}{
 		{"no key set", &fakeTrustEvaluator{trusted: true}, openid4vp.ZkpPresentation{}, CodeZkpReqIssuerKeySetEmpty},
-		{"not a certificate", &fakeTrustEvaluator{trusted: true},
-			openid4vp.ZkpPresentation{IssuerKeySet: [][]byte{[]byte("not DER")}}, CodeZkpReqIssuerKeyNotACert},
-		{"the PDP says no", &fakeTrustEvaluator{trusted: false, reason: "unknown issuer"},
-			trusted, CodeZkpReqIssuerNotTrusted},
+		{
+			"not a certificate", &fakeTrustEvaluator{trusted: true},
+			openid4vp.ZkpPresentation{IssuerKeySet: [][]byte{[]byte("not DER")}},
+			CodeZkpReqIssuerKeyNotACert,
+		},
+		{
+			"the PDP says no", &fakeTrustEvaluator{trusted: false, reason: "unknown issuer"},
+			trusted, CodeZkpReqIssuerNotTrusted,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := refusalClient(t, tc.evaluator).
@@ -214,4 +220,29 @@ func TestEveryDeclaredRefusalCodeIsTested(t *testing.T) {
 				"%s is declared but never asserted, so nobody has seen it rendered", name)
 		})
 	}
+}
+
+// A nym_auth presentation delivered over a redirect must arrive
+// encrypted, and a session that says otherwise is refused with a code
+// and a sentence naming the mode to use instead.
+//
+// Classified, because the sentence is the whole value of this refusal:
+// an unclassified error reaches the caller as a generic fault with the
+// text dropped, and the caller is then told only that something failed
+// at an endpoint it is using exactly as documented.
+func TestZkpReqInsecureRedirectResponseModeIsClassified(t *testing.T) {
+	err := checkCircuitZkResponseMode(channelOpenID4VP, &cache.AuthorizationContext{
+		ResponseMode: openid4vp.ResponseModeDirectPost,
+	})
+	assertRefusal(t, err, CodeZkpReqResponseModeInsecure)
+	assert.Contains(t, err.Error(), openid4vp.ResponseModeDirectPostJWT)
+	assert.Contains(t, err.Error(), "in the clear")
+}
+
+// The DC API channel does not carry a response mode at all, so the same
+// check must pass there rather than refuse every DC API presentation.
+func TestZkpReqResponseModeIsNotCheckedOnTheDCAPIChannel(t *testing.T) {
+	assert.NoError(t, checkCircuitZkResponseMode(channelDCAPI, &cache.AuthorizationContext{
+		ResponseMode: openid4vp.ResponseModeDirectPost,
+	}))
 }

@@ -52,13 +52,13 @@ func (n *NativeVerifier) Close() error {
 // happened.
 func (n *NativeVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([32]byte, error) {
 	if n == nil || n.v == nil {
-		return [32]byte{}, fmt.Errorf("nymauth: the native verifier is closed or nil")
+		return [32]byte{}, backendFault(fmt.Errorf("nymauth: the native verifier is closed or nil"))
 	}
 	native, err := req.Native()
 	if err != nil {
-		return [32]byte{}, err
+		return [32]byte{}, backendFault(err)
 	}
-	return n.v.Verify(zknative.Request{
+	pseudonym, err := n.v.Verify(zknative.Request{
 		IssuerKeyX:      native.IssuerKeyX[:],
 		IssuerKeyY:      native.IssuerKeyY[:],
 		Time:            native.Time,
@@ -68,4 +68,34 @@ func (n *NativeVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([3
 		VerifierInput:   native.VerifierInput[:],
 		TranscriptSeed:  native.TranscriptSeed,
 	}, claimed[:], proof)
+	if err != nil {
+		return [32]byte{}, longfellowFault(err)
+	}
+	return pseudonym, nil
+}
+
+// longfellowFault marks the statuses that are this verifier's own.
+//
+// A circuit that will not load, a circuit this build of the library does
+// not implement, a prover status on a verify call, and a panic caught at
+// the FFI boundary are all artifacts or arguments THIS process supplied.
+// The four left over are the proof's: a statement that does not hold, a
+// refused proof, a credential the library could not read, and an input it
+// could not parse - the proof's own framing, since everything else in the
+// statement has been through Request.Check by the time this runs.
+//
+// An error carrying no status at all is a fault: it did not come from the
+// library, so nothing looked at the proof.
+func longfellowFault(err error) error {
+	status, fromLibrary := zknative.StatusOf(err)
+	if !fromLibrary {
+		return backendFault(err)
+	}
+	switch status {
+	case zknative.StatusInvalidInput, zknative.StatusMalformedCredential,
+		zknative.StatusNotSatisfied, zknative.StatusProofRefused:
+		return err
+	default:
+		return backendFault(err)
+	}
 }

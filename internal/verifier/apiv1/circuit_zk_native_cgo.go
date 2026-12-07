@@ -5,6 +5,7 @@ package apiv1
 import (
 	"context"
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -135,6 +136,21 @@ func (c *Client) verifyCircuitZkPresentation(
 
 		copy(claimedArray[:], claimed)
 		pseudonym, err := backend.Verify(request, claimedArray, presentation.Proof)
+		if errors.Is(err, verifier.ErrBackendFault) {
+			// Not a refusal: the backend never got as far as the
+			// proof. A panic caught at the FFI boundary, a circuit
+			// artifact that will not parse, a statement this process
+			// assembled wrongly - all of them ours.
+			//
+			// Left unclassified so it surfaces as a 5xx at ERROR, per
+			// the doctrine at the top of circuit_zk_refusal.go. The
+			// branch below would otherwise answer a panicked library
+			// with zkp_req_proof_did_not_verify: a 400 at WARN,
+			// sending a wallet author to look for a defect in a proof
+			// nothing read, while this verifier's own outage is filed
+			// at the level kept for someone else's mistake.
+			return nil, fmt.Errorf("zkp_req: the proof system could not check the %q proof: %w", item.Return, err)
+		}
 		if err != nil {
 			// The proof did not verify against the issuer key the key
 			// set established. Which handle it was is the useful part
