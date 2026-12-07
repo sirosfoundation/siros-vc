@@ -82,7 +82,10 @@ func classifyAllocateStatus(statusCode int, body []byte) error {
 //
 // Only two shapes do, and both fail before a single byte of the request is
 // written: the name did not resolve, and the connection could not be
-// established. Everything else - a reset after the write, a read deadline,
+// established. That reading holds only because allocation does not follow
+// redirects - see doAllocate, which is why it does not - since a dial
+// failure against a redirect TARGET carries the same net.OpError while the
+// original POST has already been answered. Everything else - a reset after the write, a read deadline,
 // a half-closed connection, a proxy giving up - is indistinguishable from
 // "the service allocated and the response was lost", so it is treated as
 // the latter. That is the direction this has to fail in: a wrong "safe to
@@ -321,7 +324,7 @@ func (c *Client) allocateOnce(ctx context.Context) (Entry, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := c.do(req)
+	resp, err := c.doAllocate(req)
 	if err != nil {
 		if allocateDispatchIsRetryable(err) {
 			return Entry{}, err

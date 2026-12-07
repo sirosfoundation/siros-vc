@@ -191,6 +191,10 @@ type Config struct {
 	// its own - an explicit CheckRedirect is left exactly as the caller
 	// set it, including a permissive one, and the caller then owns that
 	// decision. Nothing is mutated: the policy is applied to a copy.
+	//
+	// With one exception: POST /allocate never follows a redirect, even
+	// behind a permissive policy, because a replayed allocation reserves
+	// a second index that nothing will ever reference. See doAllocate.
 	HTTPClient *http.Client
 
 	// The following bound retry/backoff behaviour. All default to sensible
@@ -254,7 +258,12 @@ var ErrPoolExhausted = fmt.Errorf("statusserviceclient: pool exhausted and fallb
 type Client struct {
 	cfg  Config
 	http *http.Client
-	log  *logger.Log
+	// allocateHTTP is http with redirects refused, whatever policy the
+	// caller's own client carries. POST /allocate is the one request
+	// whose replay costs something that cannot be given back - see
+	// doAllocate.
+	allocateHTTP *http.Client
+	log          *logger.Log
 
 	tokenMu  sync.Mutex
 	token    string
@@ -377,13 +386,20 @@ func New(cfg Config, log *logger.Log) (*Client, error) {
 		httpClient = &withPolicy
 	}
 
+	// A copy of whatever client we ended up with, with the redirect
+	// refusal forced on. The Transport is shared, so connection pooling
+	// and any caller-supplied transport still apply.
+	allocateClient := *httpClient
+	allocateClient.CheckRedirect = refuseRedirect
+
 	c := &Client{
-		tokenFetch: make(chan struct{}, 1),
-		signGate:   make(chan struct{}, 1),
-		cfg:        cfg,
-		http:       httpClient,
-		log:        log.New("statusserviceclient"),
-		stopCh:     make(chan struct{}),
+		tokenFetch:   make(chan struct{}, 1),
+		signGate:     make(chan struct{}, 1),
+		cfg:          cfg,
+		http:         httpClient,
+		allocateHTTP: &allocateClient,
+		log:          log.New("statusserviceclient"),
+		stopCh:       make(chan struct{}),
 	}
 	c.pool = newPool(c)
 
@@ -512,7 +528,37 @@ func urlParseReason(err error) string {
 // in its query is the operator's to write and not this client's to
 // publish.
 func (c *Client) do(req *http.Request) (*http.Response, error) {
-	resp, err := c.http.Do(req)
+	return c.doWith(c.http, req)
+}
+
+// doAllocate is do for POST /allocate, and never follows a redirect.
+//
+// allocateDispatchIsRetryable decides whether a transport error proves
+// the request never reached the service, and it recognises exactly the
+// two shapes that fail before a byte is written: a name that would not
+// resolve, and a connection that would not open. A followed redirect
+// breaks that reasoning. The original POST has by then been answered -
+// the service may already have reserved an index - and a dial failure
+// against the REDIRECT TARGET carries the same net.OpError as one
+// against the endpoint itself. It would be read as "never dispatched",
+// retried, and reserve another index, stranding one slot per attempt.
+//
+// So allocation does not follow redirects, whatever CheckRedirect the
+// caller's own client carries. A permissive policy is the caller's to
+// choose for every other request this package makes; it is not theirs
+// to choose for the one whose replay permanently consumes list
+// capacity. The 3xx comes back as an ordinary response and
+// redirectRefused turns it into a permanent error, which is where a
+// redirecting allocate endpoint belonged anyway: it answers every
+// attempt the same way.
+func (c *Client) doAllocate(req *http.Request) (*http.Response, error) {
+	return c.doWith(c.allocateHTTP, req)
+}
+
+// doWith is what do and doAllocate share: one request through the given
+// client, with the URL taken out of any transport error.
+func (c *Client) doWith(client *http.Client, req *http.Request) (*http.Response, error) {
+	resp, err := client.Do(req)
 	var uerr *url.Error
 	if err != nil && errors.As(err, &uerr) {
 		// Rebuilt rather than mutated: the error is the caller's, and
