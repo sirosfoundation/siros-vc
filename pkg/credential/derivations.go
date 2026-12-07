@@ -101,7 +101,7 @@ func ApplyDerivationsReplacing(list []primitives.Derivation, claims map[string]a
 	generated := provenance{}
 	for i, d := range list {
 		if d.HashCommitment != nil {
-			// Its opening comes from HashCommitmentArgs.NewOpening.
+			// The Credential Endpoint applies it.
 			continue
 		}
 		copied, err := applyDerivation(working, workingClaims, out, d, now, generated, shapes)

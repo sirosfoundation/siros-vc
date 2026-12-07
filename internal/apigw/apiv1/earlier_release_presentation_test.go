@@ -100,9 +100,11 @@ apigw:
 		assert.Equal(t, map[string]any{"birth_date": "1990-01-15"}, document, name)
 		data, err := json.Marshal(document)
 		require.NoError(t, err, name)
-		_, toWallet, err := c.issueAuxiliaryData(t.Context(), "nym_auth", authCtx, nil, data, nil)
+		source, err := c.sourceDerivations("nym_auth", authCtx, nil)
 		require.NoError(t, err, name)
-		require.Len(t, toWallet, 1, name)
-		assert.Equal(t, "W--lqeKSAqwot__NrAYU_Q", toWallet[0].Opening, name)
+		applied, err := c.applyAuxiliaryData(t.Context(), "nym_auth", source, data, nil)
+		require.NoError(t, err, name)
+		require.Len(t, applied.toWallet, 1, name)
+		assert.Equal(t, "W--lqeKSAqwot__NrAYU_Q", applied.toWallet[0].Opening, name)
 	}
 }

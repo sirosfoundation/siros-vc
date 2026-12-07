@@ -11,12 +11,26 @@ import (
 	"github.com/SUNET/vc/pkg/claimpath"
 )
 
-// HashCommitmentArgs fulfils the to_wallet hash_commitment entry at Path.
+// HashCommitmentArgs fulfils the hash_commitment entry at Path.
 type HashCommitmentArgs struct {
-	// Path is the claims path pointer of the to_wallet entry it fulfils.
+	// Path is the claims path pointer of the entry it fulfils.
 	Path claimpath.Pointer `yaml:"path" validate:"required,nonempty_keys" doc_example:"[\"eu.europa.ec.eudi.nym_auth.1\", \"ssc\"]"`
-	// Opening produces the opening.
-	Opening OpeningArgs `yaml:"opening" validate:"required"`
+	// Opening produces the opening of a to_wallet entry. The wallet holds
+	// the opening of a to_issuer entry.
+	Opening *OpeningArgs `yaml:"opening,omitempty"`
+	// Unique sets the key the commitment is unique per.
+	Unique *UniqueArgs `yaml:"unique,omitempty"`
+}
+
+// UniqueArgs configures unique.
+//
+// The issuer accepts one commitment per value of key, until an operator
+// resets it. With a random opening each issuance draws a new commitment, so
+// the credential issues once per value of key until a reset.
+type UniqueArgs struct {
+	// Key lists claims path pointers of the credential. An empty list
+	// makes one commitment for the entry.
+	Key []claimpath.Pointer `yaml:"key" validate:"required,dive,nonempty_keys" doc_example:"[[\"eu.europa.ec.eudi.nym_auth.1\", \"ssc\"]]"`
 }
 
 // OpeningArgs produces the opening of a hash commitment.
@@ -68,6 +82,9 @@ func (a *HashCommitmentArgs) outputs(func(string) (claimpath.Pointer, error)) ([
 // checkInputs checks that each opening input is one claim of the source
 // data.
 func (a *HashCommitmentArgs) checkInputs(source claimpath.Shape) error {
+	if a.Opening == nil {
+		return nil
+	}
 	generator, err := a.Opening.generator()
 	if err != nil {
 		return fmt.Errorf("opening: %w", err)
@@ -107,7 +124,7 @@ func HashCommitmentFor(list []Derivation, path claimpath.Pointer) *HashCommitmen
 func OpeningInputs(list []Derivation, source map[string]any, shape claimpath.Shape) (map[string]any, error) {
 	var out map[string]any
 	for _, d := range list {
-		if d.HashCommitment == nil {
+		if d.HashCommitment == nil || d.HashCommitment.Opening == nil {
 			continue
 		}
 		_, inputs, err := d.HashCommitment.Opening.Inputs()
@@ -162,6 +179,9 @@ func openingInput(source map[string]any, shape claimpath.Shape, input claimpath.
 // NewOpening produces the opening from the claims of the source data,
 // held in the source shape.
 func (a *HashCommitmentArgs) NewOpening(claims map[string]any, source claimpath.Shape) ([]byte, error) {
+	if a.Opening == nil {
+		return nil, fmt.Errorf("hash_commitment %s configures no opening", a.Path)
+	}
 	generator, err := a.Opening.generator()
 	if err != nil {
 		return nil, err

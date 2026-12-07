@@ -50,7 +50,7 @@ func TestCheckAuxiliaryData(t *testing.T) {
 					Scopes: map[string]model.PresentationScope{"nym_auth": {From: map[string]model.PresentedCredential{
 						"pid": {RequiredClaims: model.RequiredClaims{{Path: claimpath.Ref{Path: claimpath.Keys("personal_administrative_number")}}, {Path: claimpath.Ref{Path: claimpath.Keys("nym_auth_opening")}}}, Derivations: []primitives.Derivation{{HashCommitment: &primitives.HashCommitmentArgs{
 							Path: ssc,
-							Opening: primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{
+							Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{
 								SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("personal_administrative_number")}}, Bytes: 16,
 							}},
 						}}}},
@@ -65,6 +65,16 @@ func TestCheckAuxiliaryData(t *testing.T) {
 	derivation := func(c *model.Cfg) *primitives.HashCommitmentArgs {
 		return c.APIGW.DataSources.Presentation.Scopes["nym_auth"].From["pid"].Derivations[0].HashCommitment
 	}
+	psc := claimpath.Keys(ns, "psc")
+	// withPSC makes psc a to_issuer entry and configures it in the pid
+	// source scope.
+	withPSC := func(c *model.Cfg, hc primitives.HashCommitmentArgs) *primitives.HashCommitmentArgs {
+		c.Common.CredentialMetadata["nym_auth"].AuxiliaryData.ToIssuer = []openid4vci.AuxiliaryDataEntry{{Type: "hash_commitment", Alg: "sha-256", Path: psc}}
+		pid := c.APIGW.DataSources.Presentation.Scopes["nym_auth"].From["pid"]
+		pid.Derivations = append(pid.Derivations, primitives.Derivation{HashCommitment: &hc})
+		c.APIGW.DataSources.Presentation.Scopes["nym_auth"].From["pid"] = pid
+		return &hc
+	}
 
 	require.NoError(t, checkAuxiliaryData(base(), "apigw"))
 
@@ -77,7 +87,7 @@ func TestCheckAuxiliaryData(t *testing.T) {
 	})
 
 	claimOpening := func(c *model.Cfg, claim string) {
-		derivation(c).Opening = primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: claimpath.Ref{Path: claimpath.Keys(claim)}}}
+		derivation(c).Opening = &primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: claimpath.Ref{Path: claimpath.Keys(claim)}}}
 	}
 	t.Run("a claim opening whose claim the credential withholds", func(t *testing.T) {
 		cfg := base()
@@ -96,6 +106,31 @@ func TestCheckAuxiliaryData(t *testing.T) {
 		toIssuer := cfg.Common.CredentialMetadata["nym_auth"].AuxiliaryData.ToIssuer
 		assert.True(t, toIssuer[0].Required, "psc is mandatory")
 		assert.False(t, toIssuer[1].Required, "opt is optional")
+	})
+
+	t.Run("unique is optional, with a key of any length, on either direction", func(t *testing.T) {
+		for name, mutate := range map[string]func(*model.Cfg){
+			"a to_issuer entry without a derivation": func(c *model.Cfg) {
+				c.Common.CredentialMetadata["nym_auth"].AuxiliaryData.ToIssuer = []openid4vci.AuxiliaryDataEntry{{Type: "hash_commitment", Alg: "sha-256", Path: psc}}
+			},
+			"a to_issuer derivation without unique": func(c *model.Cfg) { withPSC(c, primitives.HashCommitmentArgs{Path: psc}) },
+			"one commitment for the entry": func(c *model.Cfg) {
+				withPSC(c, primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: []claimpath.Pointer{}}})
+			},
+			"unique per another entry": func(c *model.Cfg) {
+				withPSC(c, primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: []claimpath.Pointer{ssc}}})
+			},
+			"unique per a composite key": func(c *model.Cfg) {
+				withPSC(c, primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: []claimpath.Pointer{ssc, claimpath.Keys(ns, "birth_date")}}})
+			},
+			"a unique to_wallet entry": func(c *model.Cfg) {
+				derivation(c).Unique = &primitives.UniqueArgs{Key: []claimpath.Pointer{claimpath.Keys(ns, "birth_date")}}
+			},
+		} {
+			cfg := base()
+			mutate(cfg)
+			require.NoError(t, checkAuxiliaryData(cfg, "apigw"), name)
+		}
 	})
 
 	for name, tc := range map[string]struct {
@@ -120,9 +155,9 @@ func TestCheckAuxiliaryData(t *testing.T) {
 		"to_wallet without a credential encryption key": {func(c *model.Cfg) {
 			c.APIGW.IssuerMetadata.CredentialEncryption = model.CredentialEncryption{}
 		}, "needs a key under apigw.issuer_metadata.credential_encryption.keys"},
-		"a derivation for a path outside to_wallet": {func(c *model.Cfg) {
+		"a derivation for a path outside auxiliary_data": {func(c *model.Cfg) {
 			derivation(c).Path = claimpath.Keys(ns, "birth_date")
-		}, "is no to_wallet entry"},
+		}, "is no auxiliary_data entry"},
 		"an unreadable secret": {func(c *model.Cfg) {
 			derivation(c).Opening.HKDF.SecretPath = filepath.Join(t.TempDir(), "absent")
 		}, "opening: hkdf: the opening secret"},
@@ -133,7 +168,7 @@ func TestCheckAuxiliaryData(t *testing.T) {
 			derivation(c).Opening.Random = &primitives.RandomOpeningArgs{Bytes: 16}
 		}, "exactly one of hkdf, hmac, random and claim"},
 		"an hmac opening longer than the HMAC": {func(c *model.Cfg) {
-			derivation(c).Opening = primitives.OpeningArgs{HMAC: &primitives.HMACOpeningArgs{
+			derivation(c).Opening = &primitives.OpeningArgs{HMAC: &primitives.HMACOpeningArgs{
 				SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("personal_administrative_number")}}, Bytes: 33,
 			}}
 		}, "hmac: an opening has 16 to 32 bytes, got 33"},
@@ -144,7 +179,7 @@ func TestCheckAuxiliaryData(t *testing.T) {
 			derivation(c).Opening.HKDF.Inputs = []claimpath.Ref{{Path: claimpath.Keys("issuing_country")}}
 		}, `from.pid.derivations[0].hash_commitment.opening.hkdf: input ["issuing_country"] is the path of no required_claims entry`},
 		"an hmac input the presentation does not require": {func(c *model.Cfg) {
-			derivation(c).Opening = primitives.OpeningArgs{HMAC: &primitives.HMACOpeningArgs{
+			derivation(c).Opening = &primitives.OpeningArgs{HMAC: &primitives.HMACOpeningArgs{
 				SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("personal_administrative_number")}, {Path: claimpath.Keys("issuing_country")}}, Bytes: 16,
 			}}
 		}, `from.pid.derivations[0].hash_commitment.opening.hmac: input ["issuing_country"] is the path of no required_claims entry`},
@@ -198,7 +233,7 @@ func TestCheckAuxiliaryDataSDJWT(t *testing.T) {
 					Scopes: map[string]model.PresentationScope{"example": {From: map[string]model.PresentedCredential{
 						"pid": {RequiredClaims: model.RequiredClaims{{Path: claimpath.Ref{Path: claimpath.Keys("personal_administrative_number")}}}, Derivations: []primitives.Derivation{{HashCommitment: &primitives.HashCommitmentArgs{
 							Path: ssc,
-							Opening: primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{
+							Opening: &primitives.OpeningArgs{HKDF: &primitives.HKDFOpeningArgs{
 								SecretPath: secretPath, Inputs: []claimpath.Ref{{Path: claimpath.Keys("personal_administrative_number")}}, Bytes: 16,
 							}},
 						}}}},
@@ -208,10 +243,16 @@ func TestCheckAuxiliaryDataSDJWT(t *testing.T) {
 		}
 	}
 	meta := func(c *model.Cfg) *model.CredentialMetadata { return c.Common.CredentialMetadata["example"] }
+	uniquePSC := func(c *model.Cfg, key ...claimpath.Pointer) {
+		from := c.APIGW.DataSources.Presentation.Scopes["example"].From
+		pid := from["pid"]
+		pid.Derivations = append(pid.Derivations, primitives.Derivation{HashCommitment: &primitives.HashCommitmentArgs{Path: psc, Unique: &primitives.UniqueArgs{Key: key}}})
+		from["pid"] = pid
+	}
 	claimOpening := func(claim string) []primitives.Derivation {
 		return []primitives.Derivation{{HashCommitment: &primitives.HashCommitmentArgs{
 			Path:    ssc,
-			Opening: primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: claimpath.Ref{Path: claimpath.Keys(claim)}}},
+			Opening: &primitives.OpeningArgs{Claim: &primitives.ClaimOpeningArgs{Input: claimpath.Ref{Path: claimpath.Keys(claim)}}},
 		}}}
 	}
 
@@ -226,6 +267,10 @@ func TestCheckAuxiliaryDataSDJWT(t *testing.T) {
 	}
 	require.NoError(t, checkAuxiliaryData(cfg, "apigw"), "a presentation's claim the VCTM leaves out stays out of the credential")
 
+	cfg = base()
+	uniquePSC(cfg, ssc)
+	require.NoError(t, checkAuxiliaryData(cfg, "apigw"), "a key part may sit next to the entry")
+
 	for name, tc := range map[string]struct {
 		mutate func(*model.Cfg)
 		want   string
@@ -233,6 +278,23 @@ func TestCheckAuxiliaryDataSDJWT(t *testing.T) {
 		"a path the VCTM does not declare": {func(c *model.Cfg) {
 			meta(c).AuxiliaryData.ToIssuer[0].Path = claimpath.Keys("commitments", "other")
 		}, "the VCTM declares no claim"},
+		"a key part that selects more than one claim": {func(c *model.Cfg) {
+			// The VCTM may well declare it, so every other check here
+			// passes; issuance then reads it with Shape.Get, whose
+			// LocateOne refuses a pointer that selects more than one,
+			// and a configuration that starts cannot issue.
+			nationalities := claimpath.New(claimpath.Key("nationalities"), claimpath.All())
+			meta(c).VCTM.Claims = append(meta(c).VCTM.Claims, claim("", true, nationalities))
+			uniquePSC(c, nationalities)
+		}, "selects more than one claim"},
+		"a key part that holds the entry": {func(c *model.Cfg) {
+			meta(c).VCTM.Claims = append(meta(c).VCTM.Claims, claim("", true, claimpath.Keys("commitments")))
+			uniquePSC(c, claimpath.Keys("commitments"))
+		}, `key part ["commitments"] holds the entry`},
+		"a key part the SD-JWT builder writes": {func(c *model.Cfg) {
+			meta(c).VCTM.Claims = append(meta(c).VCTM.Claims, claim("", true, claimpath.Keys("iss")))
+			uniquePSC(c, claimpath.Keys("iss"))
+		}, "the SD-JWT builder writes"},
 		"an empty path": {func(c *model.Cfg) {
 			meta(c).AuxiliaryData.ToIssuer[0].Path = claimpath.Pointer{}
 		}, "the path is empty"},
@@ -307,4 +369,33 @@ func TestSDJWTBuilderClaimsCoverTheBuilder(t *testing.T) {
 	for name := range assigned {
 		assert.Contains(t, sdjwtBuilderClaims, name, "the SD-JWT builder assigns %q at the payload root", name)
 	}
+}
+
+// A to_issuer entry the wallet does not send is CLEARED, so a value left
+// over from an earlier issuance is not published as though the wallet had
+// just sent it - and clearing means removing a member of an object.
+//
+// A path ending in an array index names an element instead, which cannot
+// be removed without renumbering everything after it, so the clear fails
+// and takes the issuance down with it. An operator finds out at the first
+// issuance that omits the entry, which is the one moment nothing can be
+// done about it.
+func TestAToIssuerPathEndingInAnArrayIndexIsRefused(t *testing.T) {
+	meta := &model.CredentialMetadata{
+		Format: "dc+sd-jwt",
+		AuxiliaryData: &openid4vci.AuxiliaryDataSupported{
+			ToIssuer: []openid4vci.AuxiliaryDataEntry{
+				{Type: "hash_commitment", Alg: "sha-256", Path: claimpath.New(claimpath.Key("commitments"), claimpath.Index(0))},
+			},
+		},
+	}
+	src := model.SourceScope{Scope: "example"}
+
+	err := checkHashCommitmentDerivations(src, meta)
+	require.Error(t, err, "a to_issuer path that cannot be cleared was accepted")
+	assert.Contains(t, err.Error(), "array index")
+
+	// The same entry named by a key is accepted.
+	meta.AuxiliaryData.ToIssuer[0].Path = claimpath.Keys("commitments", "psc")
+	assert.NoError(t, checkHashCommitmentDerivations(src, meta))
 }
