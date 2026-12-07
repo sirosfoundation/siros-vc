@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
+	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/sdjwtvc"
@@ -51,10 +53,38 @@ func (c *Client) zkpReqError(scope string, what string, err error, fields ...any
 	}
 	if !isRefusal {
 		c.log.Error(err, what, append([]any{"scope", scope}, fields...)...)
-		return fmt.Errorf("scope %s: %w", scope, err)
+		return zkpReqFault()
 	}
 	c.log.Warn(what, append([]any{"scope", scope, "code", refusal.Code, "detail", refusal.Detail}, fields...)...)
 	return refusal.HTTPError()
+}
+
+// CodeZkpReqVerifierFault is the title a zkp_req verifier fault carries.
+//
+// A code of its own rather than a bare 500, so an operator reading an
+// access log can tell "this verifier could not do its job" from the
+// 500s that belong to everything else in the process.
+const CodeZkpReqVerifierFault = "zkp_req_verifier_fault"
+
+// zkpReqFault is what a verifier fault returns to the HTTP layer.
+//
+// An EXPLICIT 500, because the status would otherwise be guessed from
+// the error's text. The error that reaches the handler goes through
+// helpers.inferStatusFromErrorString, which reads words: a wrapped
+// trust-service failure carrying "authentication" becomes 401 and one
+// carrying "malformed" becomes 400 - a verifier fault handed back as
+// the wallet's, which is the one thing zkpReqError exists to prevent.
+// Its default of 500 is right and the words that override it are not,
+// and a fault is not the place to find out which an error chain
+// happens to contain.
+//
+// Generic on purpose. The cause has just been logged with the scope and
+// every field the caller passed; what crosses the wire says only that
+// this end failed, because a fault's text is this verifier's internals
+// and the caller can do nothing with it.
+func zkpReqFault() *helpers.Error {
+	return helpers.NewErrorDetailsWithStatus(CodeZkpReqVerifierFault,
+		"the verifier could not complete this zkp_req verification", http.StatusInternalServerError)
 }
 
 func (c *Client) verifyCircuitZkScope(
@@ -71,7 +101,8 @@ func (c *Client) verifyCircuitZkScope(
 		// unable to check one. Refused rather than passed, because
 		// everything upstream is real and returning no error would
 		// hand it back as a verified presentation.
-		return nil, fmt.Errorf("scope %s was requested as zkp_req but verifier.nym_auth is not enabled", scope)
+		return nil, c.zkpReqError(scope, "scope was requested as zkp_req but verifier.nym_auth is not enabled",
+			fmt.Errorf("verifier.nym_auth is not enabled"))
 	}
 
 	raw, err := circuitZkRawToken(vpResponse, query.ID)
@@ -86,15 +117,19 @@ func (c *Client) verifyCircuitZkScope(
 		return nil, c.zkpReqError(scope, "zkp_req presentation refused", err, "query_id", query.ID)
 	}
 
+	// Through zkpReqError, not returned raw: a raw error leaves the
+	// status to be inferred from its text, and these two carry a trust
+	// service's and a configuration's words. zkpReqError still finds a
+	// refusal inside either chain if one is there, so a 4xx that
+	// belongs to the wallet is not turned into a 500 on the way.
 	thumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
 	if err != nil {
-		return nil, err
+		return nil, c.zkpReqError(scope, "no reader key thumbprint for the zkp_req session transcript", err)
 	}
 	origin := ""
 	if dcAPI {
 		if origin, err = c.dcAPIOriginFor(authCtx); err != nil {
-			c.log.Error(err, "cannot determine the DC API origin for the zkp_req session transcript", "scope", scope)
-			return nil, err
+			return nil, c.zkpReqError(scope, "cannot determine the DC API origin for the zkp_req session transcript", err)
 		}
 	}
 
