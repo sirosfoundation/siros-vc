@@ -151,7 +151,7 @@ func (v *Verifier) Verify(req Request, claimed []byte, proof []byte) ([Pseudonym
 		return zero, fmt.Errorf("zknative: the claimed pseudonym is %d bytes, not %d", len(claimed), PseudonymBytes)
 	}
 	if len(proof) == 0 {
-		return zero, errors.New("zknative: proof must not be empty")
+		return zero, fmt.Errorf("%w: there is none", ErrProofUnusable)
 	}
 
 	var a arena
@@ -304,6 +304,16 @@ const (
 	StatusProofRefused        int32 = -7
 	StatusInternalPanic       int32 = -100
 )
+
+// ErrProofUnusable is a proof this binding refused on its own guards,
+// before the library saw it.
+//
+// Marked rather than returned as a plain error, because a caller cannot
+// otherwise tell it from a failure of this process. The proof bytes are
+// the HOLDER's, and a statusless error that a caller reads as its own
+// fault answers a bad proof with a 500 at ERROR, which is both the wrong
+// party and the wrong log level.
+var ErrProofUnusable = errors.New("zknative: the proof cannot be read")
 
 // Error is a non-OK status, carrying the code so a caller can tell a
 // refused proof from a broken circuit without parsing a string.

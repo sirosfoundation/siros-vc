@@ -3,6 +3,7 @@
 package verifier
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative_vega"
@@ -95,6 +96,13 @@ func (n *VegaVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([32]
 // StatusOf answers StatusInternal for an error that did not come from the
 // library, which lands in the same place: nothing checked the proof.
 func vegaFault(err error) error {
+	if errors.Is(err, zknative_vega.ErrProofUnusable) {
+		// The binding's own guards on the proof bytes, which are the
+		// holder's. No ABI status was involved, so the switch below
+		// would read it as a fault of ours and answer a proof one byte
+		// over the cap with a 500 at ERROR.
+		return err
+	}
 	switch zknative_vega.StatusOf(err) {
 	case zknative_vega.StatusProofInvalid, zknative_vega.StatusMismatch,
 		zknative_vega.StatusInvalidInput,
