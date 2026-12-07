@@ -155,6 +155,11 @@ type Config struct {
 	// assertion proves possession by producing a signature, and nothing
 	// here ever needs the private half. This is also how the rest of the
 	// repository signs JWTs (pkg/jose.MakeJWT).
+	//
+	// Must be safe for concurrent use. This client signs from its refill
+	// worker and from any caller whose Take falls back to a synchronous
+	// allocation, and one may be shared with anything else in the
+	// process. pkg/pki's own signers are.
 	Signer pki.Signer
 	// PoolSize is the target number of pre-allocated entries. Defaults to
 	// 50 when zero.
@@ -273,15 +278,21 @@ type Client struct {
 	// It is a channel rather than a second mutex because a waiter must be
 	// able to give up when its own context expires - see getToken.
 	tokenFetch chan struct{}
-	// signGate admits one signature at a time. The supported PKCS#11
-	// backend signs on a single session with no locking of its own, so
-	// two overlapping SignInit/Sign pairs can collide on it - and
+	// signGate admits one signature at a time, and bounds how many
+	// goroutines this client can have waiting on a signer.
+	//
 	// signWithin leaves a caller's goroutine inside the backend after
-	// that caller has given up, which is exactly how a second one starts
-	// while the first is still in there. One slot, taken by the
-	// goroutine that does the signing and held until the backend
-	// returns, and a goroutine whose caller has already gone gives up
-	// its place in the queue rather than joining it.
+	// that caller has given up on its own context, so without a gate a
+	// run of timeouts piles goroutines up on a slow HSM, each holding a
+	// place no one is waiting for.
+	//
+	// It is NOT what makes a non-reentrant signer safe. The gate is per
+	// client, so two clients sharing one Config.Signer have one each and
+	// can still overlap - which is why the serialisation that matters
+	// lives in the signer, on the session it belongs to:
+	// pkg/pki.PKCS11Signer locks its own SignInit/Sign pair, as
+	// PKCS11ECDH already did. A Signer supplied here must be safe for
+	// concurrent use; this gate does not make it so.
 	signGate chan struct{}
 
 	pool *pool

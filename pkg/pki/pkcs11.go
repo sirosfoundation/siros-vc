@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/miekg/pkcs11"
 )
@@ -27,6 +28,21 @@ type PKCS11Config struct {
 
 // PKCS11Signer implements Signer using a PKCS#11 HSM.
 type PKCS11Signer struct {
+	// mu serialises the SignInit/Sign pair below.
+	//
+	// One session is held for the signer's whole life, and a PKCS#11
+	// session carries ONE operation at a time: C_SignInit starts it and
+	// C_Sign finishes it. Two goroutines interleaving those four calls
+	// on one session get CKR_OPERATION_ACTIVE at best, and at worst one
+	// signature made under the other's mechanism.
+	//
+	// Here rather than in each caller, because the constraint belongs to
+	// the session and not to whoever happens to hold the signer: two
+	// unrelated components handed the same *PKCS11Signer cannot
+	// coordinate, and nothing in the type's signature tells them they
+	// would have to. PKCS11ECDH in this package already serialises its
+	// own session for the same reason.
+	mu         sync.Mutex
 	ctx        *pkcs11.Ctx
 	module     *pkcs11Module
 	session    pkcs11.SessionHandle
@@ -264,7 +280,10 @@ func (s *PKCS11Signer) Sign(ctx context.Context, data []byte) ([]byte, error) {
 	h.Write(data)
 	hashed := h.Sum(nil)
 
-	// Sign with HSM
+	// Sign with HSM. One operation per session: see PKCS11Signer.mu.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if err := s.ctx.SignInit(s.session, []*pkcs11.Mechanism{mechanism}, s.privateKey); err != nil {
 		return nil, fmt.Errorf("failed to init sign: %w", err)
 	}
