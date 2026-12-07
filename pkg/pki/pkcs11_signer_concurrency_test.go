@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/SUNET/vc/pkg/pki"
@@ -102,8 +103,27 @@ func TestPKCS11Signer_ConcurrentSignsDoNotCollide(t *testing.T) {
 // at best a failure in an unrelated component, at worst a call into an
 // unloaded library.
 //
-// So teardown waits, and a signature that arrives after it is refused
-// with an error rather than a nil dereference.
+// Three things are asserted, and two of them hold whatever the
+// scheduler does:
+//
+//   - Signatures really were being made, so the run cannot pass by
+//     refusing all of them and never touching the teardown at all.
+//   - No signature SUCCEEDS once Close has returned. A call that began
+//     after that must be refused; one that succeeded would mean Close
+//     left a usable session behind, or returned while another was
+//     still using it.
+//   - Close itself does not fail, and a second Close does not either -
+//     releasing the module twice would take it from another user of
+//     the same library.
+//
+// Whether a signature is inside the module at the instant Close runs is
+// the one part no external test can guarantee. RSA keeps each
+// C_Sign in the token for long enough, and every goroutine has
+// completed one signature before Close is called, that the gap between
+// iterations is a few nanoseconds of Go against milliseconds of
+// locked work, across eight goroutines. It fires: with the
+// synchronisation removed, this test does not fail, it dies with
+// SIGSEGV inside the unloaded module.
 func TestPKCS11Signer_CloseWaitsForAnActiveSignature(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -111,7 +131,10 @@ func TestPKCS11Signer_CloseWaitsForAnActiveSignature(t *testing.T) {
 
 	hsm := setupLocalSoftHSM2(t)
 	useSoftHSMConf(t, hsm)
-	hsm.generateKeyPair(t, "EC", "teardown-signer")
+	// RSA rather than EC: the point is to spend as long as possible
+	// inside the token with the lock held, so Close has something to
+	// wait for.
+	hsm.generateKeyPair(t, "RSA", "teardown-signer")
 
 	signer, err := pki.NewPKCS11Signer(&pki.PKCS11Config{
 		ModulePath: hsm.modulePath,
@@ -121,36 +144,62 @@ func TestPKCS11Signer_CloseWaitsForAnActiveSignature(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Signatures still going while Close is called, which is the shape
-	// a client's refill worker leaves behind when it gives up on its
-	// own context and the process then shuts the signer down.
-	const inFlight = 6
-	started := make(chan struct{}, inFlight)
+	// closed is set the instant Close returns. A goroutine reads it
+	// BEFORE each call, so "it was already closed when this one began"
+	// is a fact about ordering and not about when the read happened.
+	var closed atomic.Bool
+	var succeeded, succeededAfterClose atomic.Int64
+
+	const signers = 8
+	ready := make(chan struct{}, signers)
 	var wg sync.WaitGroup
-	for range inFlight {
+
+	for range signers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			started <- struct{}{}
-			for range 20 {
-				// Either answer is correct: a signature that got in
-				// before the teardown, or a refusal because it did
-				// not. A panic or a corrupted signature is not.
-				if sig, err := signer.Sign(t.Context(), []byte("teardown")); err == nil {
-					assert.NotEmpty(t, sig)
+
+			// Ready means "this goroutine has completed a signature",
+			// not "this goroutine has been scheduled". Signalling
+			// before the first call is what let Close run against a
+			// signer nobody was using yet.
+			first, err := signer.Sign(t.Context(), []byte("warm up"))
+			if err == nil && len(first) > 0 {
+				succeeded.Add(1)
+			}
+			ready <- struct{}{}
+
+			for range 200 {
+				wasClosed := closed.Load()
+				sig, err := signer.Sign(t.Context(), []byte("teardown"))
+				if err != nil {
+					// A refusal is the correct answer once the signer
+					// is closed, and the only other answer allowed.
+					continue
+				}
+				assert.NotEmpty(t, sig)
+				succeeded.Add(1)
+				if wasClosed {
+					succeededAfterClose.Add(1)
 				}
 			}
 		}()
 	}
-	for range inFlight {
-		<-started
+	for range signers {
+		<-ready
 	}
 
 	assert.NoError(t, signer.Close())
+	closed.Store(true)
 	wg.Wait()
 
-	// And afterwards it refuses rather than reaching for a module that
-	// is no longer loaded.
+	assert.Positive(t, succeeded.Load(),
+		"no signature succeeded, so this run never reached the teardown it is meant to race")
+	assert.Zero(t, succeededAfterClose.Load(),
+		"a signature succeeded although Close had already returned before it began; the session outlived the teardown")
+
+	// And a fresh call afterwards is refused rather than reaching for a
+	// module that is no longer loaded.
 	_, err = signer.Sign(t.Context(), []byte("after close"))
 	assert.Error(t, err, "signing after Close must be refused, not attempted")
 
