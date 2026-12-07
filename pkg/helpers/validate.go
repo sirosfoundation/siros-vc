@@ -492,6 +492,23 @@ func NewValidator() (*validator.Validate, error) {
 		}
 	}, model.APIAuthJWKS{})
 
+	// Register struct-level validation for EmbeddedPresentationConfig: an
+	// empty allowed_origins list is not a list.
+	//
+	// required_if is satisfied by a non-nil slice, so `allowed_origins: []`
+	// written out in full passed validation while an omitted
+	// allowed_origins did not - the same configuration, opening the same
+	// nothing, answered two different ways. VerifierCORS refuses both at
+	// startup (internal/verifier/middleware/embedded_presentation.go), so
+	// it was configuration validation alone that disagreed; it now says the
+	// same thing.
+	validate.RegisterStructValidation(func(sl validator.StructLevel) {
+		cfg := sl.Current().Interface().(model.EmbeddedPresentationConfig)
+		if cfg.Enable && len(cfg.AllowedOrigins) == 0 {
+			sl.ReportError(cfg.AllowedOrigins, "AllowedOrigins", "AllowedOrigins", "embedded_presentation_allowed_origins_required", "")
+		}
+	}, model.EmbeddedPresentationConfig{})
+
 	// Register struct-level validation for VerificationPresetScope: a
 	// "mso_mdoc_zk" format override has no meaning without a zk_system_type.
 	//
