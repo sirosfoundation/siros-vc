@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/SUNET/vc/internal/verifier/apiv1"
+	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/SUNET/vc/pkg/httphelpers"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -30,6 +32,29 @@ func (s *Service) endpointSessionPreference(ctx context.Context, c *gin.Context)
 		// shared across tabs, so it can steer the flag onto the wrong
 		// authorization context if two tabs are open at once - callers that
 		// know their session_id must send it explicitly.
+		//
+		// And only for a request this verifier's own page made. The
+		// fallback takes the session from an AMBIENT credential, which is
+		// precisely what a browser attaches to a cross-site form post: with
+		// api_server.session_cookie.same_site set to "none" - which the
+		// embedded flow is the reason to set - a page on any origin could
+		// otherwise post a form here and turn on wallet_follows_redirect for
+		// a session it cannot name and does not own, sending the victim's
+		// presentation down the same-device path. No preflight stands in the
+		// way, because a form post is a simple request.
+		//
+		// Refused rather than quietly ignored: a caller that reaches this
+		// without a session_id is either the hostile case or a first-party
+		// page that must start sending one, and both want to be told.
+		if !httphelpers.SameOriginWrite(c, s.cfg.Verifier.PublicURL) {
+			err := helpers.NewErrorDetailsWithStatus("cross_origin_session_preference",
+				"a session preference without session_id is taken from this verifier's session cookie, which is only done for a request from its own page",
+				http.StatusForbidden)
+			span.SetStatus(codes.Error, err.Error())
+			s.log.Error(err, "cross-origin session preference refused the cookie fallback",
+				"origin", c.GetHeader("Origin"), "sec_fetch_site", c.GetHeader("Sec-Fetch-Site"))
+			return nil, err
+		}
 		session := sessions.Default(c)
 		if sessionID, ok := session.Get("session_id").(string); ok && sessionID != "" {
 			request.SessionID = sessionID
