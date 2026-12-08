@@ -27,6 +27,34 @@ Changes merged upstream are reviewed for this repository rather than merged auto
 
 **Status.** The Go module path becomes `github.com/sirosfoundation/siros-vc`, and the first release is tagged v1.0.0, once the outstanding pull requests have landed. Until then the module path remains `github.com/SUNET/vc`.
 
+### How this line differs from SUNET/vc
+
+The two lines share every commit up to `4f26cbc3d` (2026-12-01) and diverge from there. As of `073d0298f` this line carries 255 commits that upstream does not, touching 397 files outside `vendor/` (+40,481 / −5,650).
+
+The divergence is concentrated in five areas:
+
+| Area | What this line has |
+| ---- | ------------------ |
+| Verifier embedding | A relying party can embed the presentation request on its own page, and an opt-in key opens the standalone flow to one relying party's origin |
+| nym_auth | `zkp_req` presentations dispatched to the nym_auth verifier, a redirect-delivered presentation bound to its own handover, and [operator documentation](docs/verifier/NYM_AUTH_VERIFICATION.md) for every refusal code |
+| Status lists | `pkg/statusserviceclient`, a pool-based client for an external status-list service. Upstream grew a parallel implementation (`StatusReference` / `MSOStatus`); the two are not interchangeable |
+| Claim paths | `pkg/claimpath` and `pkg/legacyclaims`: a claims path pointer for every claim path, with the deprecated spellings kept readable. See [docs/CLAIM_PATHS.md](docs/CLAIM_PATHS.md) |
+| Holder commitments | Unique `hash_commitment` entries in apigw, with an operator lookup and an operator-approved reset |
+
+`pkg/statusserviceclient`, `pkg/claimpath` and `pkg/legacyclaims` exist only here. Everything else is a change to a package both lines carry.
+
+This repository also runs its own CI: CodeQL, SBOM, OpenSSF Scorecard, a security workflow and SonarCloud, under its own project key, in addition to the test workflow inherited from upstream.
+
+### Where a change belongs
+
+| Change | Repository | Why |
+| ------ | ---------- | --- |
+| A bug fix or security fix that applies to both lines | [SUNET/vc](https://github.com/SUNET/vc) first, staged through [`sirosfoundation/vc`](https://github.com/sirosfoundation/vc) | Every deployer of the upstream line benefits. Fixing it only here would leave them exposed |
+| A feature on the SIROS line | Here | Upstream has no stake in it, and it does not need their review cycle |
+| An upstream change we want | Here, as a pull request or an issue | Nothing is merged automatically; declining one is a recorded act rather than an omission |
+
+Contributors working across both repositories should read [AGENTS.md](AGENTS.md), which sets out how parity is kept.
+
 ## Quick Start
 
 ```bash
