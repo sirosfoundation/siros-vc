@@ -5,9 +5,11 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/SUNET/vc/internal/verifier/apiv1"
+	"github.com/SUNET/vc/pkg/httphelpers"
 	"github.com/SUNET/vc/pkg/model"
 	"github.com/SUNET/vc/pkg/oauth2"
 
@@ -54,6 +56,15 @@ func (s *Service) endpointAuthorize(ctx context.Context, c *gin.Context) (any, e
 
 	s.log.Debug("endpointAuthorize called")
 
+	// This URL answers with the verifier's own page or with the response
+	// object, chosen by Accept, and every answer carries a presentation
+	// session that is good once. A cache holding either would serve the
+	// wrong media type to the next caller, or replay a spent session, so
+	// say so here rather than in each branch below. Vary is appended so
+	// the CORS handler's own Vary: Origin survives.
+	c.Header("Cache-Control", "no-store")
+	c.Writer.Header().Add("Vary", "Accept")
+
 	// Parse request
 	request := &apiv1.AuthorizeRequest{}
 	if err := s.httpHelpers.Binding.Request(ctx, c, request); err != nil {
@@ -69,20 +80,40 @@ func (s *Service) endpointAuthorize(ctx context.Context, c *gin.Context) (any, e
 		span.SetStatus(codes.Error, err.Error())
 		s.log.Error(err, "Authorization failed")
 
-		// Return error to redirect_uri if possible
-		if request.RedirectURI != "" && request.State != "" {
+		// Only redirect once the redirect_uri was matched to the client.
+		if request.RedirectURI != "" && request.State != "" && !errors.Is(err, apiv1.ErrUntrustedRedirect) {
 			// Use the actual OAuth error code if available
 			errorCode := "server_error"
 			if oauthErr, ok := errors.AsType[*apiv1.OAuthError](err); ok {
 				errorCode = oauthErr.ErrorCode
 			}
-			errorURL := request.RedirectURI + "?error=" + errorCode + "&state=" + request.State
-			c.Redirect(http.StatusFound, errorURL)
-			return nil, nil
+			if errorURL, parseErr := url.Parse(request.RedirectURI); parseErr == nil {
+				q := errorURL.Query()
+				q.Set("error", errorCode)
+				q.Set("state", request.State)
+				errorURL.RawQuery = q.Encode()
+				c.Redirect(http.StatusFound, errorURL.String())
+				return nil, nil
+			}
 		}
 
-		c.AbortWithStatus(http.StatusInternalServerError)
+		c.AbortWithStatus(apiv1.GetHTTPStatus(err))
 		return nil, nil
+	}
+
+	// An integrator that asked for data gets the response itself, and
+	// renders the request on its own page: the authorization request URI,
+	// the QR image URL, and where to poll are all already in it. Returning
+	// it hands it to the JSON writer in service.go.
+	//
+	// Only when JSON is preferred over HTML, so that a browser - which
+	// accepts application/json through its */* range - still gets the page.
+	// Accept may arrive as several field lines, which RFC 9110 makes
+	// equivalent to one comma-separated line. GetHeader reads only the
+	// first, so "Accept: application/json;q=0.5" followed by
+	// "Accept: text/html" would have been read as a preference for JSON.
+	if httphelpers.PrefersJSON(strings.Join(c.Request.Header.Values("Accept"), ", ")) {
+		return response, nil
 	}
 
 	// Render authorization page with QR code and DC API support

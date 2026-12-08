@@ -45,10 +45,11 @@ common:
           - {type: hash_commitment, alg: sha-256, path: [eu.europa.ec.eudi.nym_auth.1, psc]}
 ```
 
-Every data source scope that serves the credential fulfils each `to_wallet`
-entry with one `hash_commitment` derivation, which names the entry by its
-`path` and says how the opening is produced. Here `nym_auth` is issued from
-a presented SD-JWT or mdoc PID:
+A `hash_commitment` derivation configures an entry in a data source scope
+that serves the credential, and names it by its `path`. Every source scope
+configures each `to_wallet` entry with an `opening`, which says how the
+issuer produces it. The wallet holds the opening of a `to_issuer` entry.
+Here `nym_auth` is issued from a presented SD-JWT or mdoc PID:
 
 ```yaml
 apigw:
@@ -59,31 +60,31 @@ apigw:
           from:
             pid:
               required_claims:
-                birthdate: []
-                issuing_country: []
-                personal_administrative_number: []
+                - path: [birthdate]
+                - path: [issuing_country]
+                - path: [personal_administrative_number]
               derivations:
-                - copy: {input: birthdate, output: birth_date}
+                - copy: {input: [birthdate], output: [eu.europa.ec.eudi.nym_auth.1, birth_date]}
                 - hash_commitment:
                     path: [eu.europa.ec.eudi.nym_auth.1, ssc]
                     opening:
                       hkdf:
                         secret_path: /pki/nym_auth_seed.key
-                        inputs: [issuing_country, personal_administrative_number]
+                        inputs: [[issuing_country], [personal_administrative_number]]
                         bytes: 16
             pid_mdoc:
               required_claims:
-                eu.europa.ec.eudi.pid.1.birth_date: []
-                eu.europa.ec.eudi.pid.1.issuing_country: []
-                eu.europa.ec.eudi.pid.1.administrative_number: []
+                - path: [eu.europa.ec.eudi.pid.1, administrative_number]
+                - path: [eu.europa.ec.eudi.pid.1, birth_date]
+                - path: [eu.europa.ec.eudi.pid.1, issuing_country]
               derivations:
-                - copy: {input: eu.europa.ec.eudi.pid.1.birth_date, output: birth_date}
+                - copy: {input: [eu.europa.ec.eudi.pid.1, birth_date], output: [eu.europa.ec.eudi.nym_auth.1, birth_date]}
                 - hash_commitment:
                     path: [eu.europa.ec.eudi.nym_auth.1, ssc]
                     opening:
                       hkdf:
                         secret_path: /pki/nym_auth_seed.key
-                        inputs: [eu.europa.ec.eudi.pid.1.issuing_country, eu.europa.ec.eudi.pid.1.administrative_number]
+                        inputs: [[eu.europa.ec.eudi.pid.1, issuing_country], [eu.europa.ec.eudi.pid.1, administrative_number]]
                         bytes: 16
 ```
 
@@ -91,7 +92,9 @@ A `hash_commitment` derivation reads the claims of the source data: the
 verified presented claims for a presentation scope, and for the others the
 claims the source supplied before any derivation or document filter ran. A
 presentation verifies its `required_claims` alone, so each claim an opening
-reads is a key of `required_claims`.
+reads is the path of a `required_claims` entry. Each claim is a claims path
+pointer (OpenID4VP 1.0 section 7): `[eu.europa.ec.eudi.pid.1,
+issuing_country]` names an mdoc element by namespace and element identifier.
 
 The issuer requires `credential_response_encryption` on a request for a
 credential with `to_wallet` entries, and
@@ -103,6 +106,164 @@ The issuer reads the wallet's entries from its verified `jwt` and
 `attestation` key proofs. In BBS flows they belong in the `di_vp` key
 proof, where `auxiliary_data` is a property of the Verifiable Presentation
 (section 6.2 of the extension).
+
+A credential carries a `to_issuer` commitment only when the wallet sent
+it. For an optional entry the wallet leaves out, the issuer removes any
+value the source data holds at its path.
+
+## Unique commitments
+
+`unique` makes the issuer accept one commitment per value of a key, in
+either direction. `key` lists claims of the credential:
+
+- `key: []` accepts one commitment for the entry;
+- one claim accepts one commitment per value of that claim;
+- several claims accept one commitment per combination of their values.
+
+A key claim cannot be:
+
+- the entry, or an object or array that holds it, since every commitment
+  changes it;
+- a `to_issuer` entry whose claim the type metadata leaves optional;
+- in an SD-JWT VC, a claim the credential builder writes itself.
+
+The issuer reserves the first commitment for each key value once the
+request has passed its checks, before it signs the credential, and keeps
+the record once the credential is issued. A different commitment for a
+reserved or recorded key value refuses the request:
+
+- on a `to_issuer` entry, whose commitment the wallet sent, with
+  `auxiliary_data_conflict`;
+- on a `to_wallet` entry, whose commitment the issuer derived, with
+  `credential_request_denied`.
+
+A refused request leaves no record, an issuance that fails included: of a
+credential's unique entries, the issuer records all or none. On MongoDB,
+which keeps a credential's records one document at a time, a database
+failure while it keeps them can leave some kept; they stay until a reset.
+
+With a `random` opening each issuance draws a new commitment, so a unique
+`to_wallet` entry issues once per key value until a reset.
+
+The nym_auth rulebook allows one `psc` per subject, and `ssc` identifies
+the subject, so each source scope of `nym_auth` adds:
+
+```yaml
+                - hash_commitment:
+                    path: [eu.europa.ec.eudi.nym_auth.1, psc]
+                    unique:
+                      key:
+                        - [eu.europa.ec.eudi.nym_auth.1, ssc]
+```
+
+Every source scope of a credential sets the same unique entries, with the
+same key, and the configuration is refused otherwise.
+
+The record lives in the apigw database (`unique_commitments`), which
+decides between replicas. It holds the SHA-256 of the key and its values.
+Each key of an entry has its own records.
+An issuance that stops between reserving a record and keeping it, as a
+crash stops it, leaves the record unkept, and after 10 minutes the next
+issuance for that key value replaces it.
+
+The shipped configs key the `psc` record by the issued `ssc`, which
+derives from the `hkdf` secret, `nym_auth_seed.key` (`NYM_AUTH_SEED` on
+Fly). Replacing the secret changes every subject's `ssc`, orphans every
+record, and lets every subject register a new `psc`.
+
+### Finding and resetting a commitment
+
+An operator resets the commitment on record for a key value, and the next
+issuance records a new one. For `nym_auth`, that is a person who lost
+their wallet account and was re-identified.
+
+In the admin UI, **Commitments** finds the commitment for the values an
+operator enters, shows when it was recorded, and resets it with a case
+reference. When a key claim's openings read different claims, **Identified
+by** picks the identifiers the operator holds. Reset needs an operator signed
+in through `apigw.api_server.api_auth.oidc`.
+Through the API, both calls take the entry and a value per key part:
+
+```
+POST /api/v1/auxiliary_data/lookup
+{
+  "scope": "nym_auth",
+  "path": ["eu.europa.ec.eudi.nym_auth.1", "psc"],
+  "key": [
+    {"path": ["eu.europa.ec.eudi.nym_auth.1", "ssc"],
+     "inputs": {"issuing_country": "SE", "personal_administrative_number": "pan-200"}}
+  ]
+}
+
+POST /api/v1/auxiliary_data/reset
+{
+  "scope": "nym_auth",
+  "path": ["eu.europa.ec.eudi.nym_auth.1", "psc"],
+  "key": [
+    {"path": ["eu.europa.ec.eudi.nym_auth.1", "ssc"],
+     "inputs": {"issuing_country": "SE", "personal_administrative_number": "pan-200"}}
+  ],
+  "evidence_ref": "case-1234",
+  "record_token": "4QK7RJHTZ2YV6N3PQXW8MCDB5F"
+}
+```
+
+`key` names each key part by its `path`, in the configured order. A part
+takes the `value` the credential carries, as its exact text, surrounding
+whitespace included. A claim that holds bytes takes them in padded standard
+base64: `QQ==` for the byte `0x41`, which source data may also spell `QR==`. A
+number takes the shortest JSON of the 64-bit float the credential holds: `1.0`
+is `1`, and `9007199254740993` is `9007199254740992`. An mdoc element the
+MDDL declares as `int` or `uint` holds the integer that float equals, and
+takes its decimal digits: `1152921504606846977` is `1152921504606846976`, and
+`-0` is `0`. A part that is a `to_wallet` entry with an `hkdf` or `hmac`
+opening also takes the `inputs` it derives from, each input claim with its value. The call derives with each
+opening that reads exactly those claims, so it finds a record through the
+claims of the opening that derived it. `pid` and `pid_mdoc` above share a
+secret and an input order, so the claims of either find a person's record.
+`evidence_ref` references the operator's
+case record. The reset is stored with it, and one reference resets one
+commitment.
+
+`record_token` is the `record_token` the lookup answered with, sent back
+unchanged. It names the record the reset was approved for, which a key
+does not: between the lookup an operator reads and the reset they send,
+another reset can remove that record and the holder can register a new
+commitment, and a reset naming only the key removed the new record - a
+credential nobody had approved removing - and answered 204. An approval
+for a record the key no longer holds is refused with 409.
+
+The lookup answers 200 with `recorded_at` and `record_token`, or 404 when
+nothing is on record. The token is opaque: it names the record, changes
+whenever a record is stored where none was, and means nothing outside
+these two calls. The reset answers:
+
+| Answer | Meaning |
+| --- | --- |
+| 204 | The commitment is reset. |
+| 400 | The scope has no unique entry with this path and key, or a part has no value, or its inputs fit no `hkdf` or `hmac` opening. |
+| 403 | The caller is anonymous: a reset needs an API token or an OIDC admin session. |
+| 404 | Nothing is on record for this key value, or a concurrent reset removed it first. |
+| 409 | The evidence reference already reset an earlier commitment, or the key holds a different record than `record_token` names. |
+
+Each call is logged with the scope, the entry, the operator and the
+outcome, and a reset with its evidence reference. A reset adds a row to
+`unique_commitment_resets` with the operator, the time, the evidence
+reference and the SHA-256 of the commitment, and then removes the
+commitment. The row stays: the table holds every approval, including one a
+concurrent reset beat, which answered 404. A retry with the same reference
+completes a reset interrupted between the two steps, as long as the key
+still holds the record the approval named.
+
+Both are admin API routes. Where `apigw.api_server.api_auth.rules` are
+set, an operator needs a rule such as:
+
+```
+(vc (service apigw)(method POST)(path /api/v1/auxiliary_data/*)(subject <operator>)(authentic_source *)(scope nym_auth))
+```
+
+Resets need `apigw.api_server.api_auth`; the apigw warns at startup for
+each unique entry when it is absent.
 
 ## Openings
 
@@ -146,7 +307,8 @@ Fly deploy provisions one per environment as the `NYM_AUTH_SEED` secret.
 **Back the secret up, and keep it.** Every opening this deployment issues
 is a function of it. A new secret gives every subject a new opening and a
 new commitment, and the lost secret takes the ability to reproduce any
-earlier opening with it.
+earlier opening with it. Records keyed by such a commitment are orphaned
+too ([Unique commitments](#unique-commitments)).
 
 ### `claim`
 
@@ -159,7 +321,7 @@ secret for each subject, so the issuer holds no secret of its own:
 - hash_commitment:
     path: [eu.europa.ec.eudi.nym_auth.1, ssc]
     opening:
-      claim: {input: nym_auth_opening}
+      claim: {input: [nym_auth_opening]}
 ```
 
 The extension requires at least 128 bits of entropy in an opening (section

@@ -38,11 +38,6 @@ func TestAgeCheckMapsToInclusiveBounds(t *testing.T) {
 			want:  AgeBounds{Earliest: NoLowerBound, Cutoff: "2008-10-06"},
 		},
 		{
-			name:  "absent bounds disable both ends",
-			check: AgeCheck{},
-			want:  AgeBounds{Earliest: NoLowerBound, Cutoff: NoUpperBound},
-		},
-		{
 			name:  "both ends, far enough apart",
 			check: AgeCheck{GE: "2000-01-01", LE: "2008-10-07"},
 			want:  AgeBounds{Earliest: "2000-01-01", Cutoff: "2008-10-07"},
@@ -157,4 +152,25 @@ func TestAgeCheckRefusesAShiftOutOfTheDateFormat(t *testing.T) {
 	bounds, err = AgeCheck{LT: "0000-01-02"}.Bounds()
 	require.NoError(t, err)
 	assert.Equal(t, "0000-01-01", bounds.Cutoff)
+}
+
+// Both sentinels together disable both of the circuit's comparisons, so
+// an age_check that names no date would be proved by any birth date at
+// all and still published as a successful age check. It is refused where
+// the request is built, which is the only place that reaches the
+// sentinels through a request's own parameters.
+func TestBoundsRefusesAnAgeCheckWithNoBound(t *testing.T) {
+	for _, check := range []AgeCheck{
+		{},
+		{GE: "", GT: "", LE: "", LT: ""},
+	} {
+		_, err := check.Bounds()
+		require.Error(t, err, "an age_check with no bound was mapped to a pair of sentinels")
+		assert.Contains(t, err.Error(), "sets no bound")
+	}
+
+	// One bound alone is an ordinary age check and still maps.
+	bounds, err := AgeCheck{GE: "2008-10-07"}.Bounds()
+	require.NoError(t, err)
+	assert.Equal(t, AgeBounds{Earliest: "2008-10-07", Cutoff: NoUpperBound}, bounds)
 }

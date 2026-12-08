@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/SUNET/vc/pkg/legacyclaims"
 	"github.com/SUNET/vc/pkg/mdoc"
 	"github.com/SUNET/vc/pkg/oauth2"
 	"github.com/SUNET/vc/pkg/openid4vci"
@@ -53,6 +55,75 @@ type APIServer struct {
 	// TrustProxyTLS forces the Secure flag on session cookies even when TLS is not
 	// enabled on this server. Use this when running behind a TLS-terminating reverse proxy.
 	TrustProxyTLS bool `yaml:"trust_proxy_tls" default:"false"`
+	// SessionCookie tunes the user-session cookie. Omitted: a host-only
+	// SameSite=Lax cookie, which only the origin that set it sends back.
+	//
+	// Read by the services that serve a user session - the verifier
+	// (verifier_user_session) and the apigw (oauth_user_session). The
+	// issuer has no session cookie, and the registry's admin cookie is
+	// deliberately Strict and scoped to /admin, so neither reads this.
+	SessionCookie *SessionCookie `yaml:"session_cookie,omitempty" validate:"omitempty"`
+}
+
+// SessionCookie holds the cross-site attributes of the user-session cookie.
+//
+// The zero value is what a service serving its own UI needs: a host-only
+// cookie that no cross-site request carries. Widening it is what an embedded
+// presentation request needs, and only an embedded one - so it is opt-in.
+type SessionCookie struct {
+	// SameSite decides which cross-site requests carry the cookie: "lax"
+	// (the default), "strict", or "none".
+	//
+	// "none" is required when the page driving the flow is on a different
+	// site from the verifier, because no other value survives a cross-site
+	// fetch. Browsers reject a SameSite=None cookie that is not Secure, so
+	// it requires TLS on this server or trust_proxy_tls; the configuration
+	// is refused at startup otherwise, rather than serving a cookie every
+	// browser drops.
+	SameSite string `yaml:"same_site" validate:"omitempty,oneof=lax strict none" default:"lax" doc_example:"none"`
+	// Domain scopes the cookie to a registrable domain and its subdomains,
+	// for example ".example.com", which is how one session reaches a
+	// verifier and a page on two hosts of the same site.
+	//
+	// Empty (the default) keeps the cookie host-only: it goes back only to
+	// the exact host that set it. A value here is trusted to be a domain
+	// this deployment controls - any host under it can read the session.
+	Domain string `yaml:"domain" validate:"omitempty" doc_example:".example.com"`
+}
+
+// EmbeddedPresentationConfig opens the standalone DCQL presentation flow to
+// pages served from another origin, for a verifier run by and for a single
+// relying party.
+//
+// The key names the four endpoints that flow calls - POST /ui/interaction,
+// GET /ui/notify, GET /ui/completion and GET /ui/result - and nothing else.
+// It is deliberately separate from api_server.cors, which applies to every
+// route this server has: an origin listed there reaches /token, /register
+// and /verification/direct_post as well.
+//
+// The endpoints it opens authenticate no client, so anyone who can reach
+// POST /ui/interaction can have this verifier sign a presentation request
+// carrying its identity. That is tolerable where the verifier belongs to
+// the one relying party it serves, and is why this is off by default and
+// must never be enabled on a verifier shared between tenants. See
+// docs/verifier/EMBEDDING.md.
+type EmbeddedPresentationConfig struct {
+	// Enable turns on cross-origin access to those endpoints for the
+	// origins below. Off: none, and the verifier's own page is unaffected
+	// either way - it is same-origin and needs no CORS at all.
+	Enable bool `yaml:"enable" default:"false"`
+	// AllowedOrigins is the list of origins permitted to call those
+	// endpoints.
+	// Required when enable is set: enabling without one would open nothing
+	// while reading as though it had, so startup refuses it rather than
+	// serving a configuration that cannot work.
+	AllowedOrigins []string `yaml:"allowed_origins" validate:"required_if=Enable true,omitempty,dive,required" doc_example:"[\"https://rp.example.com\"]"`
+}
+
+// Enabled reports whether the standalone presentation endpoints are open to
+// other origins. Nil-safe: an omitted stanza is "not enabled".
+func (c *EmbeddedPresentationConfig) Enabled() bool {
+	return c != nil && c.Enable
 }
 
 // CORS holds the CORS configuration
@@ -113,9 +184,10 @@ type Mongo struct {
 	// VerifierDatabaseName, RegistryDatabaseName and HA.CacheDatabaseName.
 	URI string `yaml:"uri" validate:"omitempty" doc_example:"\"mongodb://mongo:27017\""`
 	// APIGWDatabaseName is the MongoDB database the apigw keeps its
-	// datastore, identity mappings, credential offers and dynamic client
-	// registrations in. Deployments sharing one MongoDB server must each set
-	// their own, or they read and write each other's documents.
+	// datastore, identity mappings, credential offers, dynamic client
+	// registrations and unique commitment records in. Deployments sharing
+	// one MongoDB server must each set their own, or they read and write
+	// each other's documents.
 	APIGWDatabaseName string `yaml:"apigw_database_name" default:"vc"`
 	// VerifierDatabaseName is the MongoDB database the verifier keeps its
 	// OIDC client registrations in. Deployments sharing one MongoDB server
@@ -767,8 +839,11 @@ type AttributeMapping map[string]AttributeConfig
 // a derivation on the target scope; see the Derivation Primitives catalog
 // (pkg/credential/primitives).
 type AttributeConfig struct {
-	// Claim is the target claim name (supports dot-notation for nesting)
-	Claim string `yaml:"claim" validate:"required" doc_example:"\"identity.given_name\""`
+	// Claim is the claims path pointer of the target claim in the
+	// document the mapping writes: the claims of an auth provider, or the
+	// credential document of an external_api scope. A mapping creates no
+	// array, so the pointer names no array element.
+	Claim claimpath.Pointer `yaml:"claim" validate:"required" doc_example:"[identity, given_name]"`
 
 	// Required indicates if this attribute must be present in the assertion/response
 	Required bool `yaml:"required" default:"false"`
@@ -1072,6 +1147,13 @@ type VerificationPresetScope struct {
 	// Such a credential is omitted from the preset and the reason is
 	// logged, rather than published and quietly altered. Quote the value
 	// as a string if the exact digits are what you mean.
+	//
+	// One restriction on the handles applies for the same kind of reason.
+	// A handle names the claim its result is published under, and a
+	// verified circuit_zk presentation already carries "circuit_id" and
+	// "proof_system", so a handle spelled like one of those would replace
+	// the metadata rather than sit beside it. Both are refused at config
+	// load.
 	Req []openid4vp.ReqItem `yaml:"req,omitempty" validate:"omitempty,dive"`
 
 	// SourceFormat is meta.source_format of a circuit_zk query: the stored
@@ -1097,8 +1179,8 @@ type VerificationPresetScope struct {
 
 // VerificationPresetClaim defines a claim path to request within a credential.
 type VerificationPresetClaim struct {
-	// Path is the claim path segments
-	Path []string `yaml:"path" validate:"required,min=1,dive,required" doc_example:"[\"birthdate\"], [\"address\", \"locality\"]"`
+	// Path is the claims path pointer of the claim.
+	Path claimpath.Pointer `yaml:"path" validate:"required,nonempty_keys" doc_example:"[\"birthdate\"], [\"address\", \"locality\"], [\"nationalities\", null]"`
 }
 
 // VerifierInbound groups inbound credential verification configuration
@@ -1174,6 +1256,11 @@ type Verifier struct {
 	// Revocation configures credential revocation checking at presentation time (ARF 3.0 §6.6.3.7).
 	// When enabled, the Verifier checks Token Status List references in presented credentials.
 	Revocation *RevocationConfig `yaml:"revocation,omitempty"`
+	// EmbeddedPresentation turns on cross-origin access to the standalone
+	// presentation endpoints, so a relying party can drive a presentation
+	// from its own page. Omitted: they answer the verifier's own page and
+	// nothing else, which is what a shared deployment wants.
+	EmbeddedPresentation *EmbeddedPresentationConfig `yaml:"embedded_presentation,omitempty" validate:"omitempty"`
 	// ZkCircuits configures the zk-circuits catalog service used to resolve
 	// "mso_mdoc_zk" (Longfellow ZK/PPID) proof circuits for native
 	// verification. Only consulted by builds with the "zknative" Go build
@@ -1499,12 +1586,28 @@ type TrustPolicyConfig struct {
 // Static clients are configured in YAML and do not require dynamic registration.
 // These clients are checked in addition to dynamically registered clients stored in the database.
 type StaticOIDCClient struct {
-	// ClientID is the unique identifier for the client
+	// ClientID is the unique identifier for the client.
+	// Mutually exclusive with client_id_env, which names an environment
+	// variable to read it from instead.
 	ClientID string `yaml:"client_id" validate:"required"`
+	// ClientIDEnv is the name of an environment variable holding this
+	// client's client_id, for a deployment whose platform hands a process
+	// its configuration that way. The variable is read once at startup,
+	// before the secrets file is applied, so a secrets file keyed by this
+	// client_id still finds it. Unset or empty is refused by name.
+	ClientIDEnv string `yaml:"client_id_env,omitempty" doc_example:"\"VC_RP_EXAMPLE_CLIENT_ID\""`
 	// ClientSecret is the client secret for authentication.
-	// Can be defined in the secrets file under verifier.oidc_op.static_clients
-	// as a map of client_id to client_secret.
+	// Can be defined in the secrets file under
+	// verifier.outbound.oidc_provider.static_clients as a map of
+	// client_id to client_secret.
+	// Mutually exclusive with client_secret_env.
 	ClientSecret string `yaml:"client_secret" validate:"required_unless=TokenEndpointAuthMethod none"`
+	// ClientSecretEnv is the name of an environment variable holding this
+	// client's client_secret. It is read after the secrets file has been
+	// applied, so the environment is the last word on a secret - the most
+	// specific source a deployment can supply is not overridden by a file.
+	// Unset or empty is refused by name.
+	ClientSecretEnv string `yaml:"client_secret_env,omitempty" doc_example:"\"VC_RP_EXAMPLE_CLIENT_SECRET\""`
 	// RedirectURIs is the list of allowed redirect URIs for this client
 	RedirectURIs []string `yaml:"redirect_uris" validate:"required,min=1,dive,redirect_uri"`
 	// AllowedScopes is the list of scopes this client is allowed to request.
@@ -2049,6 +2152,25 @@ type APIAuth struct {
 	// RulesFile is an optional path to a file containing SPOCP rules (one per line)
 	// Rules from this file are loaded in addition to the inline Rules list
 	RulesFile string `yaml:"rules_file,omitempty"`
+}
+
+// AuxiliaryDataSupported returns the credential's auxiliary_data, empty for a
+// credential without it.
+func (m *CredentialMetadata) AuxiliaryDataSupported() openid4vci.AuxiliaryDataSupported {
+	if m == nil || m.AuxiliaryData == nil {
+		return openid4vci.AuxiliaryDataSupported{}
+	}
+	return *m.AuxiliaryData
+}
+
+// Enabled reports whether a caller reaching the admin API has to be
+// anybody in particular.
+//
+// Only the two Bearer modes count. An admin session does not: it is
+// granted anonymously when OIDC is absent, so requiring one would be a
+// check that passes for everyone.
+func (a APIAuth) Enabled() bool {
+	return a.JWKS.Enable || a.OIDC.Enable
 }
 
 // APIAuthJWKS holds the configuration for static JWKS Bearer token authentication
@@ -2944,6 +3066,10 @@ type Cfg struct {
 	Issuer   *Issuer   `yaml:"issuer" validate:"omitempty"`
 	Verifier *Verifier `yaml:"verifier" validate:"omitempty"`
 	Registry *Registry `yaml:"registry" validate:"omitempty"`
+
+	// Deprecations holds one record per claim spelling of an earlier
+	// release that loading upgraded. The service logs each as a warning.
+	Deprecations []legacyclaims.Rewrite `yaml:"-" json:"-"`
 }
 
 // LookupCredentialSources returns full data source information for a credential type
@@ -2959,8 +3085,8 @@ func (c *Cfg) LookupCredentialSources(scope string) ([]CredentialSource, error) 
 // GetOpenID4VPAuth returns the OpenID4VP authentication config for a credential type, or nil if not found.
 // For a datastore scope with auth_provider=openid4vp, returns its AuthScopes as-is.
 // For a presentation scope, synthesises one AuthScopes entry per credential in
-// the scope's from: the wallet must present one of them, disclosing every key
-// of its RequiredClaims.
+// the scope's from: the wallet must present one of them, disclosing every
+// claim of its RequiredClaims.
 func (c *Cfg) GetOpenID4VPAuth(scope string) *OpenID4VPCredentialAuth {
 	if c.APIGW == nil {
 		return nil
@@ -2978,12 +3104,7 @@ func (c *Cfg) GetOpenID4VPAuth(scope string) *OpenID4VPCredentialAuth {
 		}
 		authScopes := make(map[string]AuthScopeEntry, len(cred.From))
 		for presented, accepted := range cred.From {
-			claims := make([]string, 0, len(accepted.RequiredClaims))
-			for k := range accepted.RequiredClaims {
-				claims = append(claims, k)
-			}
-			sort.Strings(claims)
-			authScopes[presented] = AuthScopeEntry{AuthClaims: claims}
+			authScopes[presented] = AuthScopeEntry{AuthClaims: accepted.RequiredClaims.Paths()}
 		}
 		return &OpenID4VPCredentialAuth{AuthScopes: authScopes}
 	}
@@ -3255,7 +3376,7 @@ type CredentialMetadata struct {
 	// Attributes maps claim names to their source fields for credential issuance.
 	// Data sources are rename-only (attribute_mapping); value transformations
 	// belong in the target scope's derivations.
-	Attributes map[string]map[string][]*string `yaml:"attributes" json:"attributes_v2" validate:"omitempty,dive,required"`
+	Attributes map[string]map[string]claimpath.Pointer `yaml:"attributes" json:"attributes_v2" validate:"omitempty,dive,required"`
 
 	// VCTMRaw holds the raw JSON bytes of the VCTM document, passed inline
 	// to the issuer at issuance time and served via /type-metadata/:scope
@@ -3553,7 +3674,7 @@ func vctmRawWithVCT(raw []byte, vct string) ([]byte, bool) {
 }
 
 // GetAttributes returns the derived attributes under a read lock.
-func (c *CredentialMetadata) GetAttributes() map[string]map[string][]*string {
+func (c *CredentialMetadata) GetAttributes() map[string]map[string]claimpath.Pointer {
 	if c == nil {
 		return nil
 	}
@@ -4012,23 +4133,18 @@ func (cfg *IssuerMetadata) Generate(ctx context.Context, publicURL string, crede
 				}
 				sort.Strings(elementIDs)
 				for _, elementID := range elementIDs {
-					ns, el := namespace, elementID
 					meta := elements[elementID]
 					claim := openid4vci.ClaimDescription{
-						Path:      []*string{&ns, &el},
+						Path:      claimpath.Keys(namespace, elementID),
 						Mandatory: meta.Mandatory,
 						SVGID:     meta.SVGID,
 					}
 					if len(meta.Display) > 0 {
 						display := make([]openid4vci.ClaimDisplayProperties, len(meta.Display))
 						for j, d := range meta.Display {
-							label := d.Label
-							if label == "" {
-								label = d.Name
-							}
 							display[j] = openid4vci.ClaimDisplayProperties{
 								Name:   d.Name,
-								Label:  label,
+								Label:  d.LabelOrName(),
 								Locale: d.Locale,
 							}
 						}
@@ -4159,9 +4275,6 @@ func (cfg *IssuerMetadata) Generate(ctx context.Context, publicURL string, crede
 		if len(vctm.Claims) > 0 {
 			credMetadata.Claims = make([]openid4vci.ClaimDescription, len(vctm.Claims))
 			for i, vctmClaim := range vctm.Claims {
-				// vctmClaim.Path may contain nil entries denoting an array-element
-				// wildcard (e.g. ["nationalities", null]); preserve them as-is so
-				// the emitted claims path pointer keeps the same semantics.
 				claim := openid4vci.ClaimDescription{
 					Path:      vctmClaim.Path,
 					Mandatory: vctmClaim.Mandatory,
@@ -4289,6 +4402,16 @@ func (cfg *OAuthServer) GenerateMetadata(ctx context.Context, issuerURL string, 
 	return metadata.WithInteractiveAuthorizationNames(ia.MetadataNames())
 }
 
+// addVCTMClaimNames adds the key each VCTM claim path starts with. A claim
+// without a path, or one that starts with null or an index, names nothing.
+func addVCTMClaimNames(names map[string]bool, vctm *sdjwtvc.VCTM) {
+	for _, claim := range vctm.Claims {
+		if name, ok := claim.Path.FirstKey(); ok {
+			names[name] = true
+		}
+	}
+}
+
 // DeclaredClaimNames returns the top-level claim names this credential type
 // declares, across both VCTM and MDDL. The boolean reports whether any
 // metadata was available to derive them from - an empty set from a loaded
@@ -4313,12 +4436,7 @@ func (c *CredentialMetadata) DeclaredClaimNames() (map[string]bool, bool) {
 
 	if c.VCTM != nil {
 		loaded = true
-		for _, claim := range c.VCTM.Claims {
-			if len(claim.Path) == 0 || claim.Path[0] == nil {
-				continue
-			}
-			names[*claim.Path[0]] = true
-		}
+		addVCTMClaimNames(names, c.VCTM)
 	}
 
 	if c.MDDL != nil {
