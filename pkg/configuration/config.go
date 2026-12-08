@@ -12,6 +12,8 @@ import (
 
 	"github.com/SUNET/vc/pkg/issuance"
 
+	"github.com/SUNET/vc/pkg/claimpath"
+	vctmfilter "github.com/SUNET/vc/pkg/credential"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/logger"
@@ -136,9 +138,11 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		return nil, errors.New("config is a folder")
 	}
 
-	if err := yaml.Unmarshal(configFile, cfg); err != nil {
+	deprecations, err := decodeShared(configPath, configFile, cfg)
+	if err != nil {
 		return nil, err
 	}
+	cfg.Deprecations = deprecations
 
 	if err := refuseRemovedSeedSettings(configFile, &seedConfigProbe{}); err != nil {
 		return nil, err
@@ -165,6 +169,15 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		return nil, err
 	}
 
+	// A static OIDC client may name the environment variables its client_id
+	// and client_secret come from, for a deployment whose platform hands a
+	// process its credentials that way. The two halves resolve on either
+	// side of the secrets file, and the order is load-bearing - see
+	// resolveStaticClientIdentities.
+	if err := resolveStaticClientIdentities(cfg, serviceName); err != nil {
+		return nil, err
+	}
+
 	// If a secret file path is configured, load secrets from that file
 	// and apply secrets to the config (clearing secret fields first).
 	if cfg.Common != nil && cfg.Common.SecretFilePath != "" {
@@ -174,6 +187,10 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		}
 		cfg.ApplySecrets(secrets)
 		log.Info("Secrets loaded from external file", "path", cfg.Common.SecretFilePath)
+	}
+
+	if err := resolveStaticClientSecrets(cfg, serviceName); err != nil {
+		return nil, err
 	}
 
 	// Before anything else looks at the config: a deployment still carrying
@@ -233,12 +250,16 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 				return nil, fmt.Errorf("failed to load VCTM for scope %q: %w", scope, err)
 			}
 		}
-
-		// Needs the schemas, so it runs after the loop above.
-		if err := checkAuxiliaryData(cfg, serviceName); err != nil {
+		if err := recordVCTMSpellings(cfg); err != nil {
 			return nil, err
 		}
-		deriveAuxiliaryDataRequired(cfg)
+
+		// Reads each claim of a data source in its credential's schema.
+		if serviceName == "apigw" {
+			if err := readDataSources(cfg, configPath, configFile); err != nil {
+				return nil, err
+			}
+		}
 
 		// Resolve URL-based VCTs from the APIGW public URL so that issued
 		// credentials reference a dereferenceable VCT and the served VCTM
@@ -265,6 +286,11 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		cfg.APIGW, cfg.Issuer, cfg.Verifier = nil, nil, nil
 	case "apigw":
 		cfg.Issuer, cfg.Verifier, cfg.Registry = nil, nil, nil
+	}
+
+	// Needs the schemas, and reads only the sections this service keeps.
+	if err := checkClaimPaths(cfg, serviceName); err != nil {
+		return nil, err
 	}
 
 	// An auth stanza left behind by a deployment that has since closed
@@ -339,7 +365,68 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		return nil, err
 	}
 
+	if err := checkZkpReqPresetsAskForSomething(cfg); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
+}
+
+// readDataSources decodes apigw.data_sources into cfg with its defaults,
+// and adds the claim spellings of earlier releases it upgraded to
+// cfg.Deprecations. The credential schemas must be loaded.
+func readDataSources(cfg *model.Cfg, file string, src []byte) error {
+	if cfg.APIGW == nil {
+		return nil
+	}
+	dataSources, rewrites, err := decodeDataSources(file, src, cfg)
+	if err != nil {
+		return err
+	}
+	if err := defaults.Set(&dataSources); err != nil {
+		return err
+	}
+	cfg.APIGW.DataSources = dataSources
+	cfg.Deprecations = append(cfg.Deprecations, rewrites...)
+	return nil
+}
+
+// checkClaimPaths checks each claim of the configuration against the shape
+// of its credential, and then the auxiliary_data, which reads the claims.
+func checkClaimPaths(cfg *model.Cfg, serviceName string) error {
+	if err := cfg.CheckClaimPaths(); err != nil {
+		return err
+	}
+	if !servicesRequiringVCTM[serviceName] {
+		return nil
+	}
+	if err := checkFilterable(cfg); err != nil {
+		return err
+	}
+	if err := checkAuxiliaryData(cfg, serviceName); err != nil {
+		return err
+	}
+	deriveAuxiliaryDataRequired(cfg)
+	return nil
+}
+
+// checkFilterable refuses the VCTM of a presentation-sourced scope that
+// credential.FilterAgainstVCTM cannot filter. The filter issues only the
+// claims the VCTM declares from a presented credential.
+func checkFilterable(cfg *model.Cfg) error {
+	if cfg.APIGW == nil {
+		return nil
+	}
+	for _, scope := range slices.Sorted(maps.Keys(cfg.APIGW.DataSources.Presentation.Scopes)) {
+		meta := cfg.GetCredentialMetadata(scope)
+		if meta == nil {
+			continue
+		}
+		if err := vctmfilter.CheckFilterable(meta.GetVCTM()); err != nil {
+			return fmt.Errorf("apigw.data_sources.presentation.scopes.%s: %w", scope, err)
+		}
+	}
+	return nil
 }
 
 // checkCredentialMetadataEntries refuses a common.credential_metadata key
@@ -379,18 +466,82 @@ func checkAuxiliaryData(cfg *model.Cfg, serviceName string) error {
 	if err := checkToWalletEncryption(cfg); err != nil {
 		return err
 	}
-	return checkSourceOpenings(cfg)
+	if err := checkSourceOpenings(cfg); err != nil {
+		return err
+	}
+	return checkUniqueEntriesAgree(cfg)
+}
+
+// checkUniqueEntriesAgree requires the source scopes of a credential scope
+// to set the same unique hash_commitment entries, with the same key. The
+// record then binds a subject whichever source identified them.
+func checkUniqueEntriesAgree(cfg *model.Cfg) error {
+	first := map[string]model.SourceScope{}
+	for _, src := range cfg.APIGW.DataSources.SourceScopes() {
+		other, seen := first[src.Scope]
+		if !seen {
+			first[src.Scope] = src
+			continue
+		}
+		if err := compareUniqueEntries(other, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// compareUniqueEntries refuses a hash_commitment entry that a and b set
+// different unique on.
+func compareUniqueEntries(a, b model.SourceScope) error {
+	inA, inB := uniqueDerivations(a), uniqueDerivations(b)
+	paths := map[string]claimpath.Pointer{}
+	for key, hc := range inA {
+		paths[key] = hc.Path
+	}
+	for key, hc := range inB {
+		paths[key] = hc.Path
+	}
+	for _, key := range slices.Sorted(maps.Keys(paths)) {
+		hcA, hcB := inA[key], inB[key]
+		if hcA != nil && hcB != nil && slices.EqualFunc(hcA.Unique.Key, hcB.Unique.Key, claimpath.Pointer.Equal) {
+			continue
+		}
+		return fmt.Errorf("%s sets %s on hash_commitment %s, and %s sets %s; every source scope of credential scope %q sets the same",
+			a.Where(), uniqueSetting(hcA), paths[key], b.Where(), uniqueSetting(hcB), a.Scope)
+	}
+	return nil
+}
+
+// uniqueDerivations returns the hash_commitment derivations of src that set
+// unique, by the rendering of their paths.
+func uniqueDerivations(src model.SourceScope) map[string]*primitives.HashCommitmentArgs {
+	unique := map[string]*primitives.HashCommitmentArgs{}
+	for _, d := range src.Derivations {
+		if d.HashCommitment != nil && d.HashCommitment.Unique != nil {
+			unique[d.HashCommitment.Path.String()] = d.HashCommitment
+		}
+	}
+	return unique
+}
+
+// uniqueSetting is the unique setting of a derivation from
+// uniqueDerivations, as the config writes it.
+func uniqueSetting(hc *primitives.HashCommitmentArgs) string {
+	if hc == nil {
+		return "no unique"
+	}
+	return fmt.Sprintf("unique.key %v", hc.Unique.Key)
 }
 
 // checkSourceOpenings checks the hash_commitment derivations of each data
-// source scope against its credential's to_wallet entries.
+// source scope against its credential's auxiliary_data entries.
 func checkSourceOpenings(cfg *model.Cfg) error {
 	for _, src := range cfg.APIGW.DataSources.SourceScopes() {
 		meta := cfg.Common.CredentialMetadata[src.Scope]
-		if err := checkHashCommitmentDerivations(src, toWalletPaths(meta)); err != nil {
+		if err := checkHashCommitmentDerivations(src, meta); err != nil {
 			return err
 		}
-		if err := checkOpeningClaims(src, meta); err != nil {
+		if err := checkOpeningClaims(cfg, src, meta); err != nil {
 			return err
 		}
 	}
@@ -406,7 +557,7 @@ func checkToWalletEncryption(cfg *model.Cfg) error {
 		return nil
 	}
 	for _, scope := range slices.Sorted(maps.Keys(cfg.Common.CredentialMetadata)) {
-		if len(toWalletPaths(cfg.Common.CredentialMetadata[scope])) > 0 {
+		if len(cfg.Common.CredentialMetadata[scope].AuxiliaryDataSupported().ToWallet) > 0 {
 			return fmt.Errorf("common.credential_metadata.%s.auxiliary_data.to_wallet: an opening travels only in an encrypted Credential Response, which needs a key under apigw.issuer_metadata.credential_encryption.keys", scope)
 		}
 	}
@@ -432,9 +583,9 @@ func checkAuxiliaryDataList(meta *model.CredentialMetadata, where string, entrie
 		if err := checkHashCommitmentEntry(meta, entry); err != nil {
 			return fmt.Errorf("%s[%d]: %w", where, i, err)
 		}
-		key := claimsPathKey(entry.Path)
+		key := entry.Path.String()
 		if seen[key] {
-			return fmt.Errorf("%s[%d]: a second entry for path %q", where, i, entry.Path)
+			return fmt.Errorf("%s[%d]: a second entry for path %s", where, i, entry.Path)
 		}
 		seen[key] = true
 	}
@@ -449,7 +600,7 @@ func checkHashCommitmentEntry(meta *model.CredentialMetadata, entry openid4vci.A
 		return fmt.Errorf("type %q; this issuer implements %q", entry.Type, openid4vci.AuxiliaryDataTypeHashCommitment)
 	case entry.Alg != openid4vci.HashCommitmentAlgSHA256:
 		return fmt.Errorf("alg %q; this issuer implements %q", entry.Alg, openid4vci.HashCommitmentAlgSHA256)
-	case len(entry.Path) == 0:
+	case entry.Path.IsZero():
 		return errors.New("the path is empty; it names the claim that holds the commitment")
 	case entry.Opening != "" || entry.Commitment != "":
 		return errors.New("metadata carries no opening or commitment")
@@ -472,58 +623,118 @@ func deriveAuxiliaryDataRequired(cfg *model.Cfg) {
 	}
 }
 
-// toWalletPaths returns the to_wallet paths of a credential, by
-// claimsPathKey.
-func toWalletPaths(meta *model.CredentialMetadata) map[string][]string {
-	paths := map[string][]string{}
-	if meta == nil || meta.AuxiliaryData == nil {
-		return paths
-	}
-	for _, entry := range meta.AuxiliaryData.ToWallet {
-		paths[claimsPathKey(entry.Path)] = entry.Path
+// entryPaths returns the paths of auxiliary_data entries, by their
+// rendering.
+func entryPaths(entries []openid4vci.AuxiliaryDataEntry) map[string]claimpath.Pointer {
+	paths := map[string]claimpath.Pointer{}
+	for _, entry := range entries {
+		paths[entry.Path.String()] = entry.Path
 	}
 	return paths
 }
 
-// checkHashCommitmentDerivations requires a source scope to fulfil each
-// to_wallet path with exactly one hash_commitment derivation.
-func checkHashCommitmentDerivations(src model.SourceScope, toWallet map[string][]string) error {
-	fulfilled := map[string]bool{}
+// checkHashCommitmentDerivations checks the hash_commitment derivations of
+// a source scope: each configures an auxiliary_data entry once, and every
+// to_wallet entry has one.
+func checkHashCommitmentDerivations(src model.SourceScope, meta *model.CredentialMetadata) error {
+	supported := meta.AuxiliaryDataSupported()
+	toWallet, toIssuer := entryPaths(supported.ToWallet), entryPaths(supported.ToIssuer)
+	configured := map[string]bool{}
 	for i, d := range src.Derivations {
 		if d.HashCommitment == nil {
 			continue
 		}
-		if err := checkHashCommitmentDerivation(d.HashCommitment, toWallet, fulfilled); err != nil {
+		if err := checkHashCommitmentDerivation(d.HashCommitment, toWallet, toIssuer, configured); err != nil {
 			return fmt.Errorf("%s.derivations[%d].hash_commitment: %w", src.Where(), i, err)
+		}
+		if err := checkUniqueKey(meta, d.HashCommitment); err != nil {
+			return fmt.Errorf("%s.derivations[%d].hash_commitment.unique: %w", src.Where(), i, err)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(toWallet)) {
-		if !fulfilled[key] {
-			return fmt.Errorf("%s: no hash_commitment derivation fulfils to_wallet path %q of common.credential_metadata.%s.auxiliary_data",
+		if !configured[key] {
+			return fmt.Errorf("%s: no hash_commitment derivation fulfils to_wallet path %s of common.credential_metadata.%s.auxiliary_data",
 				src.Where(), toWallet[key], src.Scope)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(toIssuer)) {
+		// A to_issuer entry the wallet does not send is CLEARED, so that
+		// a value left over from an earlier issuance is not published as
+		// though the wallet had just sent it - and clearing means
+		// removing a member of an object. A path ending in an array
+		// index names an element instead, which cannot be removed
+		// without renumbering everything after it, so the clear fails
+		// and takes the issuance down with it. Refused here, where an
+		// operator can still change it, rather than at the first
+		// issuance that omits the entry.
+		if _, named := toIssuer[key].Name(); !named {
+			return fmt.Errorf("%s: to_issuer path %s of common.credential_metadata.%s.auxiliary_data ends in an array index; an entry the wallet omits is cleared by removing a member of an object, and an array element cannot be removed without renumbering the rest",
+				src.Where(), toIssuer[key], src.Scope)
 		}
 	}
 	return nil
 }
 
-func checkHashCommitmentDerivation(hc *primitives.HashCommitmentArgs, toWallet map[string][]string, fulfilled map[string]bool) error {
-	key := claimsPathKey(hc.Path)
-	if _, ok := toWallet[key]; !ok {
-		return fmt.Errorf("path %q is no to_wallet entry of the credential's auxiliary_data", hc.Path)
+// checkHashCommitmentDerivation accepts an opening for a to_wallet entry.
+// The wallet holds the opening of a to_issuer entry.
+func checkHashCommitmentDerivation(hc *primitives.HashCommitmentArgs, toWallet, toIssuer map[string]claimpath.Pointer, configured map[string]bool) error {
+	key := hc.Path.String()
+	if configured[key] {
+		return fmt.Errorf("path %s is configured twice", hc.Path)
 	}
-	if fulfilled[key] {
-		return fmt.Errorf("path %q is fulfilled twice", hc.Path)
-	}
-	fulfilled[key] = true
-	if err := hc.Opening.Validate(); err != nil {
-		return fmt.Errorf("opening: %w", err)
+	configured[key] = true
+	_, isToWallet := toWallet[key]
+	_, isToIssuer := toIssuer[key]
+	switch {
+	case isToWallet && hc.Opening == nil:
+		return fmt.Errorf("path %s is a to_wallet entry, which takes an opening", hc.Path)
+	case isToWallet:
+		if err := hc.Opening.Validate(); err != nil {
+			return fmt.Errorf("opening: %w", err)
+		}
+	case !isToIssuer:
+		return fmt.Errorf("path %s is no auxiliary_data entry of the credential", hc.Path)
+	case hc.Opening != nil:
+		return fmt.Errorf("path %s is a to_issuer entry, whose opening the wallet holds", hc.Path)
 	}
 	return nil
 }
 
-// claimsPathKey is a map key for a claims path pointer.
-func claimsPathKey(path []string) string {
-	return strings.Join(path, "\x00")
+// checkUniqueKey accepts key parts that are claims of the credential's type
+// metadata. It refuses a part that holds the entry, which every commitment
+// changes, an optional to_issuer entry, which a wallet may leave out, and an
+// SD-JWT claim the builder writes after the commitments are accepted.
+func checkUniqueKey(meta *model.CredentialMetadata, hc *primitives.HashCommitmentArgs) error {
+	if hc.Unique == nil {
+		return nil
+	}
+	toIssuer := entryPaths(meta.AuxiliaryDataSupported().ToIssuer)
+	for _, part := range hc.Unique.Key {
+		_, isToIssuer := toIssuer[part.String()]
+		switch {
+		case !part.SelectsOne():
+			// A key part names ONE claim whose value the record key is
+			// taken from, and issuance reads it with Shape.Get, whose
+			// LocateOne refuses a pointer that selects more than one.
+			// A null component passes every check below - the type
+			// metadata may well declare the claim - so without this the
+			// configuration starts and every issuance carrying the
+			// commitment fails instead.
+			return fmt.Errorf("key part %s selects more than one claim; a key part names the one claim its value is taken from", part)
+		case hc.Path.HasPrefix(part):
+			return fmt.Errorf("key part %s holds the entry %s, which every commitment changes", part, hc.Path)
+		case !claimDeclared(meta, part):
+			return fmt.Errorf("the type metadata declares no claim at key part %s", part)
+		case isToIssuer && !claimMandatory(meta, part):
+			return fmt.Errorf("key part %s is an optional to_issuer entry, which a wallet may leave out", part)
+		}
+		if meta.Format != openid4vp.FormatMsoMdoc {
+			if err := checkSDJWTClaimName(part); err != nil {
+				return fmt.Errorf("key part: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // checkRandomDerivations refuses the random primitive on a presentation
@@ -617,11 +828,35 @@ func checkNymAuthVerifier(cfg *model.Cfg) error {
 		return err
 	}
 	if !cfg.Verifier.NymAuth.Enable {
+		// The envelope check below is deliberately NOT reached here.
+		// A verifier is also the tool wallets are tested with, and the
+		// envelope form exists so an operator can send a shape this
+		// build does not model. With nym_auth off nothing comes back
+		// to be bound to the offer, so the escape hatch costs nothing.
 		return nil
+	}
+
+	if err := refuseUnbindableZkpReqOffer(cfg.Verifier.PreferredVPFormats); err != nil {
+		return err
 	}
 
 	if err := nymauth.CheckVerifierID(cfg.Verifier.NymAuth.VerifierID); err != nil {
 		return fmt.Errorf("verifier.nym_auth.verifier_id: %w", err)
+	}
+	if cfg.Verifier.Trust.PDPURL == "" {
+		// nym_auth takes the issuer key from the holder's own
+		// certificate chain, so the PDP is the only thing that says
+		// the key belongs to a real issuer. With no PDP the evaluator
+		// is AllowAllEvaluator, which answers Trusted=true to
+		// everything - and a holder can then self-sign, choose its own
+		// issuer key, and so choose its own pseudonym.
+		//
+		// Allow-all is legitimate for formats where the holder cannot
+		// supply the key it is measured against. Here it removes the
+		// only check there is, so a deployment that configures it is
+		// refused rather than started.
+		return fmt.Errorf("verifier.nym_auth is enabled but verifier.trust.pdp_url is empty, so every issuer would be trusted; " +
+			"nym_auth takes the issuer key from the holder's own certificate chain and cannot be used without a PDP")
 	}
 	if len(cfg.Verifier.NymAuth.Circuits.Allow) == 0 {
 		// Enabled with nothing allowed verifies nothing. Refused
@@ -1194,6 +1429,54 @@ func checkAuthScopes(cfg *model.Cfg) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("apigw.data_sources: %s name no scope in common.credential_metadata, so no credential can be requested for them", strings.Join(problems, ", "))
 	}
+	for _, scope := range slices.Sorted(maps.Keys(cfg.APIGW.DataSources.Datastore.Scopes)) {
+		credential := cfg.APIGW.DataSources.Datastore.Scopes[scope]
+		if credential.AuthProvider != model.AuthProviderOpenID4VP {
+			continue
+		}
+		if err := checkAuthScopeClaims(cfg, "apigw.data_sources.datastore.scopes."+scope, credential.AuthScopes); err != nil {
+			return err
+		}
+	}
+	for _, scope := range slices.Sorted(maps.Keys(cfg.APIGW.DataSources.ExternalAPI.Scopes)) {
+		credential := cfg.APIGW.DataSources.ExternalAPI.Scopes[scope]
+		if credential.AuthProvider != model.AuthProviderOpenID4VP {
+			continue
+		}
+		if err := checkAuthScopeClaims(cfg, "apigw.data_sources.external_api.scopes."+scope, credential.AuthScopes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkAuthScopeClaims runs checkPresentedClaims on each auth scope of the
+// scope at where.
+func checkAuthScopeClaims(cfg *model.Cfg, where string, authScopes map[string]model.AuthScopeEntry) error {
+	for _, authScope := range slices.Sorted(maps.Keys(authScopes)) {
+		if err := checkPresentedClaims(where+".auth_scopes."+authScope, cfg.GetFormatForScope(authScope), authScopes[authScope]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPresentedClaims refuses a claim of the presented credential that a
+// presentation of format holds at no location, such as an mdoc claim other
+// than [namespace, element]: it is never present, so its auth scope would
+// refuse every presentation.
+func checkPresentedClaims(where, format string, entry model.AuthScopeEntry) error {
+	shape := openid4vp.PresentedShape(format)
+	for i, claim := range entry.AuthClaims {
+		if _, err := shape.Locate(claim); err != nil {
+			return fmt.Errorf("%s.auth_claims[%d]: %w", where, i, err)
+		}
+	}
+	for i, claim := range entry.DocumentClaims {
+		if _, err := shape.Locate(claim.From); err != nil {
+			return fmt.Errorf("%s.document_claims[%d].from: %w", where, i, err)
+		}
+	}
 	return nil
 }
 
@@ -1491,7 +1774,7 @@ func checkPreAuthOfferExposure(cfg *model.Cfg, serviceName string) error {
 	}
 	named := strings.Join(flagged, ", ")
 
-	if !apiAuthenticationConfigured(cfg.APIGW.APIServer.APIAuth) {
+	if !cfg.APIGW.APIServer.APIAuth.Enabled() {
 		return fmt.Errorf(
 			"apigw.data_sources.datastore.scopes sets allow_preauth_offer on login-gated %s "+
 				"but apigw.api_server.api_auth configures neither jwks nor oidc: the flag lets "+
@@ -1575,7 +1858,7 @@ func checkInteractiveAuthorization(cfg *model.Cfg, serviceName string) error {
 	// is absent. There is no authenticated principal to require, so the
 	// only honest check is on the configuration that left none.
 	if model.BoolVal(ia.Enable, false) {
-		if !apiAuthenticationConfigured(cfg.APIGW.APIServer.APIAuth) {
+		if !cfg.APIGW.APIServer.APIAuth.Enabled() {
 			return errors.New(
 				"apigw.delivery.interactive_authorization.enable is true but apigw.api_server.api_auth " +
 					"configures neither jwks nor oidc: enabling it exposes /api/v1/issuance/prepare, " +
@@ -1637,6 +1920,67 @@ func refuseLegacyZkpReqKeys(formats *openid4vp.VPFormatsSupported) error {
 		if _, legacy := formats.ZkpReq.Extra[old]; legacy {
 			return fmt.Errorf("verifier.preferred_vp_formats.zkp_req.%s is the pre-v0.4 name; rename it to %s",
 				old, replacement)
+		}
+	}
+	return nil
+}
+
+// refuseUnbindableZkpReqOffer stops a verifier whose offered circuits
+// are in a shape it cannot read back.
+//
+// The envelope form - {"fn_id": ..., "input": base64(json)} - is carried
+// through to the wallet unchanged, by design: the verifier is the tool
+// wallets are tested with, and an operator must be able to send a shape
+// this build does not model. But the response side builds its allowlist
+// from system_id_values alone, so an offer that names its circuits only
+// inside that base64 blob reaches the wallet complete and then refuses
+// every presentation it produces, as naming a system the request never
+// offered.
+//
+// The same for an offer made only of proof_system_values: the response
+// side intersects the two lists, so a proof-system filter with no
+// system_id_values beside it permits nothing at all.
+//
+// Startup rather than first presentation, for the reason
+// refuseLegacyZkpReqKeys gives: refused at the response it reads as a
+// wallet problem, and the wallet is the one thing that was right.
+//
+// Parsing the envelope instead was the alternative and is deliberately
+// not done. Its contents are not modelled - the one example in the tree
+// spells its members the pre-v0.4 way - and teaching the builder to read
+// what it was built to pass through unexamined would make a serialiser
+// into a validator.
+func refuseUnbindableZkpReqOffer(formats *openid4vp.VPFormatsSupported) error {
+	if formats == nil || formats.ZkpReq == nil {
+		return nil
+	}
+	if formats.ZkpReq.SystemIDValues != nil {
+		// Present, possibly empty. An explicitly empty list is a
+		// filter that matches nothing, which is a thing an operator
+		// may legitimately mean.
+		return nil
+	}
+	if formats.ZkpReq.ProofSystemValues != nil {
+		// A proof-system filter with nothing to filter. The response
+		// side intersects the two lists, so an offer made only of
+		// proof_system_values intersects an empty system_id_values and
+		// permits nothing - including the Longfellow circuit the
+		// operator just named.
+		return errors.New(
+			"verifier.preferred_vp_formats.zkp_req names proof_system_values with no system_id_values, " +
+				"and verifier.nym_auth.enable is true: the response side builds its allowlist from " +
+				"system_id_values, so the offer would reach the wallet complete and every presentation it " +
+				"returns would be refused as naming a system the request never offered. " +
+				"List the circuits in system_id_values beside the proof systems")
+	}
+	for _, member := range []string{"fn_id", "input"} {
+		if _, envelope := formats.ZkpReq.Extra[member]; envelope {
+			return fmt.Errorf(
+				"verifier.preferred_vp_formats.zkp_req names its circuits only through the %q envelope member, "+
+					"and verifier.nym_auth.enable is true: the request would go to the wallet complete, and every "+
+					"presentation it returns would then be refused as naming a system the request never offered. "+
+					"List them in system_id_values, or turn verifier.nym_auth.enable off to send the envelope as a test shape",
+				member)
 		}
 	}
 	return nil
