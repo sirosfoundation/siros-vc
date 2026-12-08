@@ -751,8 +751,15 @@ func doConsentFlow(t *testing.T, authorizeEndpoint, requestURI, clientID string,
 	callbackResp.Body.Close()
 	require.Equal(t, 302, callbackResp.StatusCode)
 
-	lookupURL := rewritePublicToInternal(apigwURL + "/user/lookup")
-	resp, err = noRedirectClient.Get(lookupURL)
+	// /user/lookup acts on the session cookie this client is carrying, so
+	// the gateway serves it only for a request from its own page. A
+	// browser says which that is in Sec-Fetch-Site, and this client has
+	// to say it too - it talks to an internal host, so no Origin or
+	// Referer it could send would match the gateway's public URL.
+	lookupReq, lookupErr := http.NewRequest(http.MethodGet, rewritePublicToInternal(apigwURL+"/user/lookup"), nil)
+	require.NoError(t, lookupErr)
+	lookupReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err = noRedirectClient.Do(lookupReq)
 	require.NoError(t, err)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()

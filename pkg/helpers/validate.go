@@ -15,9 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/credential/primitives"
 	"github.com/SUNET/vc/pkg/logger"
 	"github.com/SUNET/vc/pkg/model"
+	"github.com/SUNET/vc/pkg/nymauth"
 	"github.com/SUNET/vc/pkg/openid4vci"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/sqlstore"
@@ -36,6 +38,9 @@ var spocpDimensionPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 // NewValidator creates a new validator
 func NewValidator() (*validator.Validate, error) {
 	validate := validator.New(validator.WithRequiredStructEnabled())
+	if err := claimpath.RegisterValidation(validate); err != nil {
+		return nil, err
+	}
 
 	validate.RegisterTagNameFunc(func(fld reflect.StructField) string {
 		// Prefer yaml tag (used by config structs), fall back to json tag
@@ -465,8 +470,7 @@ func NewValidator() (*validator.Validate, error) {
 			sl.ReportError(cfg.JWKS.Enable, "JWKS", "JWKS", "api_auth_jwks_oidc_exclusive", "")
 		}
 		// Rules require an auth mode
-		hasAuth := cfg.JWKS.Enable || cfg.OIDC.Enable
-		if !hasAuth {
+		if !cfg.Enabled() {
 			if len(cfg.Rules) > 0 {
 				sl.ReportError(cfg.Rules, "Rules", "Rules", "api_auth_rules_require_auth", "")
 			}
@@ -486,6 +490,23 @@ func NewValidator() (*validator.Validate, error) {
 			sl.ReportError(cfg.JWKSURL, "JWKSURL", "JWKSURL", "jwks_source_required", "")
 		}
 	}, model.APIAuthJWKS{})
+
+	// Register struct-level validation for EmbeddedPresentationConfig: an
+	// empty allowed_origins list is not a list.
+	//
+	// required_if is satisfied by a non-nil slice, so `allowed_origins: []`
+	// written out in full passed validation while an omitted
+	// allowed_origins did not - the same configuration, opening the same
+	// nothing, answered two different ways. VerifierCORS refuses both at
+	// startup (internal/verifier/middleware/embedded_presentation.go), so
+	// it was configuration validation alone that disagreed; it now says the
+	// same thing.
+	validate.RegisterStructValidation(func(sl validator.StructLevel) {
+		cfg := sl.Current().Interface().(model.EmbeddedPresentationConfig)
+		if cfg.Enable && len(cfg.AllowedOrigins) == 0 {
+			sl.ReportError(cfg.AllowedOrigins, "AllowedOrigins", "AllowedOrigins", "embedded_presentation_allowed_origins_required", "")
+		}
+	}, model.EmbeddedPresentationConfig{})
 
 	// Register struct-level validation for VerificationPresetScope: a
 	// "mso_mdoc_zk" format override has no meaning without a zk_system_type.
@@ -510,6 +531,19 @@ func NewValidator() (*validator.Validate, error) {
 		// value is not judged - see VerificationPresetScope.SourceFormat.
 		if scope.SourceFormat != "" && !openid4vp.IsZkpReqFormat(scope.Format) {
 			sl.ReportError(scope.Format, "Format", "Format", "source_format_requires_circuit_zk_format", scope.Format)
+		}
+		// A req handle names the claim its result is published under, and
+		// a verified circuit_zk presentation already carries circuit_id and
+		// proof_system. A handle spelled like one of those overwrote the
+		// metadata instead of sitting beside it, so the credential said its
+		// proof system was a pseudonym, or its circuit was `true`. What the
+		// req MEANS is deliberately not judged here - this is not a
+		// judgement about the request but a collision with what this
+		// verifier publishes about every one of them.
+		for _, item := range scope.Req {
+			if nymauth.ReservedClaim(item.Return) {
+				sl.ReportError(scope.Req, "Req", "Req", "req_return_is_a_reserved_claim", item.Return)
+			}
 		}
 	}, model.VerificationPresetScope{})
 
@@ -644,21 +678,7 @@ func NewValidator() (*validator.Validate, error) {
 					if len(entry.AuthClaims) == 0 {
 						sl.ReportError(entry.AuthClaims, "AuthClaims", "AuthClaims", "auth_claims_required_for_auth_scope", name)
 					}
-					for claim, attr := range entry.IdentityAttributes {
-						if !slices.Contains(entry.AuthClaims, claim) {
-							sl.ReportError(entry.IdentityAttributes, "IdentityAttributes", "IdentityAttributes", "identity_attribute_not_an_auth_claim", name+"."+claim)
-						}
-						switch attr {
-						case "given_name", "family_name", "birth_date", "authentic_source_person_id":
-						default:
-							sl.ReportError(entry.IdentityAttributes, "IdentityAttributes", "IdentityAttributes", "identity_attribute_unknown", name+"."+claim)
-						}
-					}
-					for src, dst := range entry.DocumentClaims {
-						if dst == "" || strings.Contains(dst, ".") {
-							sl.ReportError(entry.DocumentClaims, "DocumentClaims", "DocumentClaims", "document_claim_target_must_be_top_level", name+"."+src)
-						}
-					}
+					validateIdentityAttributes(sl, name, entry)
 				}
 				if len(cred.AuthClaims) > 0 {
 					sl.ReportError(cred.AuthClaims, "AuthClaims", "AuthClaims", "auth_claims_not_allowed_for_openid4vp", scope)
@@ -843,6 +863,22 @@ func reportOIDCOnlyScopeFields(sl validator.StructLevel, authProvider string, pa
 	}
 	if policy != nil {
 		sl.ReportError(policy, "IssuancePolicy", "IssuancePolicy", "oidc_only_scope_field", authProvider)
+	}
+}
+
+// validateIdentityAttributes requires each identity attribute rename to
+// name an auth claim and a known identity-mapping attribute.
+func validateIdentityAttributes(sl validator.StructLevel, authScope string, entry model.AuthScopeEntry) {
+	for i, rename := range entry.IdentityAttributes {
+		where := fmt.Sprintf("%s.identity_attributes[%d]", authScope, i)
+		if !slices.ContainsFunc(entry.AuthClaims, rename.Path.Equal) {
+			sl.ReportError(entry.IdentityAttributes, "IdentityAttributes", "IdentityAttributes", "identity_attribute_not_an_auth_claim", where)
+		}
+		switch rename.Attribute {
+		case "given_name", "family_name", "birth_date", "authentic_source_person_id":
+		default:
+			sl.ReportError(entry.IdentityAttributes, "IdentityAttributes", "IdentityAttributes", "identity_attribute_unknown", where)
+		}
 	}
 }
 

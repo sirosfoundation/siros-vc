@@ -1,0 +1,22 @@
+# Generate Software Bill of Materials (SBOM) on push to main and release.
+# Calls the org-wide reusable SBOM workflow from sirosfoundation/.github.
+#
+name: SBOM
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sbom:
+    uses: sirosfoundation/.github/.github/workflows/sbom.yml@main
+    permissions:
+      contents: write # attach the SBOM to a release
+      packages: read
+      id-token: write # Cosign keyless signing
+      security-events: write # the reusable workflow uploads SARIF

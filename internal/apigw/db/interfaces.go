@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/model"
 )
 
@@ -79,10 +82,101 @@ type DynamicRegistrationStore interface {
 	PruneExpiredRegistrations(ctx context.Context, keepClientID string, now time.Time) error
 }
 
+// UniqueCommitmentStore holds one commitment per key value for each unique
+// hash_commitment entry of Credential Auxiliary Data (section 6.4, step 5).
+// The database arbitrates between replicas: the first commitment stored for a
+// key is the one every replica reads back.
+type UniqueCommitmentStore interface {
+	// Reserve stores each commitment for its key when the key holds none, and
+	// returns the reservation that holds them until it is kept or released.
+	// It returns a *UniqueCommitmentConflict when a key holds another
+	// commitment. On an error it removes the commitments this call stored,
+	// and leaves those that other calls stored; when that removal fails, the
+	// error returned is the removal's. A reservation neither kept nor
+	// released, as a crash leaves it, gives way to the next Reserve of its
+	// keys after a lease.
+	Reserve(ctx context.Context, commitments []UniqueCommitment, at time.Time) (UniqueCommitmentReservation, error)
+	// Find returns the record key holds, or ErrNoDocuments.
+	Find(ctx context.Context, key UniqueCommitmentKey) (UniqueCommitmentRecord, error)
+	// Reset records the operator approval and removes the commitment key
+	// holds. ErrNoDocuments when key holds none, or when a concurrent reset
+	// removed it first; ErrResetEvidenceUsed when the approval's evidence
+	// reference already reset another commitment.
+	Reset(ctx context.Context, key UniqueCommitmentKey, approval UniqueCommitmentReset) error
+}
+
+// UniqueCommitmentReservation holds the commitments of a Reserve.
+type UniqueCommitmentReservation interface {
+	// Keep makes the commitments stay until a reset. It returns a
+	// *UniqueCommitmentConflict when a key holds another commitment by then.
+	// On an error it releases the reservation, as Release does.
+	Keep(ctx context.Context) error
+	// Release removes the commitments that only this reservation holds.
+	Release(ctx context.Context) error
+}
+
+// UniqueCommitmentKey names the commitment of one key value for one entry.
+type UniqueCommitmentKey struct {
+	Scope string
+	// Path is the claims path pointer of the entry.
+	Path claimpath.Pointer
+	// KeyHash is the hash of the key values.
+	KeyHash []byte
+}
+
+// UniqueCommitment is a commitment for the key value it is unique to.
+type UniqueCommitment struct {
+	Key        UniqueCommitmentKey
+	Commitment []byte
+}
+
+// UniqueCommitmentConflict refuses a Reserve or a Keep: the key of the
+// commitments' element Index holds another commitment.
+type UniqueCommitmentConflict struct {
+	Index int
+}
+
+func (e *UniqueCommitmentConflict) Error() string {
+	return fmt.Sprintf("the key of commitment %d holds another commitment", e.Index)
+}
+
+// UniqueCommitmentRecord is what the store holds for a key.
+type UniqueCommitmentRecord struct {
+	// AcceptedAt is when the commitment was recorded.
+	AcceptedAt time.Time
+	// Token names THIS record, opaquely. A reset is approved for the
+	// record an operator looked at, and carrying the token from that
+	// lookup into the reset is what says so: between the two, another
+	// reset can remove the record and an issuance put a new one in its
+	// place, and a reset that named only the key deleted the new one and
+	// reported success.
+	Token string
+}
+
+// UniqueCommitmentReset is the operator approval behind a reset.
+type UniqueCommitmentReset struct {
+	ApprovedBy  string
+	EvidenceRef string
+	At          time.Time
+	// RecordToken is the token the operator's lookup returned for the
+	// record this approval is for. A reset whose key holds a different
+	// record is refused with ErrResetRecordReplaced.
+	RecordToken string
+}
+
+// ErrResetEvidenceUsed is returned when an evidence reference already reset
+// an earlier commitment of the same key.
+var ErrResetEvidenceUsed = errors.New("this reference already reset an earlier commitment")
+
+// ErrResetRecordReplaced is returned when the key no longer holds the
+// record the approval was given for.
+var ErrResetRecordReplaced = errors.New("the key holds a different record than the one this reset was approved for; look it up again")
+
 // Ensure concrete types implement the interfaces
 var (
 	_ CredentialOfferStore     = (*CredentialOfferColl)(nil)
 	_ DatastoreStore           = (*DatastoreColl)(nil)
 	_ IdentityMappingStore     = (*IdentityMappingsColl)(nil)
 	_ DynamicRegistrationStore = (*DynamicRegistrationColl)(nil)
+	_ UniqueCommitmentStore    = (*UniqueCommitments)(nil)
 )

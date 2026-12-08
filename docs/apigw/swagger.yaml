@@ -410,6 +410,14 @@ components:
             a holder cannot swap it for another person's.
           maxLength: 256
           type: string
+        external_api:
+          $ref: '#/components/schemas/cache.ExternalAPIParams'
+          description: |-
+            ExternalAPI names the offering to issue for, with one block per remote
+            type. Required for an external_api scope: exactly one block, matching the
+            type of the remote the scope is served from, with its offering id set.
+            Refused for any other scope.
+            Kept on the server with the issuance and never put in the offer.
         identity_match:
           $ref: '#/components/schemas/openid4vci.IdentityMatch'
           description: |-
@@ -487,6 +495,37 @@ components:
         token_status_list_section:
           description: Token Status List section
           type: integer
+      type: object
+    cache.EduAPIParams:
+      properties:
+        education_offering_id:
+          description: |-
+            EducationOfferingID is the sourcedId of the education offering to issue
+            for, matched whatever the enrollment's status.
+          maxLength: 256
+          type: string
+      required:
+      - education_offering_id
+      type: object
+    cache.ExternalAPIParams:
+      properties:
+        eduapi:
+          $ref: '#/components/schemas/cache.EduAPIParams'
+        oeapi:
+          $ref: '#/components/schemas/cache.OEAPIParams'
+      type: object
+    cache.OEAPIParams:
+      properties:
+        course_offering_id:
+          description: CourseOfferingID is the courseOfferingId of the course offering
+            to issue for.
+          maxLength: 256
+          type: string
+        programme_offering_id:
+          description: ProgrammeOfferingID is the programmeOfferingId of the programme
+            offering to issue for.
+          maxLength: 256
+          type: string
       type: object
     helpers.Error:
       properties:
@@ -968,7 +1007,7 @@ components:
       required:
       - type
       type: object
-    openid4vci.ClaimTest:
+    openid4vci.ClaimMatch:
       properties:
         equals:
           description: |-
@@ -983,6 +1022,14 @@ components:
             documentation on IdentityMatch for why that is usually the better
             rule anyway.
           type: string
+        path:
+          description: Path is the claim.
+          items:
+            oneOf:
+            - type: string
+            - type: integer
+          type: array
+          uniqueItems: false
       type: object
     openid4vci.CredentialOfferResult:
       properties:
@@ -1212,17 +1259,16 @@ components:
     openid4vci.IdentityMatch:
       properties:
         claims:
-          additionalProperties:
-            $ref: '#/components/schemas/openid4vci.ClaimTest'
           description: |-
-            Claims maps a claim path on the presented credential to the test it
-            must pass.
-
-            The path is interpreted the way the presented credential's format
-            interprets it - nested for SD-JWT VC, one literal namespace-
-            qualified key for mdoc - so a caller writes the same path it would
-            write anywhere else in this API.
-          type: object
+            Claims lists the claims of the presented credential, each with the
+            test it must pass. A path is a claims path pointer (OpenID4VP 1.0
+            section 7) into the presented credential: [namespace, element] for
+            an mdoc.
+          items:
+            $ref: '#/components/schemas/openid4vci.ClaimMatch'
+          minItems: 1
+          type: array
+          uniqueItems: false
       required:
       - claims
       type: object
