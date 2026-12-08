@@ -32,7 +32,7 @@ func (c *Client) buildPresentationDocument(scope string, pScope model.Presentati
 	// claim that the presented credential already carries (and that no
 	// derivation rewrites) still lands in the issued document. The VCTM
 	// filter below drops anything the target credential does not declare.
-	verified := storedClaims(authCtx.VerifiedClaims)
+	verified := authCtx.VerifiedClaims
 	doc := credential.CloneNestedClaims(verified)
 
 	shapes, err := c.cfg.DerivationShapes(model.SourceScope{Source: model.DataSourcePresentation, Scope: scope, Presented: authCtx.PresentedScope})

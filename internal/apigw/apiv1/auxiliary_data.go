@@ -43,7 +43,7 @@ func (c *Client) sourceDerivations(scope string, authContext *cache.Authorizatio
 	if src.Source == model.DataSourcePresentation {
 		src.Presented = authContext.PresentedScope
 		out.derivations = c.cfg.APIGW.DataSources.Presentation.Scopes[scope].From[src.Presented].Derivations
-		out.claims = storedClaims(authContext.VerifiedClaims)
+		out.claims = authContext.VerifiedClaims
 	} else {
 		out.derivations = c.cfg.APIGW.DataSources.DerivationsForSource(scope, src.Source)
 	}
@@ -65,14 +65,6 @@ func openingSourceClaims(authContext *cache.AuthorizationContext, document *mode
 		return document.OpeningClaims
 	}
 	return document.DocumentData
-}
-
-// storedClaims is claims as plain maps and slices: a Mongo-backed store
-// returns nested objects as bson.D, which a claims path pointer cannot
-// walk.
-func storedClaims(claims map[string]any) map[string]any {
-	normalised, _ := normalizeBSONValue(claims).(map[string]any)
-	return normalised
 }
 
 // appliedAuxiliaryData is what scope's auxiliary_data makes of an
