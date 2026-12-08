@@ -74,31 +74,54 @@ type AuthorizeResponse struct {
 	LogoURL          string       `json:"logo_url"`
 }
 
-// Authorize handles the OIDC authorization request
+// Authorize handles the OIDC authorization request.
+//
+// The endpoint serves the verifier's own authorization page by default, and
+// this response as JSON to a caller that sends Accept: application/json -
+// which is how a relying party renders the presentation request on a page
+// of its own instead. Every field needed for that is here: the request URI
+// to encode as a QR code, the same-device link, and where to poll.
+//
+//	@Summary		Authorize
+//	@ID				oidc-authorize
+//	@Description	OIDC authorization request. Returns the verifier's authorization page, or this response as JSON when the client sends `Accept: application/json`.
+//	@Tags			verifier
+//	@Produce		json
+//	@Success		200						{object}	AuthorizeResponse	"Returned when the request prefers application/json. A browser, which does not, receives the authorization page as text/html instead."
+//	@Param			response_type			query		string				true	"OAuth 2.0 response type; `code`"
+//	@Param			client_id				query		string				true	"The relying party's registered client id"
+//	@Param			redirect_uri			query		string				true	"Must match one registered for the client"
+//	@Param			scope					query		string				true	"Requested scopes"
+//	@Param			state					query		string				false	"Returned unchanged on the callback"
+//	@Param			nonce					query		string				false	"Bound into the issued ID token"
+//	@Param			code_challenge			query		string				false	"PKCE challenge, base64url(SHA-256(code_verifier)). Required by default, and always for a public client"
+//	@Param			code_challenge_method	query		string				false	"`S256`, the only method accepted"
+//	@Param			Accept					header		string				false	"`application/json` for the embeddable response"
+//	@Router			/authorize [get]
 func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*AuthorizeResponse, error) {
 	ctx, span := c.tracer.Start(ctx, "apiv1:authorize")
 	defer span.End()
 
 	if c.cfg.Verifier.Outbound.OIDCProvider == nil {
 		c.log.Error(nil, "OIDC Provider not configured")
-		return nil, ErrServerError
+		return nil, fmt.Errorf("%w: %w", ErrServerError, ErrUntrustedRedirect)
 	}
 
 	// Validate client (includes static clients from config)
 	client, isStaticClient, err := c.getClientByID(ctx, req.ClientID)
 	if err != nil {
 		c.log.Error(err, "Failed to get client")
-		return nil, ErrServerError
+		return nil, fmt.Errorf("%w: %w", ErrServerError, ErrUntrustedRedirect)
 	}
 	if client == nil {
 		c.log.Info("Client not found", "client_id", req.ClientID)
-		return nil, ErrInvalidClient
+		return nil, fmt.Errorf("%w: %w", ErrInvalidClient, ErrUntrustedRedirect)
 	}
 
 	// Validate redirect URI
 	if !c.matchRedirectURI(client.RedirectURIs, req.RedirectURI) {
 		c.log.Info("Invalid redirect URI", "redirect_uri", req.RedirectURI, "allowed_redirect_uris", client.RedirectURIs, "client_id", req.ClientID)
-		return nil, ErrInvalidRequest
+		return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrUntrustedRedirect)
 	}
 
 	// Validate response type
@@ -175,6 +198,11 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// VerificationDirectPost needs this to find a scope's response. Empty
 		// for a query built from credential_metadata, where the two agree.
 		ScopeQueryIDs: c.ScopeQueryIDs(ctx, dcqlQuery, requestedScopes),
+		// What this session's request object will offer, pinned at the
+		// start so the response is checked against it and not against a
+		// later config - see circuitZkRequestFor.
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
 	}
 
 	// Save session
@@ -728,8 +756,8 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 
 	vpResponse := openid4vp.VPResponse{}
 	if err := json.Unmarshal(decrypted, &vpResponse); err != nil {
-		c.log.Error(err, "failed to parse the decrypted direct_post response")
-		return "", "", fmt.Errorf("failed to parse the decrypted response: %w", err)
+		c.log.Warn("the decrypted direct_post response could not be parsed", "error", err.Error())
+		return "", "", vpResponseParseError(err)
 	}
 
 	if vpResponse.State == "" {
@@ -752,6 +780,13 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 		return "", "", errors.New("the encrypted response names a different session than the key it was encrypted to")
 	}
 
+	// Before counting, because the count cannot see what it does not
+	// hold. See refuseUnusableOIDCPresentations.
+	if err := refuseUnusableOIDCPresentations(vpResponse); err != nil {
+		c.log.Error(err, "encrypted direct_post carried a presentation this flow cannot use", "state", vpResponse.State)
+		return "", "", err
+	}
+
 	// This flow maps one credential to the OIDC claims it issues, so several
 	// would leave nothing to choose between them. Refuse rather than pick.
 	tokens := make([]string, 0, len(vpResponse.VPToken))
@@ -764,6 +799,38 @@ func (c *Client) resolveDirectPost(ctx context.Context, req *DirectPostRequest) 
 	}
 
 	return vpResponse.State, tokens[0], nil
+}
+
+// refuseUnusableOIDCPresentations rejects a response carrying a
+// presentation this flow has no way to use.
+//
+// Every vp_token entry reaches VPTokenRaw; only the string-shaped ones
+// also reach VPToken, because an object presentation - circuit_zk is
+// the first - has to keep its bytes and cannot be a string. This flow
+// maps ONE credential to the OIDC claims it issues and reads only the
+// string map, so an entry that exists in one and not the other is a
+// presentation it will not look at.
+//
+// Counted rather than ignored, because the check below is a refusal of
+// ambiguity: "several would leave nothing to choose between them,
+// refuse rather than pick". A response carrying one string token beside
+// an object-only entry is exactly that ambiguity, and counting the
+// string map alone let it through as a clean single presentation while
+// the other was dropped without a word.
+//
+// A refusal and not a best effort: the wallet sent something it was
+// asked for and this endpoint cannot honour it, which is this
+// verifier's configuration to fix - an OIDC flow should not be
+// advertising a format it has no claims mapping for.
+func refuseUnusableOIDCPresentations(vpResponse openid4vp.VPResponse) error {
+	for credentialID := range vpResponse.VPTokenRaw {
+		if _, usable := vpResponse.VPToken[credentialID]; !usable {
+			return fmt.Errorf(
+				"the response carries a %q presentation that is not a string token, and this OIDC flow has no claims mapping for one; "+
+					"it would have been dropped without being counted", credentialID)
+		}
+	}
+	return nil
 }
 
 // ProcessDirectPost processes a direct_post response from a wallet
@@ -1012,7 +1079,22 @@ type GetQRCodeResponse struct {
 	ImageData []byte
 }
 
-// GetQRCode generates a QR code image for a session
+// GetQRCode generates a QR code image for a session.
+//
+// A relying party that would rather not draw its own QR code can point an
+// <img> at this: it carries no session cookie and needs none, only the
+// session_id that /authorize returned.
+//
+//	@Summary		QR code
+//	@ID				session-qr-code
+//	@Description	The session's authorization request as a PNG QR code. Requires no session cookie, so it can be embedded directly from another origin.
+//	@Tags			verifier
+//	@Produce		png
+//	@Success		200			{string}	binary	"PNG image"
+//	@Failure		404			{object}	nil		"Unknown session"
+//	@Param			session_id	path		string	true	"Session id, as returned by /authorize"
+//	@Param			wallet		query		string	false	"Name of a configured web wallet, for the cross-device flow"
+//	@Router			/qr/{session_id} [get]
 func (c *Client) GetQRCode(ctx context.Context, req *GetQRCodeRequest) (*GetQRCodeResponse, error) {
 	// Get session
 	session, err := c.cacheService.AuthContext.GetByID(ctx, req.SessionID)
@@ -1097,7 +1179,21 @@ type PollSessionResponse struct {
 	RedirectURI string `json:"redirect_uri,omitempty"`
 }
 
-// PollSession returns the current status of a session
+// PollSession returns the current status of a session.
+//
+// Carries no session cookie either, so an embedded page can poll it from
+// its own origin. When the status reaches code_issued, redirect_uri is the
+// relying party's callback with the authorization code already on it.
+//
+//	@Summary		Poll session
+//	@ID				poll-session
+//	@Description	Current status of a presentation session. Requires no session cookie. `redirect_uri` is set once an authorization code has been issued.
+//	@Tags			verifier
+//	@Produce		json
+//	@Success		200			{object}	PollSessionResponse	"Success"
+//	@Failure		404			{object}	nil					"Unknown session"
+//	@Param			session_id	path		string				true	"Session id, as returned by /authorize"
+//	@Router			/poll/{session_id} [get]
 func (c *Client) PollSession(ctx context.Context, req *PollSessionRequest) (*PollSessionResponse, error) {
 	// Get session
 	session, err := c.cacheService.AuthContext.GetByID(ctx, req.SessionID)

@@ -17,6 +17,9 @@ func NewVegaVerifier(shapes []byte) (*VegaVerifier, error) {
 func (n *VegaVerifier) Close() error { return nil }
 
 // Verify always fails in this build, and returns no pseudonym.
+//
+// A fault, not a refusal: a missing build tag is this deployment's, and
+// nothing here looked at the proof. See ErrBackendFault.
 func (n *VegaVerifier) Verify(req Request, claimed [32]byte, proof []byte) ([32]byte, error) {
-	return [32]byte{}, ErrNativeNotBuilt
+	return [32]byte{}, backendFault(ErrNativeNotBuilt)
 }

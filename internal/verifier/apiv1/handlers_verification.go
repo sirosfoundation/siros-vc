@@ -3,7 +3,6 @@ package apiv1
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -130,8 +129,8 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	// Parse response parameters using openid4vp
 	vpResponse := openid4vp.VPResponse{}
 	if err := json.Unmarshal(decryptedJWE, &vpResponse); err != nil {
-		c.log.Error(err, "failed to unmarshal decrypted JWE")
-		return nil, err
+		c.log.Warn("the wallet's Authorization Response could not be parsed", "error", err.Error())
+		return nil, vpResponseParseError(err)
 	}
 
 	c.log.Debug("directPost", "state", vpResponse.State, "credential_count", len(vpResponse.VPToken))
@@ -228,6 +227,43 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	var answeredTransactionQueries, presentedJTIs []string
 
 	for _, scope := range credentialScopes {
+		// circuit_zk first, and out of the format switch below.
+		//
+		// Every other format's presentation is a STRING, and
+		// vpTokensForScope takes it as one; a circuit_zk presentation
+		// is an object whose validation needs the raw bytes, because
+		// a repeated member or handle cannot be seen after decoding.
+		// Routing it through the string path would re-encode it, and
+		// re-encoded bytes are exactly the ones a duplicate check can
+		// no longer see.
+		//
+		// Selected by the REQUEST - the DCQL credential query's own
+		// format - and never by anything in the response.
+		//
+		// requestedQueryExact, NOT requestedQuery: the latter falls
+		// back to the sole credential query when a scope maps to
+		// none, which is right for a legacy session whose mapping was
+		// lost but wrong as a routing decision. An unclaimed scope
+		// would inherit another query's format, take this path, and
+		// have that query's presentation cached under its own name -
+		// the attribution check in vpTokensForScope, which is what
+		// refuses exactly that, never runs on this path.
+		//
+		// A scope no credential query names belongs in the loop
+		// below, where it fails.
+		if query, known := c.requestedQueryExact(authCtx, scopeQueryIDs, scope); known && openid4vp.IsZkpReqFormat(query.Format) {
+			responseURI, err := c.zkResponseURI(authCtx, scope)
+			if err != nil {
+				return nil, err
+			}
+			credentials, err := c.verifyCircuitZkScope(ctx, authCtx, vpResponse, scope, query, req.DCAPI, responseURI)
+			if err != nil {
+				return nil, err
+			}
+			scopeCredentials[scope] = append(scopeCredentials[scope], credentials...)
+			continue
+		}
+
 		vpTokens, err := c.vpTokensForScope(authCtx, scopeQueryIDs, defaultAllowed, vpResponse, scope)
 		if err != nil {
 			return nil, err
@@ -513,12 +549,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 				for _, cq := range dcqlQuery.Credentials {
 					if cq.ID == queryID && openid4vp.IsMdocZkFormat(cq.Format) {
 						zkMeta = cq.Meta
-						for _, claim := range cq.Claims {
-							if len(claim.Path) == 0 || claim.Path[len(claim.Path)-1] == nil {
-								continue
-							}
-							requestedClaimIDs = append(requestedClaimIDs, *claim.Path[len(claim.Path)-1])
-						}
+						requestedClaimIDs = append(requestedClaimIDs, claimNames(cq.Claims)...)
 						break
 					}
 				}
@@ -540,10 +571,9 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 			// "direct_post" responseURI can never verify against a
 			// recomputed transcript using a different one, regardless of
 			// whether the underlying disclosed claims are correct.
-			responseURI, err := url.JoinPath(c.cfg.Verifier.PublicURL, "verification", "direct_post")
+			responseURI, err := c.zkResponseURI(authCtx, scope)
 			if err != nil {
-				c.log.Error(err, "failed to construct response URI for ZK session transcript", "scope", scope)
-				return nil, fmt.Errorf("failed to construct response URI for scope %s: %w", scope, err)
+				return nil, err
 			}
 			// BuildOID4VPSessionTranscript's own doc comment: the JWK
 			// thumbprint is nil "unless the request advertised an
@@ -568,30 +598,9 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 			// below is still on the key ID rather than on the response mode,
 			// so a future caller that leaves it unset gets a nil thumbprint
 			// rather than a wrong one.
-			var readerPubKeyThumbprint []byte
-			if authCtx.EphemeralEncryptionKeyID != "" {
-				if privKey, found := c.cacheService.EphemeralEncryptionKey.Get(ctx, authCtx.EphemeralEncryptionKeyID); found {
-					pubKeyIface, err := privKey.PublicKey()
-					if err != nil {
-						c.log.Error(err, "failed to derive public key for ZK session transcript", "scope", scope)
-						return nil, fmt.Errorf("failed to derive public key for scope %s: %w", scope, err)
-					}
-					tp, err := pubKeyIface.Thumbprint(crypto.SHA256)
-					if err != nil {
-						c.log.Error(err, "failed to compute JWK thumbprint for ZK session transcript", "scope", scope)
-						return nil, fmt.Errorf("failed to compute JWK thumbprint for scope %s: %w", scope, err)
-					}
-					readerPubKeyThumbprint = tp
-				} else {
-					// A miss means the key expired or was evicted between
-					// issuing the request and the wallet answering it. The
-					// wallet built ITS transcript with that key, so carrying
-					// on with a nil thumbprint guarantees a mismatch - and
-					// one that surfaces as an opaque proof failure rather
-					// than as the cache miss it actually is.
-					c.log.Error(nil, "ephemeral encryption key missing from cache for ZK session transcript", "scope", scope, "key_id", authCtx.EphemeralEncryptionKeyID)
-					return nil, fmt.Errorf("ephemeral encryption key %q is no longer cached, cannot rebuild the session transcript the wallet used for scope %s", authCtx.EphemeralEncryptionKeyID, scope)
-				}
+			readerPubKeyThumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
+			if err != nil {
+				return nil, err
 			}
 			// The handover follows how the response arrived, because the two
 			// hash different things and a wallet only ever produced one of
@@ -605,7 +614,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 			// block above fixes.
 			var origin string
 			if req.DCAPI {
-				origin, err = c.dcAPIOrigin()
+				origin, err = c.dcAPIOriginFor(authCtx)
 				if err != nil {
 					c.log.Error(err, "cannot determine the DC API origin for the session transcript", "scope", scope)
 					return nil, err
@@ -1166,6 +1175,18 @@ const (
 	// FormatUnknown represents an unrecognized format
 	FormatUnknown CredentialFormat = "unknown"
 )
+
+// claimNames returns the key each claims query's path ends in: the data
+// element identifier of an mdoc claim.
+func claimNames(claims []openid4vp.ClaimQuery) []string {
+	var names []string
+	for _, claim := range claims {
+		if name, ok := claim.Path.Name(); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
 
 // detectCredentialFormat determines the credential format from the VP token.
 // SD-JWT: contains ~ separators (disclosure markers) and JWT dots
