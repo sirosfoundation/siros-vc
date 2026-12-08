@@ -2,6 +2,7 @@ package verifier
 
 import (
 	"crypto/subtle"
+	"errors"
 	"fmt"
 )
 
@@ -40,6 +41,36 @@ var (
 // different fact: the proof is sound, and the response's results do
 // not match what it proves.
 var ErrPseudonymMismatch = fmt.Errorf("nymauth: the proof is valid but reveals a different pseudonym than the response claimed")
+
+// ErrBackendFault is a verification that did not happen.
+//
+// The native library panicked, the circuit artifact would not parse, the
+// circuit is not one the library implements, or an argument this process
+// assembled was null or past its cap. None of those say anything about
+// the proof: nothing checked it.
+//
+// It exists because the caller renders a failed Verify as
+// zkp_req_proof_did_not_verify - a 400, at WARN, telling a wallet author
+// their proof was rejected. For a panicked library that is the wrong
+// answer twice over: it sends the wallet author hunting a defect that is
+// not theirs, and it files this verifier's own outage at the level
+// reserved for someone else's mistake. A fault wears this sentinel, the
+// caller leaves it unclassified, and it surfaces as a 5xx at ERROR like
+// every other fault of ours.
+//
+// Both backends classify by the ABI status rather than by message text,
+// and both default to a fault: an error whose status cannot be read is
+// one this code does not understand, and the proof is not the thing to
+// blame for that.
+var ErrBackendFault = errors.New("nymauth: the proof system could not perform this verification")
+
+// backendFault marks err as a fault of this verifier's own.
+//
+// Two %w verbs, so both the sentinel and the library's own error stay
+// reachable: a caller asks errors.Is for the first and prints the second.
+func backendFault(err error) error {
+	return fmt.Errorf("%w: %w", ErrBackendFault, err)
+}
 
 // checkClaimed compares a revealed pseudonym with the claimed one in
 // constant time.

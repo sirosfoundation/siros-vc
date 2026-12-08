@@ -3,6 +3,7 @@ package configuration
 import (
 	"testing"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/mdoc"
 	"github.com/SUNET/vc/pkg/model"
 	"github.com/SUNET/vc/pkg/openid4vp"
@@ -110,7 +111,7 @@ func TestPresetProfileIsOptIn(t *testing.T) {
 func TestPresetProfileIgnoresClaimsTheUIWouldDrop(t *testing.T) {
 	scope := conformingScope()
 	scope.Claims = []model.VerificationPresetClaim{
-		{Path: []string{"eu.europa.ec.eudi.nym_auth.1", "secret_seed_commitment"}},
+		{Path: claimpath.Keys("eu.europa.ec.eudi.nym_auth.1", "secret_seed_commitment")},
 	}
 	require.NoError(t, checkPresetValidationProfiles(presetCfg(scope)))
 }
@@ -121,4 +122,31 @@ func TestPresetProfileToleratesAbsentConfiguration(t *testing.T) {
 	require.NoError(t, checkPresetValidationProfiles(presetCfg(nil)))
 	require.NoError(t, checkPresetValidationProfiles(&model.Cfg{}))
 	require.NoError(t, checkPresetValidationProfiles(nil))
+}
+
+// `_req` is the wire member; `req` is the preset key. An operator
+// reading the rulebook writes the wire name, configuration is not loaded
+// with UnmarshalStrict, and the preset silently ends up with no items -
+// a request that asks the wallet for nothing, answered with nothing.
+func TestZkpReqPresetWithNoItemsIsRefused(t *testing.T) {
+	scope := conformingScope()
+	scope.Req = nil
+
+	err := checkZkpReqPresetsAskForSomething(presetCfg(scope))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "verifier.presets")
+	assert.Contains(t, err.Error(), "`req`",
+		"the message has to name the key that works, or it sends the reader back to the rulebook")
+}
+
+func TestZkpReqPresetCheckLeavesOtherFormatsAlone(t *testing.T) {
+	scope := conformingScope()
+	scope.Format = "mso_mdoc"
+	scope.Req = nil
+
+	assert.NoError(t, checkZkpReqPresetsAskForSomething(presetCfg(scope)))
+}
+
+func TestZkpReqPresetWithItemsPasses(t *testing.T) {
+	assert.NoError(t, checkZkpReqPresetsAskForSomething(presetCfg(conformingScope())))
 }

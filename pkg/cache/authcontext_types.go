@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/openid4vci"
 	"github.com/SUNET/vc/pkg/openid4vp"
 
@@ -16,6 +17,46 @@ import (
 // differently (json vs. yaml-preferring) and reusing it here would change
 // error messages for every other field on this struct. Only the constructor
 // is separate: the safe_key guard itself comes from openid4vci.
+
+// ExternalAPIParams holds what the preparing caller says about the data to
+// fetch from an external API, one typed block per remote type.
+type ExternalAPIParams struct {
+	EduAPI *EduAPIParams `json:"eduapi,omitempty" bson:"eduapi,omitempty" validate:"omitempty"`
+	OEAPI  *OEAPIParams  `json:"oeapi,omitempty" bson:"oeapi,omitempty" validate:"omitempty"`
+}
+
+// EduAPIParams selects the data to fetch from an Edu-API remote.
+type EduAPIParams struct {
+	// EducationOfferingID is the sourcedId of the education offering to issue
+	// for, matched whatever the enrollment's status.
+	EducationOfferingID string `json:"education_offering_id" bson:"education_offering_id" validate:"required,max=256,printascii"`
+}
+
+// OEAPIParams selects the data to fetch from an OEAPI remote. The two ids are
+// independent and at least one is required. An empty one keeps the person's
+// first active association of that kind.
+type OEAPIParams struct {
+	// CourseOfferingID is the courseOfferingId of the course offering to issue for.
+	CourseOfferingID string `json:"course_offering_id,omitempty" bson:"course_offering_id,omitempty" validate:"required_without=ProgrammeOfferingID,omitempty,max=256,printascii"`
+
+	// ProgrammeOfferingID is the programmeOfferingId of the programme offering to issue for.
+	ProgrammeOfferingID string `json:"programme_offering_id,omitempty" bson:"programme_offering_id,omitempty" validate:"required_without=CourseOfferingID,omitempty,max=256,printascii"`
+}
+
+// Set returns the names of the blocks that are present.
+func (p *ExternalAPIParams) Set() []string {
+	if p == nil {
+		return nil
+	}
+	var names []string
+	if p.EduAPI != nil {
+		names = append(names, "eduapi")
+	}
+	if p.OEAPI != nil {
+		names = append(names, "oeapi")
+	}
+	return names
+}
 
 // SessionStatus represents the status of an OIDC session
 type SessionStatus string
@@ -122,7 +163,7 @@ type AuthorizationContext struct {
 	// session. Nil means no such rule was given, which is a different
 	// thing from a rule that matches anything - IdentityMatch.Validate
 	// refuses the latter.
-	IdentityMatch *openid4vci.IdentityMatch `json:"identity_match,omitempty" bson:"identity_match,omitempty" validate:"omitempty"`
+	IdentityMatch *openid4vci.StoredIdentityMatch `json:"identity_match,omitempty" bson:"identity_match,omitempty" validate:"omitempty"`
 
 	// AuthSessionDPoPThumbprint binds the Interactive Authorization
 	// exchange to the DPoP key that began it, when DPoP is in use.
@@ -203,6 +244,9 @@ type AuthorizationContext struct {
 	DataSource              string `json:"data_source,omitempty" bson:"data_source,omitempty" validate:"omitempty,max=32,printascii"`
 	RemoteName              string `json:"remote_name,omitempty" bson:"remote_name,omitempty" validate:"omitempty,max=128,printascii"`
 
+	// ExternalAPI is set by PrepareIssuance and never put in the offer.
+	ExternalAPI *ExternalAPIParams `json:"external_api,omitempty" bson:"external_api,omitempty" validate:"omitempty"`
+
 	// DynamicParams holds key-value parameters bound directly from the PAR
 	// caller's request body at flow initiation time (see PARRequest.DynamicParams
 	// for why the name is misleading: nothing here verifies these actually
@@ -250,6 +294,81 @@ type AuthorizationContext struct {
 	// at the time, not against whatever the receiving node is configured with
 	// now.
 	TransactionDataResponseModes []string `json:"transaction_data_response_modes,omitempty" bson:"transaction_data_response_modes,omitempty"`
+	// OfferedZkpReqSystemIDs are the zkp_req system ids this session's
+	// request object offered the wallet, in
+	// client_metadata.vp_formats_supported.zkp_req.system_id_values.
+	//
+	// Same reason as TransactionDataResponseModes above: the response is
+	// checked against what was offered at the time, not against whatever
+	// the receiving node is configured with now. A wallet proves with a
+	// circuit the request named, and on a rolling deployment the node
+	// that reads the response may already carry a narrowed
+	// verifier.preferred_vp_formats - at which case a wallet that did
+	// exactly as it was told is refused, and the operator sees a wallet
+	// problem.
+	//
+	// Absent means this session predates the field, and verification
+	// falls back to the configuration, which is the behaviour it had.
+	// That keeps a rolling upgrade working in both directions: a session
+	// opened by an old replica is still verifiable by a new one.
+	//
+	// NO omitempty, on either tag, and that is the whole correctness of
+	// the field. Absent and empty mean opposite things here - fall back
+	// to the configuration, versus offer nothing and refuse everything -
+	// and omitempty cannot tell them apart: it drops a zero-length slice,
+	// so an empty offer is written as no field at all and reads back nil.
+	// A session that deliberately offered nothing would come out of Mongo
+	// looking like a session from before this existed, and accept a
+	// system it never offered. Written plainly, an empty offer stores as
+	// [] and a nil one as null, and the two survive the round trip.
+	// Measured, not assumed - see
+	// TestAuthorizationContextKeepsAnEmptyOfferDistinctFromNoneThroughBSON.
+	OfferedZkpReqSystemIDs []string `json:"offered_zkp_req_system_ids" bson:"offered_zkp_req_system_ids"`
+
+	// OfferedZkpReqProofSystems are the zkp_req proof systems this
+	// session's request object offered, in
+	// client_metadata.vp_formats_supported.zkp_req.proof_system_values.
+	//
+	// The second half of the same offer. A system id names a catalog
+	// entry; a proof system names the library that checks it, and the
+	// two are advertised as separate filters. A session that offered
+	// `proof_system_values: []` offered no proof system at all and must
+	// refuse every presentation, however permissive its system id list
+	// reads - so this is recorded beside that list rather than folded
+	// into it, and the two are intersected where the response-side
+	// request is built.
+	//
+	// Absent and empty mean opposite things here too, for the same
+	// reason and with the same consequence, so the tags are written
+	// plainly for the same measured reason as the field above.
+	OfferedZkpReqProofSystems []string `json:"offered_zkp_req_proof_systems" bson:"offered_zkp_req_proof_systems"`
+
+	// ZkResponseURI is the response_uri this session's request object was
+	// issued with, kept for the same reason as the two offers above: it is
+	// part of the mdoc SessionTranscript a zkp_req proof is bound to, and
+	// recomputing it at verification time reads the configuration as it is
+	// NOW rather than as the wallet saw it.
+	//
+	// A public_url changed mid-session, or two replicas configured with
+	// different ones, therefore refused a genuinely valid proof with
+	// InvalidSumcheckProof - the same failure zkResponseURI's own comment
+	// records from a live deployment, reached without anyone deriving the
+	// URI differently.
+	//
+	// Empty means a session opened before this field existed, which falls
+	// back to the configuration.
+	ZkResponseURI string `json:"zk_response_uri,omitempty" bson:"zk_response_uri,omitempty"`
+
+	// ZkDCAPIOrigin is the expected_origins value this session's DC API
+	// request object was issued with, kept for the reason ZkResponseURI
+	// is: it is the other half of what a zkp_req proof's mdoc
+	// SessionTranscript is built over on that channel, and recomputing it
+	// at verification time reads verifier.public_url as it is NOW rather
+	// than as the wallet saw it.
+	//
+	// Empty means a session opened before this field existed, or one that
+	// never minted a DC API object, and falls back to the configuration.
+	ZkDCAPIOrigin string `json:"zk_dc_api_origin,omitempty" bson:"zk_dc_api_origin,omitempty"`
 
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
@@ -267,13 +386,28 @@ type AuthorizationContext struct {
 	// cannot read an old document-valued query, and an old replica cannot
 	// read a new string-valued one, so a session bouncing between
 	// versions fails intermittently for as long as the rollout lasts.
-	// Written alongside and preferred on read, it is safe either way -
+	// Written alongside and preferred on read, neither direction fails -
 	// an old replica ignores a field it does not model and keeps the
 	// behaviour it already had, and a new one gets the exact copy
 	// whenever there is one.
 	//
+	// What that does not give you is exactness DURING the rollout. The
+	// store replaces whole documents - MongoStore.Update is a ReplaceOne -
+	// so an old replica writing a session for any reason at all drops
+	// this field simply by not having it, and a new replica reading that
+	// session afterwards finds only the rounded dcql_query.
+	//
+	// Nothing on this side can prevent that: the field is discarded by a
+	// binary built before it existed. What can be said is how far it
+	// degrades, which is exactly as far as the behaviour every replica
+	// had before this change - the rounded query - so no session is
+	// worse off than it was. A deployment that needs a req param beyond
+	// int64 or float64 to survive has to finish its rollout before
+	// relying on it; until then exactness is best effort.
+	//
 	// Once every replica writes this, dcql_query can be dropped. That is
-	// a separate change, and it needs the rollout to have finished.
+	// a separate change, and it needs the rollout to have finished - for
+	// this reason as much as the obvious one.
 	DCQLQueryExact string `json:"-" bson:"dcql_query_exact,omitempty"`
 	// ScopeQueryIDs maps a requested scope to the id of the DCQL credential
 	// query that stands for it, for the scopes where the two differ.
@@ -292,6 +426,9 @@ type AuthorizationContext struct {
 // Validate checks the AuthorizationContext against its struct validation tags.
 func (a *AuthorizationContext) Validate() error {
 	v := validator.New(validator.WithRequiredStructEnabled())
+	if err := claimpath.RegisterValidation(v); err != nil {
+		return err
+	}
 	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
 		name, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
 		if name == "-" {

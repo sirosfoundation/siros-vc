@@ -109,10 +109,20 @@ not depend on any native ZK library:
    This implements the OpenID4VP redirect-flow handover construction
    (mirrors multipaz's `OpenID4VP.kt` `Version.DRAFT_29` "Invocation via
    Redirects" case exactly; multipaz's `DRAFT_29` tag matches the frozen
-   OpenID4VP 1.0 text used by this repo). **Caveat**: not yet checked against a real
-   wallet's own transcript bytes - treat as a spec-derived best-effort
-   construction until confirmed live. The DC API variant and older OpenID4VP
-   drafts are not implemented.
+   OpenID4VP 1.0 text used by this repo).
+
+   It is no longer a best-effort construction. Both the transcript and the
+   challenge digest it feeds are checked against the shared vectors - six
+   `derive_redirect` cases in
+   `pkg/nymauth/verifier/testdata/challenge-vectors.json`, one of which is
+   the OpenID4VP 1.0 B.2.6.1 non-normative example, so agreeing with it is
+   agreeing with the specification rather than with a sibling
+   implementation. Eight more pin what the provers refuse. The digest step
+   is the same for either handover and binds the credential's `docType`,
+   which is what makes e2 this credential type's: see
+   `MdocE2Redirect` and `MdocChallengeDigest`. The DC API variant is
+   implemented too (`MdocSessionTranscript`, via
+   `BuildOID4VPDCAPISessionTranscript`); older OpenID4VP drafts are not.
 
 ## Native verification (implemented)
 

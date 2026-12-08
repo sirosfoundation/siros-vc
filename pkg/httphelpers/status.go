@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/helpers"
 	"github.com/SUNET/vc/pkg/oauth2"
 	"github.com/SUNET/vc/pkg/openid4vci"
@@ -73,6 +74,9 @@ func StatusCode(ctx context.Context, err error) int {
 	}
 	if errors.Is(err, helpers.ErrInternalServerError) {
 		return http.StatusInternalServerError
+	}
+	if errors.Is(err, claimpath.ErrMalformed) {
+		return http.StatusBadRequest
 	}
 
 	// Check for http.MaxBytesError (request body exceeded size limit)
@@ -144,7 +148,17 @@ func inferStatusFromErrorString(errStr string) int {
 	case contains(errStr, "unsupported", "not implemented"):
 		return http.StatusNotImplemented
 	case contains(errStr, "timeout", "deadline"):
-		return http.StatusRequestTimeout
+		// 503, not 408. A 408 says the CLIENT did not produce a request
+		// in time, and nothing on this path can know that: these are
+		// errors this service produced, and the one that most often
+		// carries the word is a dependency it could not reach - a trust
+		// service that timed out, a database that did not answer. Telling
+		// a caller its own request was late, for an outage behind the
+		// verifier, sends it to look at the one place the fault is not.
+		//
+		// inferStatusFromErrorTitle already answers 503 for the same
+		// words; the two now agree.
+		return http.StatusServiceUnavailable
 	default:
 		// Default to 500 Internal Server Error for unrecognized errors
 		return http.StatusInternalServerError

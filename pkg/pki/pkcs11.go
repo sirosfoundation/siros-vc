@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/miekg/pkcs11"
 )
@@ -27,6 +28,31 @@ type PKCS11Config struct {
 
 // PKCS11Signer implements Signer using a PKCS#11 HSM.
 type PKCS11Signer struct {
+	// mu serialises the SignInit/Sign pair below.
+	//
+	// One session is held for the signer's whole life, and a PKCS#11
+	// session carries ONE operation at a time: C_SignInit starts it and
+	// C_Sign finishes it. Two goroutines interleaving those four calls
+	// on one session get CKR_OPERATION_ACTIVE at best, and at worst one
+	// signature made under the other's mechanism.
+	//
+	// Here rather than in each caller, because the constraint belongs to
+	// the session and not to whoever happens to hold the signer: two
+	// unrelated components handed the same *PKCS11Signer cannot
+	// coordinate, and nothing in the type's signature tells them they
+	// would have to. PKCS11ECDH in this package already serialises its
+	// own session for the same reason.
+	//
+	// Close takes it too, so a teardown waits for a signature already
+	// inside the module rather than closing the session under it. A
+	// caller can abandon a Sign that is still running - a context
+	// deadline returns to the caller while the goroutine stays in the C
+	// call - and without this, Close would free the module and nil the
+	// context out from under it.
+	mu sync.Mutex
+	// closed is set by Close, under mu, so a Sign that arrives after it
+	// is refused rather than dereferencing a nil ctx.
+	closed     bool
 	ctx        *pkcs11.Ctx
 	module     *pkcs11Module
 	session    pkcs11.SessionHandle
@@ -264,7 +290,14 @@ func (s *PKCS11Signer) Sign(ctx context.Context, data []byte) ([]byte, error) {
 	h.Write(data)
 	hashed := h.Sum(nil)
 
-	// Sign with HSM
+	// Sign with HSM. One operation per session: see PKCS11Signer.mu.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed || s.ctx == nil {
+		return nil, fmt.Errorf("the PKCS#11 session is closed")
+	}
+
 	if err := s.ctx.SignInit(s.session, []*pkcs11.Mechanism{mechanism}, s.privateKey); err != nil {
 		return nil, fmt.Errorf("failed to init sign: %w", err)
 	}
@@ -293,7 +326,15 @@ func (s *PKCS11Signer) PublicKey() any {
 }
 
 // Close releases HSM resources.
+//
+// Under mu, so it waits for a signature already inside the module
+// instead of closing the session beneath it, and idempotent, because
+// releasing the module twice would take it away from another user.
 func (s *PKCS11Signer) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.closed = true
 	if s.ctx != nil {
 		// No Logout: it is token-wide, so it would log out every other
 		// session this process holds on the same slot. Closing the last

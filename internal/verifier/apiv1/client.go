@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SUNET/vc/internal/verifier/cache"
@@ -19,9 +20,12 @@ import (
 	pkgcache "github.com/SUNET/vc/pkg/cache"
 	"github.com/SUNET/vc/pkg/configuration"
 	"github.com/SUNET/vc/pkg/jose"
+	"github.com/SUNET/vc/pkg/legacyclaims"
 	"github.com/SUNET/vc/pkg/logger"
 	"github.com/SUNET/vc/pkg/metric"
 	"github.com/SUNET/vc/pkg/model"
+	"github.com/SUNET/vc/pkg/nymauth/circuits"
+	"github.com/SUNET/vc/pkg/nymauth/verifier"
 	"github.com/SUNET/vc/pkg/oauth2"
 	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/SUNET/vc/pkg/pki"
@@ -49,6 +53,29 @@ type Client struct {
 	pkiSigner      pki.Signer
 	pkiSigningCert *x509.Certificate
 	pkiSignerChain []string
+
+	// nymAuthCircuits is the operator's allowlist of nym_auth circuit
+	// builds. Nil unless verifier.nym_auth.enable is set, and a
+	// circuit_zk presentation is refused without it: nothing outside
+	// the allowlist is ever loaded.
+	nymAuthCircuits *circuits.Allowlist
+
+	// nymAuthVerifiers caches one loaded circuit handle per build -
+	// proof system AND pseudonym configuration, which is what the
+	// allowlist is keyed by. Loading is the expensive step - about
+	// 0.15 s and a megabyte of artifact for Longfellow, and for Vega
+	// roughly 12.5 MB of verifier key derived from the shapes - and
+	// neither handle holds any interior mutability, so one per build is
+	// reused across presentations and goroutines.
+	//
+	// The interface, not either concrete verifier: which library opens
+	// an artifact is the allowed entry's system_id, decided when the
+	// handle is loaded, and nothing above that point distinguishes them.
+	//
+	// Populated only in a build with the "zknative" tag; the default
+	// build cannot construct one and refuses before it would try.
+	nymAuthVerifiers map[nymAuthVerifierKey]verifier.Backend
+	nymAuthMu        sync.Mutex
 
 	// registrationCertificate is the Registrar-issued WRPRC presented to
 	// wallets in verifier_info. Nil when none is configured.
@@ -106,6 +133,21 @@ func New(ctx context.Context, db *db.Service, notify *notify.Service, cacheServi
 			HTTPClient:          &http.Client{Timeout: 30 * time.Second},
 			ParseJWKToPublicKey: jose.ParseJWKToPublicKey,
 		}),
+	}
+
+	// The nym_auth circuit allowlist, when the feature is on.
+	//
+	// Here and not lazily at the first presentation: an allowlist
+	// that cannot be resolved is a deployment that cannot verify, and
+	// discovering that from a refused proof tells an operator nothing
+	// about the configuration. Config load already checks the same
+	// thing; this is where the resolved value is kept.
+	if c.cfg.Verifier.NymAuth.Enable {
+		c.nymAuthCircuits, err = circuits.NewAllowlist(c.cfg.Verifier.NymAuth.Circuits)
+		if err != nil {
+			return nil, err
+		}
+		c.log.Info("nym_auth verification enabled", "allowed", c.nymAuthCircuits.Allowed())
 	}
 
 	// Load PKI signing key and chain for request object signing and OIDC
@@ -244,6 +286,11 @@ func (c *Client) loadPresentationTemplates(ctx context.Context) error {
 	config, err := configuration.LoadPresentationRequests(ctx, templatesDir)
 	if err != nil {
 		return fmt.Errorf("loading templates from %s: %w", templatesDir, err)
+	}
+
+	legacyclaims.Warn(c.log, config.Deprecations)
+	for _, fallback := range config.Fallbacks {
+		c.log.Warn(fallback.Error(), "file", fallback.File)
 	}
 
 	// Create presentation builder
@@ -845,8 +892,11 @@ func (c *Client) extractAndMapClaims(ctx context.Context, vpToken string, scopeS
 	c.log.Debug("Using template for claim extraction", "template_id", template.GetID(), "scopes", scopes)
 
 	// Get claim mappings from template
-	claimMappings := openid4vp.GetClaimMappings(template)
-	if claimMappings == nil {
+	claimMappings, err := openid4vp.GetClaimMappings(template)
+	if err != nil {
+		return nil, fmt.Errorf("template %q: %w", template.GetID(), err)
+	}
+	if claimMappings.IsZero() {
 		c.log.Debug("Template has no claim mappings, using basic extraction")
 		return c.claimsExtractor.ExtractClaimsFromVPToken(ctx, vpToken)
 	}
@@ -875,4 +925,15 @@ type jwksKeyResolverAdapter struct {
 func (a jwksKeyResolverAdapter) ResolveKey(ctx context.Context, issuer string, keyID string) (any, error) {
 	key, _, err := a.resolver.ResolveKeyByKID(ctx, issuer, keyID)
 	return key, err
+}
+
+// nymAuthVerifierKey identifies a loaded nym_auth circuit handle: the
+// proof system a presentation states, and the pseudonym configuration
+// this Verifier asked for.
+//
+// Here rather than in the zknative-tagged file because the Client
+// struct above names it, and that struct is in every build.
+type nymAuthVerifierKey struct {
+	systemID string
+	config   string
 }

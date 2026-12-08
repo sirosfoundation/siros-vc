@@ -116,6 +116,35 @@ func TestResolveDirectPostEncrypted(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "exactly one")
 	})
+
+	// The same refusal, for the response the count could not see.
+	//
+	// Only string-shaped presentations reach VPToken; an object one -
+	// circuit_zk is the first - keeps its bytes and lives in
+	// VPTokenRaw alone. So a response carrying one string token beside
+	// an object entry counted as exactly one, passed the check above,
+	// and had the other dropped in silence.
+	//
+	// The JSON is encrypted as written, NOT marshalled from a
+	// VPResponse: VPTokenRaw is json:"-", so a round trip through the
+	// struct would drop the object entry and test nothing. That is
+	// also why this case is here, against resolveDirectPost, rather
+	// than only against the helper it calls - a test of the helper
+	// alone still passes if the call site goes away.
+	t.Run("an object presentation beside a string one is refused, not dropped", func(t *testing.T) {
+		body := `{"state":"` + state + `","vp_token":{"pid":["` + token + `"],"nym_attestation":[{"circuit_id":"urn:c"}]}}`
+		encrypted, err := jwe.Encrypt([]byte(body),
+			jwe.WithKey(jwa.ECDH_ES(), ephemeralPubJWK),
+			jwe.WithContentEncryption(jwa.A256GCM()),
+		)
+		require.NoError(t, err)
+
+		_, _, err = client.resolveDirectPost(t.Context(), &DirectPostRequest{Response: string(encrypted)})
+		require.Error(t, err, "a presentation this flow would drop must be refused")
+		assert.Contains(t, err.Error(), "nym_attestation")
+		assert.NotContains(t, err.Error(), "exactly one",
+			"it is refused for being unusable, not for being a second token - the count never saw it")
+	})
 }
 
 // TestDirectPostRequestBindsWithoutState covers the half of the reported bug
