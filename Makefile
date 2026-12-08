@@ -41,13 +41,13 @@ SERVICES                := verifier registry apigw issuer
 WORKER_SERVICES         := verifier registry apigw issuer
 
 # Docker Configuration
-DOCKER_REGISTRY         := docker.sunet.se/iam_vc
+DOCKER_REGISTRY         := ghcr.io/sirosfoundation/siros-vc
 DOCKER_BUILD_FLAGS      := 
 GO_BUILD_TAGS           ?=
 # Pre-built builder image (dockerfiles/gobuild) that ships protoc, swag,
 # gRPC codegen, cmake + build-essential, and rustup. The worker Dockerfile
 # is self-contained and installs these itself when missing (so CI, which
-# cannot push to docker.sunet.se, builds from a plain golang base), but
+# does not publish the builder image, builds from a plain golang base), but
 # skips the installs when GOBUILD_IMAGE already provides them — that's
 # the local-dev speedup this variable exists for.
 GOBUILD_LOCAL_TAG       := $(DOCKER_REGISTRY)/gobuild:$(VERSION)
