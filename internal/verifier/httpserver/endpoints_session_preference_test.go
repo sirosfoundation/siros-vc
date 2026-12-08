@@ -160,6 +160,13 @@ func postSessionPreference(t *testing.T, engine *gin.Engine, cookies []*http.Coo
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/verification/session-preference", bytes.NewReader(buf))
 	req.Header.Set("Content-Type", "application/json")
+	// Every caller here is the verifier's own page, and that is what a
+	// browser says about one. It matters for the calls that carry no
+	// session_id: the cookie fallback takes its subject from an ambient
+	// credential, so it is reached only for a request this verifier can
+	// see is same-origin. See TestACrossSiteFormPostCannotSetAPreference
+	// FromTheCookie for the case this keeps out.
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	for _, ck := range cookies {
 		req.AddCookie(ck)
 	}
@@ -173,6 +180,8 @@ func postSessionPreference(t *testing.T, engine *gin.Engine, cookies []*http.Coo
 // browser policy, or a bare probe) relies on the gin cookie session
 // written by /ui/interaction. This endpoint must stay mounted under
 // that middleware, or the fallback path cannot commit the flag.
+//
+// From the verifier's own page only - see the helper above.
 func TestEndpointSessionPreference_CookieFallback_CommitsFlag(t *testing.T) {
 	store := pkgcache.NewMemoryStore(15 * time.Minute)
 	engine := setupSessionPreferenceEngine(t, store)

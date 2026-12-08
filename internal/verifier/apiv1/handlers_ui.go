@@ -9,12 +9,13 @@ import (
 	"net/url"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/SUNET/vc/pkg/cache"
+	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/model"
 	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/SUNET/vc/pkg/sdjwtvc"
 
 	"github.com/google/uuid"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -46,8 +47,8 @@ type UICredentialInfo struct {
 	// From credential_type_values, not credential_types. Empty for other
 	// formats and for a W3C scope whose configured alternatives narrow
 	// nothing - see DCQLMetaQuery for why those are refused, not sent.
-	TypeValues [][]string                      `json:"type_values,omitempty"`
-	Attributes map[string]map[string][]*string `json:"attributes"`
+	TypeValues [][]string                              `json:"type_values,omitempty"`
+	Attributes map[string]map[string]claimpath.Pointer `json:"attributes"`
 }
 
 // UIPreset is a verification preset served to the UI.
@@ -109,7 +110,7 @@ type UIPresetMeta struct {
 
 // UIPresetClaim is a claim path within a preset credential.
 type UIPresetClaim struct {
-	Path []*string `json:"path"`
+	Path claimpath.Pointer `json:"path"`
 }
 
 type UIMetadataReply struct {
@@ -213,7 +214,7 @@ func (c *Client) UIMetadata(ctx context.Context) (*UIMetadataReply, error) {
 		// and then throws when the credential is selected.
 		attributes := constructor.GetAttributes()
 		if len(attributes) == 0 {
-			attributes = map[string]map[string][]*string{uiDefaultLocale: {}}
+			attributes = map[string]map[string]claimpath.Pointer{uiDefaultLocale: {}}
 		}
 		info := &UICredentialInfo{
 			Format:     constructor.Format,
@@ -424,68 +425,18 @@ func (c *Client) UIMetadata(ctx context.Context) (*UIMetadataReply, error) {
 				}
 
 				// scopeCfg may be nil (scope with no overrides)
-				var claims []model.VerificationPresetClaim
-				var excludeSet map[string]bool
 				if scopeCfg != nil {
-					claims = scopeCfg.Claims
-					excludeSet = make(map[string]bool, len(scopeCfg.ExcludeClaims))
-					for _, ex := range scopeCfg.ExcludeClaims {
-						excludeSet[claimPathKey(ex.Path)] = true
-					}
-					// Attach validations to this credential
 					uiCred.Validations = scopeCfg.Validations
 				}
 
 				// A circuit_zk query carries no claims at all - it discloses
 				// nothing, and req says what it computes. Falling through to
-				// the VCTM list below would attach every claim in the
-				// document to a query whose whole point is to reveal none of
-				// them, and an operator's explicit claims on such a scope
-				// are a configuration mistake worth not silently honouring.
-				if uiCred.Format == openid4vp.FormatZkpReq {
-					claims = nil
-					excludeSet = nil
-				}
-
-				// Resolve claims: use explicit claims, or fall back to VCTM claims
-				if len(claims) == 0 && meta != nil && uiCred.Format != openid4vp.FormatZkpReq {
-					if vctm := meta.GetVCTM(); vctm != nil {
-						// First pass: collect all valid paths (including array-element paths with null)
-						var allPaths [][]*string
-						for _, vc := range vctm.Claims {
-							if len(vc.Path) == 0 {
-								continue
-							}
-							// Skip claims whose first element is a JWT registered claim
-							if vc.Path[0] != nil && jwtRegisteredClaim(*vc.Path[0]) {
-								continue
-							}
-							path := make([]*string, len(vc.Path))
-							copy(path, vc.Path)
-							allPaths = append(allPaths, path)
-						}
-						// Build set of parent prefixes: for each path, mark all its proper prefixes.
-						// Array-element paths (e.g. ["nationalities", nil]) supersede their parent
-						// (["nationalities"]), so mark the parent as a prefix to exclude.
-						parentSet := make(map[string]bool)
-						for _, p := range allPaths {
-							for i := 1; i < len(p); i++ {
-								parentSet[claimPtrPathKey(p[:i])] = true
-							}
-						}
-						// Second pass: only include non-parent claims
-						for _, path := range allPaths {
-							if !parentSet[claimPtrPathKey(path)] {
-								claims = append(claims, model.VerificationPresetClaim{Path: ptrPathToStringPath(path)})
-							}
-						}
-					}
-				}
-
-				for _, claim := range claims {
-					if !excludeSet[claimPathKey(claim.Path)] {
-						uiCred.Claims = append(uiCred.Claims, UIPresetClaim{Path: stringPathToPtrPath(claim.Path)})
-					}
+				// the VCTM list would attach every claim in the document to
+				// a query whose whole point is to reveal none of them, and
+				// an operator's explicit claims on such a scope are a
+				// configuration mistake worth not silently honouring.
+				if uiCred.Format != openid4vp.FormatZkpReq {
+					uiCred.Claims = presetClaims(scopeCfg, meta)
 				}
 				uiPreset.Credentials = append(uiPreset.Credentials, uiCred)
 			}
@@ -515,8 +466,19 @@ func (c *Client) UIMetadata(ctx context.Context) (*UIMetadataReply, error) {
 }
 
 type UIInteractionRequest struct {
-	DCQLQuery   *openid4vp.DCQL                        `json:"dcql_query" validate:"required"`
-	Validations map[string][]openid4vp.ClaimValidation `json:"validations,omitempty" validate:"omitempty,dive,dive"`
+	// swaggertype:"object" on the two fields below stops swag descending
+	// into DCQL, which it cannot describe. ClaimQuery carries its wire
+	// format through a custom marshaler behind json:"-", so the generated
+	// schema is an empty object either way; and swag reads the
+	// `dive,required` that applies to the ELEMENTS of credential_sets and
+	// claim_sets as marking those fields themselves required, publishing
+	// constraints that reject valid queries. An opaque object says less
+	// and nothing false.
+
+	// DCQLQuery is the query this presentation asks for, in the DCQL that
+	// OpenID4VP specifies.
+	DCQLQuery   *openid4vp.DCQL                        `json:"dcql_query" validate:"required" swaggertype:"object"`
+	Validations map[string][]openid4vp.ClaimValidation `json:"validations,omitempty" validate:"omitempty,dive,dive" swaggertype:"object"`
 
 	// SessionID is a reuse hint sourced ONLY from the request body (which
 	// mirrors the tab-scoped sessionStorage value). The HTTP layer
@@ -568,6 +530,16 @@ type UIInteractionReply struct {
 }
 
 // UIInteraction handles front-end interactions, replying with an Authorization Request that contains a Request URI and DCQL query, the latter for UI to show.
+//
+//	@Summary		UI interaction
+//	@ID				ui-interaction
+//	@Description	Starts a presentation from a caller-supplied DCQL query and returns the authorization request, a QR code, and the session id. The reply is data, so the caller renders the request on its own page. Note that this endpoint authenticates no client.
+//	@Tags			verifier
+//	@Accept			json
+//	@Produce		json
+//	@Success		200	{object}	UIInteractionReply		"Success"
+//	@Param			req	body		UIInteractionRequest	true	" "
+//	@Router			/ui/interaction [post]
 func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (*UIInteractionReply, error) {
 	// A request carrying no query at all, which is not merely invalid:
 	// everything below dereferences it, so this PANICS without the
@@ -680,12 +652,16 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 		// What the request objects below are issued with, kept so the
 		// response is checked against it and not against a later config.
 		TransactionDataResponseModes: transactionDataModes,
-		Code:                         "",
-		RequestURI:                   "",
-		WalletURI:                    "",
-		Forfeited:                    false,
-		State:                        state,
-		ClientID:                     uiClientID,
+		// The same rule for the zkp_req offer those objects carry in
+		// client_metadata.vp_formats_supported - see circuitZkRequestFor.
+		OfferedZkpReqSystemIDs:    c.offeredZkpReqSystemIDs(),
+		OfferedZkpReqProofSystems: c.offeredZkpReqProofSystems(),
+		Code:                      "",
+		RequestURI:                "",
+		WalletURI:                 "",
+		Forfeited:                 false,
+		State:                     state,
+		ClientID:                  uiClientID,
 		// How long the user has to complete the presentation.
 		//
 		// This was 0, and isSessionActive reads 0 as "never expires" - so
@@ -714,6 +690,19 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	responseURI, err := url.JoinPath(c.cfg.Verifier.PublicURL, "verification", "direct_post")
 	if err != nil {
 		return nil, fmt.Errorf("failed to construct response URI: %w", err)
+	}
+	// Pinned on the session, like the zkp_req offer above: this exact
+	// string goes into the request object below and into the mdoc
+	// SessionTranscript the wallet builds its proof over, so verification
+	// has to read back what was SENT rather than recompute it from a
+	// configuration that may have moved.
+	authorizationContext.ZkResponseURI = responseURI
+	// And the DC API channel's other half. An error here is not fatal:
+	// the object below is only minted when the DC API is in play, and the
+	// verification path falls back to the configuration and reports the
+	// same problem there.
+	if dcAPIOrigin, originErr := c.dcAPIOrigin(); originErr == nil {
+		authorizationContext.ZkDCAPIOrigin = dcAPIOrigin
 	}
 
 	// direct_post.jwt: encrypted, cross-device-network delivery. Nothing is
@@ -784,6 +773,19 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 		requestObject.ClientMetadata.AuthorizationEncryptedResponseENC = "A256GCM"
 	}
 
+	// The mode the wallet was actually told to use, taken FROM the
+	// object rather than repeated as a constant, so the session and
+	// the request cannot come to disagree.
+	//
+	// This is the REDIRECT object's mode. The DC API copy minted in
+	// dcAPIAuthorizationRequest overrides it with dc_api.jwt, so one
+	// session legitimately serves two modes - and what is recorded
+	// here is the one the link and the QR code carry. The verification
+	// path reads it only for a response that arrived over the redirect
+	// channel; a DC API response is identified by its own flag and
+	// never checked against this field.
+	authorizationContext.ResponseMode = requestObject.ResponseMode
+
 	if err := c.cacheService.AuthContext.Save(ctx, authorizationContext); err != nil {
 		return nil, err
 	}
@@ -817,7 +819,7 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	}
 
 	if c.cfg.Verifier.DigitalCredentials.Enable {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authorizationContext)
 		if err != nil {
 			return nil, err
 		}
@@ -905,7 +907,7 @@ func (c *Client) tryReuseInFlightSession(ctx context.Context, req *UIInteraction
 	// request each time so the in-tab attempt has a valid request_uri; the
 	// existing entry (if any) times out on its own.
 	if c.cfg.Verifier.DigitalCredentials.Enable {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authCtx)
 		if err != nil {
 			return nil, false, err
 		}
@@ -930,8 +932,16 @@ func (c *Client) tryReuseInFlightSession(ctx context.Context, req *UIInteraction
 // that reuses an in-flight session, and a resume - want exactly this, and
 // the only thing that differed between their copies was how many values
 // each returns on the way out.
-func (c *Client) dcAPIAuthorizationRequest(ctx context.Context, requestObject *openid4vp.RequestObject) (string, error) {
-	dcAPIOrigin, err := c.dcAPIOrigin()
+func (c *Client) dcAPIAuthorizationRequest(ctx context.Context, requestObject *openid4vp.RequestObject, authCtx *cache.AuthorizationContext) (string, error) {
+	// The SESSION's origin, not the configuration's. A reload and a
+	// resume both mint a fresh DC API object, and deriving
+	// expected_origins from the configuration each time meant a
+	// public_url changed mid-session handed the wallet one origin while
+	// verification read back the one the session was opened with - the
+	// proof would be built over an origin this verifier would not accept,
+	// which is the failure pinning it exists to prevent, arrived at from
+	// the other side.
+	dcAPIOrigin, err := c.dcAPIOriginFor(authCtx)
 	if err != nil {
 		return "", fmt.Errorf("dc_api request_object: %w", err)
 	}
@@ -1215,7 +1225,7 @@ func (c *Client) UIResume(ctx context.Context, sessionID string) (*UIResumeReply
 	// that was not among them (the DC API switched on since).
 	dcAPIAllowed := len(authCtx.TransactionData) == 0 || slices.Contains(authCtx.TransactionDataResponseModes, openid4vp.ResponseModeDCAPIJWT)
 	if c.cfg.Verifier.DigitalCredentials.Enable && dcAPIAllowed {
-		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject)
+		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authCtx)
 		if err != nil {
 			return nil, err
 		}
@@ -1225,8 +1235,8 @@ func (c *Client) UIResume(ctx context.Context, sessionID string) (*UIResumeReply
 
 // sameDCQLQuery reports whether two DCQL queries are equivalent for the
 // purposes of session reuse. Compared by canonical JSON: DCQL contains
-// []*string paths and interface{} values that reflect.DeepEqual would trip
-// over, and the request object serializes through the same encoder before
+// claims path pointers and interface{} values that reflect.DeepEqual would
+// trip over, and the request object serializes through the same encoder before
 // it ever reaches a wallet - so wire-shape equality is the right test.
 func sameDCQLQuery(a, b *openid4vp.DCQL) bool {
 	if a == nil || b == nil {
@@ -1262,12 +1272,6 @@ func sameValidations(a, b map[string][]openid4vp.ClaimValidation) bool {
 	return bytes.Equal(ja, jb)
 }
 
-// claimPathKey returns a string key for a claim path for use in exclusion sets.
-// Uses a null byte separator to avoid ambiguity when segments contain dots.
-func claimPathKey(path []string) string {
-	return strings.Join(path, "\x00")
-}
-
 // jwtRegisteredClaims are standard JWT/SD-JWT claims that should not appear in DCQL queries.
 var jwtRegisteredClaims = map[string]bool{
 	"iss":    true,
@@ -1285,35 +1289,84 @@ func jwtRegisteredClaim(name string) bool {
 	return jwtRegisteredClaims[name]
 }
 
-// stringPathToPtrPath converts a []string path to a []*string path.
-// The sentinel string "null" is converted back to nil (representing JSON null
-// for DCQL array element access).
-func stringPathToPtrPath(path []string) []*string {
-	out := make([]*string, len(path))
-	for i := range path {
-		if path[i] == "null" {
-			out[i] = nil
-		} else {
-			s := path[i]
-			out[i] = &s
+// presetClaims returns the claims a preset requests of a credential: the
+// claims the preset lists, or the VCTM's leaf claims, without the excluded
+// ones.
+func presetClaims(scopeCfg *model.VerificationPresetScope, meta *model.CredentialMetadata) []UIPresetClaim {
+	var paths []claimpath.Pointer
+	excluded := map[string]bool{}
+	if scopeCfg != nil {
+		for _, claim := range scopeCfg.Claims {
+			paths = append(paths, claim.Path)
+		}
+		for _, claim := range scopeCfg.ExcludeClaims {
+			excluded[claim.Path.String()] = true
+		}
+	}
+	if len(paths) == 0 {
+		paths = vctmLeafClaims(meta)
+	}
+	var out []UIPresetClaim
+	for _, path := range paths {
+		if !excluded[path.String()] {
+			out = append(out, UIPresetClaim{Path: path})
 		}
 	}
 	return out
 }
 
-// ptrPathToStringPath converts a []*string path to a []string path.
-// Nil elements are represented as the literal string "null" for use in
-// config-level structures (e.g. exclusion sets) that don't support nil.
-func ptrPathToStringPath(path []*string) []string {
-	out := make([]string, len(path))
-	for i, p := range path {
-		if p == nil {
-			out[i] = "null"
-		} else {
-			out[i] = *p
+// vctmLeafClaims returns the requestable VCTM claim paths no other claim
+// path extends. An array-element path (e.g. ["nationalities", null])
+// supersedes its parent (["nationalities"]). The key "null" of a leaf is
+// null, as the earlier release requested it.
+func vctmLeafClaims(meta *model.CredentialMetadata) []claimpath.Pointer {
+	if meta == nil {
+		return nil
+	}
+	vctm := meta.GetVCTM()
+	if vctm == nil {
+		return nil
+	}
+	all := requestableClaims(vctm)
+	parents := map[string]bool{}
+	for _, p := range all {
+		for _, ancestor := range p.Ancestors() {
+			parents[ancestor.String()] = true
 		}
 	}
-	return out
+	var leaves []claimpath.Pointer
+	for _, p := range all {
+		if !parents[p.String()] {
+			leaves = append(leaves, nullKeysAsNull(p))
+		}
+	}
+	return leaves
+}
+
+// nullKeysAsNull returns p with each key "null" read as null.
+func nullKeysAsNull(p claimpath.Pointer) claimpath.Pointer {
+	return p.Map(func(c claimpath.Component) claimpath.Component {
+		if key, ok := c.KeyName(); ok && key == "null" {
+			return claimpath.All()
+		}
+		return c
+	})
+}
+
+// requestableClaims returns the VCTM claim paths, without the JWT
+// registered claims and the claims without a path component.
+func requestableClaims(vctm *sdjwtvc.VCTM) []claimpath.Pointer {
+	var paths []claimpath.Pointer
+	for _, vc := range vctm.Claims {
+		if vc.Path.Len() == 0 {
+			continue
+		}
+		if name, ok := vc.Path.FirstKey(); ok && jwtRegisteredClaim(name) {
+			continue
+		}
+		paths = append(paths, vc.Path)
+	}
+	return paths
 }
 
 // augmentDCQLFromVCTM enriches the DCQL query using VCTM metadata.
@@ -1335,93 +1388,115 @@ func (c *Client) augmentDCQLFromVCTM(dcql *openid4vp.DCQL) {
 		if meta == nil || meta.VCTM == nil {
 			continue
 		}
-
-		// Collect nested object sub-paths from VCTM (paths with len>=2 where all elements are non-nil)
-		childPaths := make(map[string][][]*string) // parentKey -> list of child paths
-		atomicParents := make(map[string]bool)
-		independentChildren := make(map[string][][]*string)
-		for _, vc := range meta.VCTM.Claims {
-			if len(vc.Path) >= 2 && vc.Path[0] != nil && vc.Path[len(vc.Path)-1] != nil {
-				parentKey := claimPtrPathKey(vc.Path[:1])
-				childPaths[parentKey] = append(childPaths[parentKey], vc.Path)
-				// sd "never" children ride inside the parent's disclosure, so request the parent.
-				if vc.SD == "never" {
-					atomicParents[parentKey] = true
-				} else {
-					independentChildren[parentKey] = append(independentChildren[parentKey], vc.Path)
-				}
-			}
-		}
-
-		// Build set of existing claim paths
-		existing := make(map[string]bool, len(cred.Claims))
-		for _, claim := range cred.Claims {
-			existing[claimPtrPathKey(claim.Path)] = true
-		}
-
-		// Identify parent paths that should be removed:
-		// 1. Parents that have nested object sub-paths (replace with children)
-		// 2. Parents that have a corresponding array-element path ["x", null]
-		//    (the null path already implies element-level disclosure; keeping the
-		//    parent causes wallets to skip element disclosures)
-		parentsToRemove := make(map[string]bool)
-		for _, claim := range cred.Claims {
-			if len(claim.Path) != 1 || claim.Path[0] == nil {
-				continue
-			}
-			parentKey := claimPtrPathKey(claim.Path)
-
-			// Check for array-element path: if ["x", null] is also in the query,
-			// remove the parent ["x"]
-			arrayPath := []*string{claim.Path[0], nil}
-			if existing[claimPtrPathKey(arrayPath)] {
-				parentsToRemove[parentKey] = true
-				continue
-			}
-
-			// Check for nested object children from VCTM
-			children, ok := childPaths[parentKey]
-			if !ok {
-				continue
-			}
-			if atomicParents[parentKey] {
-				// Keep the parent, but separately disclosed siblings still need requesting.
-				children = independentChildren[parentKey]
-			} else {
-				parentsToRemove[parentKey] = true
-			}
-			for _, childPath := range children {
-				childKey := claimPtrPathKey(childPath)
-				if !existing[childKey] {
-					dcql.Credentials[i].Claims = append(dcql.Credentials[i].Claims, openid4vp.ClaimQuery{Path: childPath})
-					existing[childKey] = true
-				}
-			}
-		}
-
-		// Remove parent paths that were expanded or superseded
-		if len(parentsToRemove) > 0 {
-			filtered := make([]openid4vp.ClaimQuery, 0, len(dcql.Credentials[i].Claims))
-			for _, claim := range dcql.Credentials[i].Claims {
-				key := claimPtrPathKey(claim.Path)
-				if !parentsToRemove[key] {
-					filtered = append(filtered, claim)
-				}
-			}
-			dcql.Credentials[i].Claims = filtered
-		}
+		dcql.Credentials[i].Claims = expandParentClaims(cred.Claims, vctmChildPaths(meta.VCTM))
 	}
 }
 
-// claimPtrPathKey returns a string key for a []*string path.
-func claimPtrPathKey(path []*string) string {
-	parts := make([]string, len(path))
-	for i, p := range path {
-		if p == nil {
-			parts[i] = "\x01" // sentinel for null
+// vctmChildren is the VCTM claim paths beneath one top-level claim: the
+// paths of two or more components that end in a key or an index.
+type vctmChildren struct {
+	all []claimpath.Pointer
+	// independent are the children disclosed apart from the parent: those
+	// whose sd is not "never".
+	independent []claimpath.Pointer
+	// atomic is set when a child is sd "never", so it is disclosed only
+	// with its parent.
+	atomic bool
+}
+
+// vctmChildPaths returns the children of each top-level VCTM claim, by the
+// rendering of its pointer.
+func vctmChildPaths(vctm *sdjwtvc.VCTM) map[string]vctmChildren {
+	children := map[string]vctmChildren{}
+	for _, vc := range vctm.Claims {
+		last, ok := vc.Path.Last()
+		if !ok || vc.Path.Len() < 2 || last.IsAll() {
+			continue
+		}
+		key, ok := vc.Path.FirstKey()
+		if !ok {
+			continue
+		}
+		parent := claimpath.Keys(key).String()
+		family := children[parent]
+		family.all = append(family.all, vc.Path)
+		if vc.SD == "never" {
+			family.atomic = true
 		} else {
-			parts[i] = *p
+			family.independent = append(family.independent, vc.Path)
+		}
+		children[parent] = family
+	}
+	return children
+}
+
+// expandParentClaims adds, for each single-key claim, the VCTM paths
+// beneath it. It drops the parent when its children replace it, and one
+// whose array-element path ["x", null] is also requested: the null path
+// already asks for element-level disclosure, and keeping the parent makes
+// wallets skip the element disclosures.
+func expandParentClaims(claims []openid4vp.ClaimQuery, children map[string]vctmChildren) []openid4vp.ClaimQuery {
+	existing := make(map[string]bool, len(claims))
+	for _, claim := range claims {
+		existing[claim.Path.String()] = true
+	}
+	removed := map[string]bool{}
+	var added []openid4vp.ClaimQuery
+	for _, claim := range claims {
+		more, replaced := parentReplacement(claim.Path, children, existing)
+		if replaced {
+			removed[claim.Path.String()] = true
+		}
+		added = append(added, more...)
+	}
+	if len(removed) == 0 && len(added) == 0 {
+		return claims
+	}
+	out := make([]openid4vp.ClaimQuery, 0, len(claims)+len(added))
+	for _, claim := range append(claims, added...) {
+		if !removed[claim.Path.String()] {
+			out = append(out, claim)
 		}
 	}
-	return strings.Join(parts, "\x00")
+	return out
+}
+
+// parentReplacement returns the VCTM paths beneath a single-key claim path
+// that the query does not have yet, and reports whether they supersede the
+// parent. A parent with an sd "never" child stays, and only its children
+// disclosed apart from it are added. existing records the paths it
+// returns.
+func parentReplacement(path claimpath.Pointer, children map[string]vctmChildren, existing map[string]bool) ([]openid4vp.ClaimQuery, bool) {
+	key, ok := singleKey(path)
+	if !ok {
+		return nil, false
+	}
+	if existing[claimpath.New(claimpath.Key(key), claimpath.All()).String()] {
+		return nil, true
+	}
+	family, ok := children[path.String()]
+	if !ok {
+		return nil, false
+	}
+	wanted := family.all
+	if family.atomic {
+		wanted = family.independent
+	}
+	var added []openid4vp.ClaimQuery
+	for _, child := range wanted {
+		if !existing[child.String()] {
+			added = append(added, openid4vp.ClaimQuery{Path: child})
+			existing[child.String()] = true
+		}
+	}
+	return added, !family.atomic
+}
+
+// singleKey returns the key of a pointer that is one key.
+func singleKey(path claimpath.Pointer) (string, bool) {
+	keys, ok := path.KeyNames()
+	if !ok || len(keys) != 1 {
+		return "", false
+	}
+	return keys[0], true
 }

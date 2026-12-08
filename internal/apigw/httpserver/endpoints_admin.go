@@ -5,9 +5,9 @@ import (
 	"net/http"
 
 	"github.com/SUNET/vc/internal/apigw/apiv1"
+	"github.com/SUNET/vc/pkg/credential"
 	"github.com/SUNET/vc/pkg/model"
 	"github.com/SUNET/vc/pkg/resourcereach"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -135,16 +135,7 @@ func (s *Service) endpointAdminStatus(ctx context.Context, c *gin.Context) (any,
 	if auth := session.Get(adminSessionKey); auth == true {
 		subject, _ := session.Get("admin_subject").(string)
 
-		var allScopes []string
-		scopeTemplates := map[string]any{}
-		if s.cfg.Common != nil {
-			for scope, cm := range s.cfg.Common.CredentialMetadata {
-				allScopes = append(allScopes, scope)
-				if cm != nil && cm.VCTM != nil {
-					scopeTemplates[scope] = buildClaimTemplate(cm.VCTM.Claims)
-				}
-			}
-		}
+		allScopes, scopeTemplates := s.scopeClaimTemplates()
 
 		// This page serves every route, so it shows the union over all of them.
 		reach, err := resourcereach.ResolveOnAnyRoute(s.spocpEngine, spocpService, subject)
@@ -166,7 +157,9 @@ func (s *Service) endpointAdminStatus(ctx context.Context, c *gin.Context) (any,
 		scopes := filterAllowedScopes(allScopes, reach)
 
 		// Determine if running without authentication (anonymous mode).
-		authEnabled := s.cfg.APIGW != nil && (s.cfg.APIGW.APIServer.APIAuth.OIDC.Enable || s.cfg.APIGW.APIServer.APIAuth.JWKS.Enable)
+		authEnabled := s.cfg.APIGW != nil && s.cfg.APIGW.APIServer.APIAuth.Enabled()
+		// A reset needs an operator: an anonymous session has none.
+		_, hasOperator := operatorOf(c)
 
 		// Scopes eligible for the datastore pre-authorized offer UI action.
 		preauthScopes := []string{}
@@ -194,7 +187,9 @@ func (s *Service) endpointAdminStatus(ctx context.Context, c *gin.Context) (any,
 			"has_identity_mapping":      reach.ReachesScope(resourcereach.IdentityMappingScope),
 			"csrf_token":                session.Get("csrf_token"),
 			"unrestricted":              !authEnabled,
+			"has_operator":              hasOperator,
 			"preauth_scopes":            preauthScopes,
+			"unique_commitment_entries": apiv1.ResettableEntries(s.cfg, scopes),
 		}, nil
 	}
 	return gin.H{"authenticated": false}, nil
@@ -211,38 +206,31 @@ func filterAllowedScopes(allScopes []string, reach resourcereach.Reach) []string
 	return scopes
 }
 
-// buildClaimTemplate creates a nested map from VCTM claims with empty string values
-func buildClaimTemplate(claims []sdjwtvc.Claim) map[string]any {
-	result := map[string]any{}
-	for _, claim := range claims {
-		if len(claim.Path) == 0 {
+// scopeClaimTemplates returns every credential scope, and the claim
+// template of each scope with a VCTM. It logs a scope whose template
+// cannot be built, and returns no template for it.
+func (s *Service) scopeClaimTemplates() ([]string, map[string]any) {
+	var scopes []string
+	templates := map[string]any{}
+	if s.cfg.Common == nil {
+		return scopes, templates
+	}
+	for scope, cm := range s.cfg.Common.CredentialMetadata {
+		scopes = append(scopes, scope)
+		if cm == nil || cm.VCTM == nil {
 			continue
 		}
-		current := result
-		for i, p := range claim.Path {
-			if p == nil {
-				continue
-			}
-			if i == len(claim.Path)-1 {
-				// Leaf — only set placeholder if not already a nested map
-				if _, ok := current[*p].(map[string]any); !ok {
-					current[*p] = ""
-				}
-			} else {
-				// Intermediate — ensure nested map exists
-				if existing, ok := current[*p]; !ok {
-					current[*p] = map[string]any{}
-				} else if _, ok := existing.(map[string]any); !ok {
-					// Overwrite leaf placeholder with nested map
-					current[*p] = map[string]any{}
-				}
-				if nested, ok := current[*p].(map[string]any); ok {
-					current = nested
-				}
-			}
+		template, err := credential.ClaimTemplate(cm.VCTM.Claims)
+		if err != nil {
+			s.log.Error(err, "the admin claim template of a scope cannot be built", "scope", scope)
+			continue
 		}
+		for _, claim := range template.ObjectAndArray {
+			s.log.Warn("the VCTM declares a claim as an object and as an array; the admin claim template shows it as an object", "scope", scope, "claim", claim.String())
+		}
+		templates[scope] = template.Document
 	}
-	return result
+	return scopes, templates
 }
 
 func (s *Service) endpointAdminLogout(ctx context.Context, c *gin.Context) (any, error) {
