@@ -936,4 +936,10 @@ func (a jwksKeyResolverAdapter) ResolveKey(ctx context.Context, issuer string, k
 type nymAuthVerifierKey struct {
 	systemID string
 	config   string
+	// issuerAlg is the issuer's signature algorithm the loaded build
+	// was built for. Part of the key, because a P-256 and a P-384
+	// build of one system and configuration are different artifacts
+	// with different verifier handles, and caching them together
+	// would hand a presentation whichever was loaded first.
+	issuerAlg string
 }

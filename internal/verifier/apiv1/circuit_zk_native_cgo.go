@@ -44,6 +44,21 @@ func (c *Client) verifyCircuitZkPresentation(
 		return nil, err
 	}
 
+	// The issuer's algorithm follows the key that was RESOLVED off
+	// the credential's trusted chain, never anything the holder
+	// stated, and it is what selects the circuit build: a P-384
+	// issuer must be checked by the P-384 build or not at all.
+	//
+	// An error here is this deployment meeting a credential whose
+	// curve no circuit implements. Unclassified, so it surfaces as a
+	// 5xx per the doctrine at the top of circuit_zk_refusal.go - the
+	// holder presented a credential from an issuer this verifier
+	// trusts, and having no circuit for it is ours to fix.
+	issuerAlg, err := nymauth.AlgorithmForCurve(key.Curve)
+	if err != nil {
+		return nil, fmt.Errorf("zkp_req: %w", err)
+	}
+
 	// checked counts the items whose proof was ACTUALLY verified.
 	//
 	// The loop below calls the native verifier once per pseudonym
@@ -125,17 +140,36 @@ func (c *Client) verifyCircuitZkPresentation(
 		// pseudonym, a pseudonym this build cannot hold - still name
 		// what is actually wrong rather than the first thing a
 		// half-built request trips over.
-		if err := request.Check(); err != nil {
+		// The entry before the check, because the check needs it:
+		// the algorithms the selected build was built for are what
+		// the issuer key is compared against and what the challenge's
+		// COSE header is derived from. A map lookup, with no artifact
+		// read behind it, so this still happens before anything
+		// expensive.
+		entry, err := c.nymAuthEntry(presentation.SystemID, config, issuerAlg.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		// A per-item copy. The configuration is the item's, so the
+		// build - and with it the algorithms - can differ between two
+		// items of one presentation, and mutating the shared request
+		// would carry one item's build into the next one's check.
+		itemRequest := request
+		itemRequest.IssuerAlg = entry.IssuerAlg
+		itemRequest.DeviceAlg = entry.DeviceAlg
+
+		if err := itemRequest.Check(); err != nil {
 			return nil, fmt.Errorf("zkp_req: this verifier's own request cannot be verified against: %w", err)
 		}
 
-		backend, err := c.circuitZkVerifier(ctx, presentation.SystemID, config)
+		backend, err := c.circuitZkVerifier(ctx, presentation.SystemID, config, issuerAlg.ID)
 		if err != nil {
 			return nil, err
 		}
 
 		copy(claimedArray[:], claimed)
-		pseudonym, err := backend.Verify(request, claimedArray, presentation.Proof)
+		pseudonym, err := backend.Verify(itemRequest, claimedArray, presentation.Proof)
 		if errors.Is(err, verifier.ErrBackendFault) {
 			// Not a refusal: the backend never got as far as the
 			// proof. A panic caught at the FFI boundary, a circuit
@@ -215,30 +249,27 @@ func circuitZkConfigOf(item openid4vp.ReqItem) (string, error) {
 // the configuration, and the two together are what the allowlist is
 // keyed by - a verifier may allow both Longfellow and Vega for one
 // configuration, and they are different artifacts.
-func (c *Client) circuitZkVerifier(ctx context.Context, systemID, config string) (verifier.Backend, error) {
+func (c *Client) circuitZkVerifier(ctx context.Context, systemID, config, issuerAlg string) (verifier.Backend, error) {
 	c.nymAuthMu.Lock()
 	defer c.nymAuthMu.Unlock()
 
-	key := nymAuthVerifierKey{systemID: systemID, config: config}
+	key := nymAuthVerifierKey{systemID: systemID, config: config, issuerAlg: issuerAlg}
 	if loaded, ok := c.nymAuthVerifiers[key]; ok {
 		return loaded, nil
 	}
-	if c.nymAuthCircuits == nil {
-		return nil, fmt.Errorf("zkp_req: verifier.nym_auth is not enabled")
-	}
 
-	entry, err := c.nymAuthCircuits.Entry(systemID, config)
+	entry, err := c.nymAuthEntry(systemID, config, issuerAlg)
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := c.nymAuthCircuits.Artifact(ctx, systemID, config)
+	artifact, err := c.nymAuthCircuits.Artifact(ctx, systemID, config, issuerAlg)
 	if err != nil {
 		return nil, err
 	}
 
 	backend, err := newNymAuthBackend(entry, artifact)
 	if err != nil {
-		return nil, fmt.Errorf("zkp_req: loading the %q %q circuit: %w", systemID, config, err)
+		return nil, fmt.Errorf("zkp_req: loading the %s circuit: %w", entry, err)
 	}
 
 	if c.nymAuthVerifiers == nil {
@@ -246,8 +277,22 @@ func (c *Client) circuitZkVerifier(ctx context.Context, systemID, config string)
 	}
 	c.nymAuthVerifiers[key] = backend
 	c.log.Info("Loaded a nym_auth circuit", "system_id", systemID, "config", config,
+		"issuer_alg", entry.IssuerAlg, "device_alg", entry.DeviceAlg,
 		"artifact_bytes", entry.Bytes, "artifact_sha256", entry.SHA256)
 	return backend, nil
+}
+
+// nymAuthEntry is the allowed build for a system, configuration and
+// issuer algorithm - a map lookup, with no artifact behind it.
+//
+// Separate from circuitZkVerifier because the request has to be
+// checked against the build's algorithms BEFORE a megabyte of artifact
+// is read, and because loading is the step that needs the lock.
+func (c *Client) nymAuthEntry(systemID, config, issuerAlg string) (circuits.Entry, error) {
+	if c.nymAuthCircuits == nil {
+		return circuits.Entry{}, fmt.Errorf("zkp_req: verifier.nym_auth is not enabled")
+	}
+	return c.nymAuthCircuits.Entry(systemID, config, issuerAlg)
 }
 
 // newNymAuthBackend builds the verifier that belongs to an allowed
