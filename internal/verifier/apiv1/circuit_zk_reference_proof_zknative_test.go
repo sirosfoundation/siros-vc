@@ -192,8 +192,11 @@ func clientWithBackend(t *testing.T, f referenceFixture) *Client {
 	t.Cleanup(func() { _ = backend.Close() })
 
 	client, _ := CreateTestClientWithMock(t, nil)
-	client.nymAuthVerifiers = map[nymAuthVerifierKey]verifier.Backend{
-		{systemID: f.systemID, config: "default"}: backend,
+	client.nymAuthVerifiers = map[nymAuthVerifierKey]loadedNymAuthCircuit{
+		{systemID: f.systemID, config: "default", issuerAlg: f.entry.IssuerAlg}: {
+			backend: backend,
+			entry:   f.entry,
+		},
 	}
 	return client
 }
@@ -207,7 +210,12 @@ func referenceFixtures(t *testing.T) map[string]referenceFixture {
 		"vega": loadReferenceFixture(t,
 			"../../../third_party/zk-cred-vega/test-vectors/nymauth",
 			"shapes.zst", "reference-proof.bin",
-			circuits.Entry{SystemID: nymauth.SystemVegaNymAuth, Config: "default"}),
+			circuits.Entry{
+				SystemID:  nymauth.SystemVegaNymAuth,
+				Config:    "default",
+				IssuerAlg: nymauth.AlgES256,
+				DeviceAlg: nymauth.AlgES256,
+			}),
 	}
 }
 

@@ -4,6 +4,8 @@ package apiv1
 
 import (
 	"errors"
+	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/SUNET/vc/pkg/nymauth/circuits"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,8 +34,20 @@ func faultTestClient(t *testing.T, systemID, config string, backend verifier.Bac
 	t.Helper()
 	return &Client{
 		cfg: &model.Cfg{Verifier: &model.Verifier{}},
-		nymAuthVerifiers: map[nymAuthVerifierKey]verifier.Backend{
-			{systemID: systemID, config: config}: backend,
+		nymAuthVerifiers: map[nymAuthVerifierKey]loadedNymAuthCircuit{
+			{systemID: systemID, config: config, issuerAlg: nymauth.AlgES256}: {
+				backend: backend,
+				// The P-256 build, which is what the fixture's
+				// issuer key is on. Stated rather than left zero,
+				// so the request this client checks is the one a
+				// loaded allowlist would have produced.
+				entry: circuits.Entry{
+					SystemID:  systemID,
+					Config:    config,
+					IssuerAlg: nymauth.AlgES256,
+					DeviceAlg: nymauth.AlgES256,
+				},
+			},
 		},
 	}
 }

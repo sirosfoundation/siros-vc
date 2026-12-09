@@ -60,9 +60,9 @@ type Client struct {
 	// the allowlist is ever loaded.
 	nymAuthCircuits *circuits.Allowlist
 
-	// nymAuthVerifiers caches one loaded circuit handle per build -
-	// proof system AND pseudonym configuration, which is what the
-	// allowlist is keyed by. Loading is the expensive step - about
+	// nymAuthVerifiers caches one loaded circuit per build - proof
+	// system, pseudonym configuration AND issuer algorithm, which is
+	// what selects an allowlist entry. Loading is the expensive step - about
 	// 0.15 s and a megabyte of artifact for Longfellow, and for Vega
 	// roughly 12.5 MB of verifier key derived from the shapes - and
 	// neither handle holds any interior mutability, so one per build is
@@ -72,9 +72,16 @@ type Client struct {
 	// an artifact is the allowed entry's system_id, decided when the
 	// handle is loaded, and nothing above that point distinguishes them.
 	//
+	// The ENTRY travels with the handle, because the two must agree:
+	// the algorithms a request is checked against are the ones the
+	// loaded artifact was built for, and reading them from the
+	// allowlist again on each presentation would let a cached handle
+	// outlive the entry that produced it. It also keeps a cache hit
+	// from needing the allowlist at all.
+	//
 	// Populated only in a build with the "zknative" tag; the default
 	// build cannot construct one and refuses before it would try.
-	nymAuthVerifiers map[nymAuthVerifierKey]verifier.Backend
+	nymAuthVerifiers map[nymAuthVerifierKey]loadedNymAuthCircuit
 	nymAuthMu        sync.Mutex
 
 	// registrationCertificate is the Registrar-issued WRPRC presented to
@@ -933,7 +940,23 @@ func (a jwksKeyResolverAdapter) ResolveKey(ctx context.Context, issuer string, k
 //
 // Here rather than in the zknative-tagged file because the Client
 // struct above names it, and that struct is in every build.
+// loadedNymAuthCircuit is a loaded verifier together with the
+// allowlist entry it was loaded from.
+//
+// One value, so the handle and the statement about what it verifies
+// cannot be fetched from two places and disagree.
+type loadedNymAuthCircuit struct {
+	backend verifier.Backend
+	entry   circuits.Entry
+}
+
 type nymAuthVerifierKey struct {
 	systemID string
 	config   string
+	// issuerAlg is the issuer's signature algorithm the loaded build
+	// was built for. Part of the key, because a P-256 and a P-384
+	// build of one system and configuration are different artifacts
+	// with different verifier handles, and caching them together
+	// would hand a presentation whichever was loaded first.
+	issuerAlg string
 }
