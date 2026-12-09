@@ -41,8 +41,14 @@ const (
 // is a load failure, never a verification against the wrong circuit:
 // the loader checks the artifact against them.
 var longfellowFixtureParams = circuits.Entry{
-	SystemID:      nymauth.SystemLongfellowNymAuth,
-	Config:        "default",
+	SystemID: nymauth.SystemLongfellowNymAuth,
+	Config:   "default",
+	// The published nym_auth vectors are a P-256 build, which is
+	// what every circuit in the catalog is today. Stated rather than
+	// left to the default, because these entries stand in for what a
+	// loaded allowlist produces and that resolves them.
+	IssuerAlg:     nymauth.AlgES256,
+	DeviceAlg:     nymauth.AlgES256,
 	BlockEncHash:  6983,
 	BlockEncSig:   4679,
 	HashCircuitID: "5f8c75ae5c3893ef6ab6a079628cb385ba85e95a85437d58570c455289d75729",
