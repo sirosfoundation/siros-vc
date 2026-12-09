@@ -507,30 +507,70 @@ func Verify1(sign1 *COSESign1, payload []byte, pubKey crypto.PublicKey, external
 	return verifySignature(toBeSigned, sign1.Signature, pubKey, algorithm)
 }
 
+// verifySignature checks a COSE_Sign1 signature against the key the
+// x5chain resolved to.
+//
+// THE KEY IS CHECKED AGAINST THE ALGORITHM, with checked assertions.
+// Both sides arrive from the credential: the algorithm from the
+// protected header and the key from the certificate chain, and
+// nothing earlier requires them to agree. Asserting the type without
+// checking turned a mismatch - a header saying -7 over an Ed25519
+// certificate - into a panic in the middle of verification, which
+// takes the process down rather than refusing one bad credential.
 func verifySignature(data, signature []byte, pubKey crypto.PublicKey, algorithm int64) error {
 	switch algorithm {
 	case AlgorithmES256, AlgorithmES384, AlgorithmES512:
-		return verifyECDSA(data, signature, pubKey.(*ecdsa.PublicKey), algorithm)
+		key, ok := pubKey.(*ecdsa.PublicKey)
+		if !ok {
+			return fmt.Errorf("algorithm %d is ECDSA, but the signing key is %T", algorithm, pubKey)
+		}
+		return verifyECDSA(data, signature, key, algorithm)
 	case AlgorithmEdDSA:
-		return verifyEdDSA(data, signature, pubKey.(ed25519.PublicKey))
+		key, ok := pubKey.(ed25519.PublicKey)
+		if !ok {
+			return fmt.Errorf("algorithm %d is EdDSA, but the signing key is %T", algorithm, pubKey)
+		}
+		return verifyEdDSA(data, signature, key)
 	default:
 		return fmt.Errorf("unsupported algorithm: %d", algorithm)
 	}
 }
 
+// verifyECDSA checks an ECDSA signature, requiring the key to be on
+// the curve the algorithm names.
+//
+// ISO/IEC 18013-5 pairs each of these algorithms with one curve
+// (9.1.3.4, from RFC 9053 Section 2.1), and the curve decides the
+// coordinate width this reads R and S at. A -7 header over a P-384
+// key is therefore not a signature this can check: splitting a
+// 64-byte signature out of a P-384 key's 96-byte one reads two
+// numbers nobody signed. It fails either way, but as "signature
+// verification failed", which sends the reader of that error looking
+// for a corrupt credential rather than a mismatched pair.
+//
+// Refusing it is also what RFC 9864 is for: -7 is polymorphic, so the
+// header alone does not name the algorithm and only the pair does.
 func verifyECDSA(data, signature []byte, pubKey *ecdsa.PublicKey, algorithm int64) error {
 	var h hash.Hash
 	var byteLen int
+	var curve elliptic.Curve
 	switch algorithm {
 	case AlgorithmES256:
-		h = sha256.New()
-		byteLen = 32
+		h, byteLen, curve = sha256.New(), 32, elliptic.P256()
 	case AlgorithmES384:
-		h = sha512.New384()
-		byteLen = 48
+		h, byteLen, curve = sha512.New384(), 48, elliptic.P384()
 	case AlgorithmES512:
-		h = sha512.New()
-		byteLen = 66
+		h, byteLen, curve = sha512.New(), 66, elliptic.P521()
+	default:
+		// Unreachable from verifySignature, which switches on the
+		// same three. Returned rather than left to fall through,
+		// because the fall-through wrote a nil hash and panicked on
+		// the next line.
+		return fmt.Errorf("algorithm %d is not an ECDSA algorithm this verifies", algorithm)
+	}
+	if pubKey.Curve != curve {
+		return fmt.Errorf("algorithm %d is %s, but the signing key is on %s",
+			algorithm, curve.Params().Name, curveName(pubKey.Curve))
 	}
 
 	h.Write(data)
@@ -550,7 +590,29 @@ func verifyECDSA(data, signature []byte, pubKey *ecdsa.PublicKey, algorithm int6
 	return nil
 }
 
+// curveName names a curve for an error, without assuming it has
+// Params: a key carrying a nil curve reaches here from a certificate
+// this process parsed, and panicking while explaining a refusal is
+// the bug this function exists inside of.
+func curveName(curve elliptic.Curve) string {
+	if curve == nil {
+		return "no named curve"
+	}
+	return curve.Params().Name
+}
+
+// verifyEdDSA checks an Ed25519 signature.
+//
+// The length guard is not redundant with the type assertion:
+// ed25519.PublicKey is a []byte, so a slice of any length carries
+// that type, and ed25519.Verify PANICS when it is not 32 bytes. An
+// Ed448 key that reached here as raw bytes would take the process
+// down.
 func verifyEdDSA(data, signature []byte, pubKey ed25519.PublicKey) error {
+	if len(pubKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("an EdDSA signing key is %d bytes, and this one is %d; Ed448 and the other EdDSA curves are not supported",
+			ed25519.PublicKeySize, len(pubKey))
+	}
 	if !ed25519.Verify(pubKey, data, signature) {
 		return fmt.Errorf("EdDSA signature verification failed")
 	}

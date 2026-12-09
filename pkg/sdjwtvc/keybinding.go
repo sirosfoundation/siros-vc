@@ -71,8 +71,13 @@ func CreateKeyBindingJWT(sdJWT, nonce, audience string, holderPrivateKey any, ha
 		claims["transaction_data_hashes_alg"] = kbOpts.transactionDataHashesAlg
 	}
 
-	// Determine signing method from private key
-	signingMethod, algName := jose.GetSigningMethodFromKey(holderPrivateKey)
+	// Determine signing method from private key. A key this cannot
+	// name is refused here rather than given a header naming an
+	// algorithm it was not signed with.
+	signingMethod, algName, err := jose.GetSigningMethodFromKey(holderPrivateKey)
+	if err != nil {
+		return "", fmt.Errorf("key binding JWT: %w", err)
+	}
 
 	// Create JWT header
 	// Per section 4.3: typ MUST be "kb+jwt"

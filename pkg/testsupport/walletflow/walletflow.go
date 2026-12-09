@@ -82,7 +82,8 @@ func SyntheticSDJWT(t testing.TB, key *ecdsa.PrivateKey) string {
 		},
 	}
 
-	signingMethod, _ := jose.GetSigningMethodFromKey(key)
+	signingMethod, _, err := jose.GetSigningMethodFromKey(key)
+	require.NoError(t, err, "naming the algorithm for the synthetic SD-JWT's key")
 	token := jwtv5.NewWithClaims(signingMethod, claims)
 	signed, err := token.SignedString(key)
 	require.NoError(t, err, "signing synthetic SD-JWT")
@@ -97,7 +98,8 @@ func SyntheticSDJWT(t testing.TB, key *ecdsa.PrivateKey) string {
 func signWithJWK(t testing.TB, key *ecdsa.PrivateKey, typ string, claims jwtv5.MapClaims) string {
 	t.Helper()
 
-	signingMethod, alg := jose.GetSigningMethodFromKey(key)
+	signingMethod, alg, err := jose.GetSigningMethodFromKey(key)
+	require.NoError(t, err, "naming the algorithm for this key")
 	token := jwtv5.NewWithClaims(signingMethod, claims)
 	token.Header["typ"] = typ
 	// alg from jose, not the library default: GetSigningMethodFromKey decides

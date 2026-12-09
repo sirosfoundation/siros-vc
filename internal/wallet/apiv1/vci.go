@@ -916,7 +916,13 @@ func (c *Client) sendNotification(ctx context.Context, notificationEndpoint, acc
 // compares against its own identifier, so the endpoint produces "aud
 // claim does not match expected audience" and no issuance completes.
 func (c *Client) createProofJWT(ctx context.Context, audience, cNonce string) (string, error) {
-	_, alg := jose.GetSigningMethodFromKey(c.signingKey)
+	// One lookup for both the header and the signing method, so the
+	// `alg` this proof announces and the method that signs it cannot
+	// come from two answers.
+	signingMethod, alg, err := jose.GetSigningMethodFromKey(c.signingKey)
+	if err != nil {
+		return "", fmt.Errorf("proof JWT: %w", err)
+	}
 
 	header := jwtv5.MapClaims{
 		"typ": "openid4vci-proof+jwt",
@@ -940,7 +946,6 @@ func (c *Client) createProofJWT(ctx context.Context, audience, cNonce string) (s
 		body["iss"] = c.cfg.Wallet.ClientID
 	}
 
-	signingMethod, _ := jose.GetSigningMethodFromKey(c.signingKey)
 	token := jwtv5.NewWithClaims(signingMethod, body)
 	maps.Copy(token.Header, header)
 
@@ -980,7 +985,11 @@ func dpopHTU(uri string) string {
 }
 
 func (c *Client) createDPoPProof(method, uri, accessToken string) (string, error) {
-	_, alg := jose.GetSigningMethodFromKey(c.signingKey)
+	// One lookup, for the same reason as createProofJWT.
+	signingMethod, alg, err := jose.GetSigningMethodFromKey(c.signingKey)
+	if err != nil {
+		return "", fmt.Errorf("DPoP proof: %w", err)
+	}
 
 	jwkData, err := c.publicKeyJWK()
 	if err != nil {
@@ -1005,7 +1014,6 @@ func (c *Client) createDPoPProof(method, uri, accessToken string) (string, error
 		body["ath"] = base64.RawURLEncoding.EncodeToString(h[:])
 	}
 
-	signingMethod, _ := jose.GetSigningMethodFromKey(c.signingKey)
 	token := jwtv5.NewWithClaims(signingMethod, body)
 	maps.Copy(token.Header, header)
 

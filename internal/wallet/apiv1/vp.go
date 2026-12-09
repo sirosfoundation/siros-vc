@@ -336,8 +336,13 @@ func (c *Client) buildVPToken(ctx context.Context, credentials []string, ro *ope
 
 // createKeyBindingJWT creates a key binding JWT for SD-JWT presentation
 func (c *Client) createKeyBindingJWT(nonce, audience, sdJWT string, transactionData []string) (string, error) {
-	signingMethod, alg := jose.GetSigningMethodFromKey(c.signingKey)
-	_ = alg
+	// The jwt library writes `alg` from the signing method, so the
+	// name is not needed here - but a key this cannot name is still
+	// refused rather than signed under a guess.
+	signingMethod, _, err := jose.GetSigningMethodFromKey(c.signingKey)
+	if err != nil {
+		return "", fmt.Errorf("key binding JWT: %w", err)
+	}
 
 	sdHash, err := computeSDHash(sdJWT)
 	if err != nil {

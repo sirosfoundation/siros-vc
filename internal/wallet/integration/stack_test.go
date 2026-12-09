@@ -1445,7 +1445,8 @@ func createKeyBindingJWT(t *testing.T, nonce, audience, sdJWT string, key *ecdsa
 		"sd_hash": base64.RawURLEncoding.EncodeToString(sdHash[:]),
 	}
 
-	signingMethod, _ := jose.GetSigningMethodFromKey(key)
+	signingMethod, _, errAlgkey := jose.GetSigningMethodFromKey(key)
+	require.NoError(t, errAlgkey)
 	token := jwtv5.NewWithClaims(signingMethod, body)
 	token.Header["typ"] = "kb+jwt"
 

@@ -68,40 +68,63 @@ func MakeJWT(ctx context.Context, header, body jwt.MapClaims, signer pki.Signer)
 	return signingInput + "." + signatureB64, nil
 }
 
-// GetSigningMethodFromKey determines the JWT signing method and algorithm name from the private key
-func GetSigningMethodFromKey(privateKey any) (jwt.SigningMethod, string) {
-	// Check if the key is RSA
-	if rsaKey, ok := privateKey.(*rsa.PrivateKey); ok {
-		// Determine RSA algorithm based on key size
-		keySize := rsaKey.N.BitLen()
-		switch {
-		case keySize >= 4096:
-			return jwt.SigningMethodRS512, "RS512"
-		case keySize >= 3072:
-			return jwt.SigningMethodRS384, "RS384"
+// GetSigningMethodFromKey determines the JWT signing method and
+// algorithm name from the private key.
+//
+// IT REFUSES A KEY IT CANNOT NAME, and never falls back.
+//
+// The returned name becomes the JWT's `alg` header, which is a
+// statement about how the signature was made and what a verifier must
+// check it with. It used to answer "ES256" for an EC key on any
+// unrecognised curve and for every key type it did not know -
+// Ed25519, Ed448, ML-DSA, or nil - so a token could carry a header
+// naming an algorithm nothing had signed it with. The signing step
+// then failed with the jwt library's own type error, pointing at the
+// method rather than at the key that chose it; where it did not fail,
+// the verifier was told the wrong thing.
+//
+// Growing the list is how a new algorithm gets support here. The
+// error names the key so the next one is a line, not an
+// investigation.
+func GetSigningMethodFromKey(privateKey any) (jwt.SigningMethod, string, error) {
+	switch key := privateKey.(type) {
+	case *rsa.PrivateKey:
+		// RSA's identifier does not pin the key size, so this picks
+		// the digest the key is large enough to be worth - the one
+		// place where a size still decides an algorithm.
+		switch size := key.N.BitLen(); {
+		case size >= 4096:
+			return jwt.SigningMethodRS512, "RS512", nil
+		case size >= 3072:
+			return jwt.SigningMethodRS384, "RS384", nil
 		default:
-			return jwt.SigningMethodRS256, "RS256"
+			return jwt.SigningMethodRS256, "RS256", nil
 		}
-	}
 
-	// Check if the key is ECDSA
-	if ecKey, ok := privateKey.(*ecdsa.PrivateKey); ok {
-		// Determine algorithm based on the curve of the ECDSA key
-		switch ecKey.Curve.Params().Name {
+	case *ecdsa.PrivateKey:
+		if key.Curve == nil {
+			return nil, "", fmt.Errorf("the ECDSA signing key names no curve")
+		}
+		// The curve decides it: JOSE's ES256, ES384 and ES512 are
+		// each specified for exactly one (RFC 7518, Section 3.4), so
+		// a key on any other curve has no name here.
+		switch name := key.Curve.Params().Name; name {
 		case "P-256":
-			return jwt.SigningMethodES256, "ES256"
+			return jwt.SigningMethodES256, "ES256", nil
 		case "P-384":
-			return jwt.SigningMethodES384, "ES384"
+			return jwt.SigningMethodES384, "ES384", nil
 		case "P-521":
-			return jwt.SigningMethodES512, "ES512"
+			return jwt.SigningMethodES512, "ES512", nil
 		default:
-			// Default to ES256 for unknown curves
-			return jwt.SigningMethodES256, "ES256"
+			return nil, "", fmt.Errorf("no JOSE algorithm signs with an ECDSA key on %s; JWS registers ES256, ES384 and ES512, for P-256, P-384 and P-521", name)
 		}
-	}
 
-	// Default to ES256 if key type is unknown
-	return jwt.SigningMethodES256, "ES256"
+	case nil:
+		return nil, "", fmt.Errorf("no signing key")
+
+	default:
+		return nil, "", fmt.Errorf("no JOSE algorithm is configured here for a %T signing key", privateKey)
+	}
 }
 
 // ExtractClaim extracts a specific claim from a JWT without validation

@@ -26,7 +26,13 @@ type testSigner struct {
 }
 
 func newTestSigner(key any, kid string) *testSigner {
-	method, algo := jose.GetSigningMethodFromKey(key)
+	// This helper has no testing.TB, and its 19 call sites all hand
+	// it a key the suite just generated. A key with no algorithm here
+	// is the suite miswired, not a case under test.
+	method, algo, err := jose.GetSigningMethodFromKey(key)
+	if err != nil {
+		panic("newTestSigner: " + err.Error())
+	}
 	var pubKey any
 	switch k := key.(type) {
 	case *ecdsa.PrivateKey:

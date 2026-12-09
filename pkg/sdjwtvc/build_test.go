@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/jose"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -288,26 +287,6 @@ func TestBuildCredentialWithSigner_EmptyVCT(t *testing.T) {
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "empty vct field")
-}
-
-func TestGetSigningMethodFromKey_UnknownKeyType(t *testing.T) {
-	// Test with a non-crypto key type
-	signingMethod, algName := jose.GetSigningMethodFromKey("not a key")
-
-	// Should default to ES256
-	assert.NotNil(t, signingMethod)
-	assert.Equal(t, "ES256", algName)
-}
-
-func TestGetSigningMethodFromKey_UnknownECDSACurve(t *testing.T) {
-	// Create a key with a custom curve (this is theoretical)
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-
-	// Test that it defaults to ES256 for known curves
-	signingMethod, algName := jose.GetSigningMethodFromKey(privateKey)
-	assert.NotNil(t, signingMethod)
-	assert.Equal(t, "ES256", algName)
 }
 
 // Helper function to split token by dots (JWT structure)
