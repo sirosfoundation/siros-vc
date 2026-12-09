@@ -113,16 +113,16 @@
 package statusserviceclient
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/SUNET/vc/pkg/jose"
 	"github.com/SUNET/vc/pkg/pki"
 
 	"github.com/SUNET/vc/pkg/logger"
@@ -131,6 +131,20 @@ import (
 // Status is a draft-ietf-oauth-status-list-21 status value, as accepted by
 // PATCH /status/{listID}/{idx}.
 type Status string
+
+// defaultClientAssertionAlgorithms is what siros-status-service
+// accepts today (see its internal/clientassertion.Verify). Config
+// widens it; nothing here narrows it silently.
+var defaultClientAssertionAlgorithms = []string{"ES256"}
+
+// ecdsaCurveFor names the curve a JOSE ECDSA algorithm is specified
+// for (RFC 7518 Section 3.4), so a mismatch can say what the declared
+// algorithm actually needs rather than only that the pair disagrees.
+var ecdsaCurveFor = map[string]string{
+	"ES256": "P-256",
+	"ES384": "P-384",
+	"ES512": "P-521",
+}
 
 const (
 	StatusValid     Status = "VALID"
@@ -161,6 +175,20 @@ type Config struct {
 	// allocation, and one may be shared with anything else in the
 	// process. pkg/pki's own signers are.
 	Signer pki.Signer
+	// ClientAssertionAlgorithms names the JWS algorithms the status
+	// service accepts for client assertions. Defaults to ES256, which is
+	// what siros-status-service accepts today.
+	//
+	// It is configuration rather than a constant because the SERVICE's
+	// set is what decides it: an issuer whose credential-signing key is
+	// ES384 should be able to reuse that key for the status service the
+	// moment the service accepts ES384, without a release here. Widening
+	// it before the service does only moves the rejection from this
+	// process to the first request.
+	//
+	// The check fails closed: a Signer whose algorithm is not listed is
+	// refused when the client is built.
+	ClientAssertionAlgorithms []string
 	// PoolSize is the target number of pre-allocated entries. Defaults to
 	// 50 when zero.
 	PoolSize int
@@ -344,19 +372,32 @@ func New(cfg Config, log *logger.Log) (*Client, error) {
 		return nil, fmt.Errorf("statusserviceclient: Signer is required")
 	}
 	// Checked here rather than left to the first request: the status
-	// service rejects a non-ES256 assertion, a rejection is retried, and a
-	// misconfiguration would otherwise surface as a slow loop of 4xx rather
-	// than as the configuration error it is.
-	if alg := cfg.Signer.Algorithm(); alg != "ES256" {
-		return nil, fmt.Errorf("statusserviceclient: Signer must sign ES256 (the status service's client assertions), got %s", alg)
+	// service rejects an assertion it cannot verify, a rejection is
+	// retried, and a misconfiguration would otherwise surface as a slow
+	// loop of 4xx rather than as the configuration error it is.
+	if len(cfg.ClientAssertionAlgorithms) == 0 {
+		cfg.ClientAssertionAlgorithms = slices.Clone(defaultClientAssertionAlgorithms)
 	}
-	pub, ok := cfg.Signer.PublicKey().(*ecdsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("statusserviceclient: Signer must hold an EC public key, got %T", cfg.Signer.PublicKey())
+	alg := cfg.Signer.Algorithm()
+	if !slices.Contains(cfg.ClientAssertionAlgorithms, alg) {
+		return nil, fmt.Errorf("statusserviceclient: the status service accepts client assertions signed with %s, and this Signer signs %s; widen ClientAssertionAlgorithms once the service accepts it",
+			strings.Join(cfg.ClientAssertionAlgorithms, ", "), alg)
 	}
-	if pub.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("statusserviceclient: Signer must use the P-256 curve (client assertions are ES256), got %s",
-			pub.Curve.Params().Name)
+	// The signer declares its own algorithm, and the key is what can
+	// actually produce it. A signer announcing ES256 while holding a
+	// P-384 key would be accepted by the check above and then rejected
+	// by the service, so the pair is checked here too.
+	keyAlg, err := jose.AlgorithmForPublicKey(cfg.Signer.PublicKey())
+	if err != nil {
+		return nil, fmt.Errorf("statusserviceclient: Signer's public key: %w", err)
+	}
+	if keyAlg != alg {
+		if want, ok := ecdsaCurveFor[alg]; ok {
+			return nil, fmt.Errorf("statusserviceclient: Signer says it signs %s, which needs a %s key, but its key signs %s",
+				alg, want, keyAlg)
+		}
+		return nil, fmt.Errorf("statusserviceclient: Signer says it signs %s, but its %T public key signs %s",
+			alg, cfg.Signer.PublicKey(), keyAlg)
 	}
 	if cfg.PoolSize <= 0 {
 		cfg.PoolSize = defaultPoolSize

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -219,4 +221,62 @@ func ParseJWTWithJWKHeader(token string) (jwt.MapClaims, map[string]any, map[str
 	}
 
 	return claims, tokenHeader, jwkHeader, thumbprint, nil
+}
+
+// AlgorithmForPublicKey names the JOSE algorithm a public key signs
+// with, and REFUSES A KEY IT CANNOT NAME.
+//
+// It is the public-key counterpart of GetSigningMethodFromKey, for
+// the places that hold only the public half - a pki.Signer's
+// PublicKey, a `cnf` key, a certificate - and need to check an
+// algorithm somebody else declared against the key it is declared
+// for. A signer announcing ES256 while holding a P-384 key is a
+// mismatch of the kind a polymorphic identifier invites, and the pair
+// is what decides.
+func AlgorithmForPublicKey(publicKey any) (string, error) {
+	switch key := publicKey.(type) {
+	case *rsa.PublicKey:
+		switch size := key.N.BitLen(); {
+		case size >= 4096:
+			return "RS512", nil
+		case size >= 3072:
+			return "RS384", nil
+		default:
+			return "RS256", nil
+		}
+
+	case *ecdsa.PublicKey:
+		if key.Curve == nil {
+			return "", fmt.Errorf("the ECDSA key names no curve")
+		}
+		switch name := key.Curve.Params().Name; name {
+		case "P-256":
+			return "ES256", nil
+		case "P-384":
+			return "ES384", nil
+		case "P-521":
+			return "ES512", nil
+		default:
+			return "", fmt.Errorf("no JOSE algorithm signs with an ECDSA key on %s", name)
+		}
+
+	case ed25519.PublicKey:
+		if len(key) != ed25519.PublicKeySize {
+			return "", fmt.Errorf("an Ed25519 public key is %d bytes, and this one is %d", ed25519.PublicKeySize, len(key))
+		}
+		// The polymorphic name, which is what JWS has carried for
+		// Ed25519 since RFC 8037. RFC 9864 registers "Ed25519" as the
+		// fully-specified replacement; this returns what a verifier
+		// expects on the wire today.
+		return "EdDSA", nil
+
+	case *mldsa.PublicKey:
+		return MLDSAAlgorithm(key)
+
+	case nil:
+		return "", fmt.Errorf("no public key")
+
+	default:
+		return "", fmt.Errorf("no JOSE algorithm is configured here for a %T public key", publicKey)
+	}
 }
