@@ -125,7 +125,7 @@ comma                   := ,
 # Phony Targets Declaration
 # ==============================================================================
 
-.PHONY: help pki pki-clean test test-env test-js test-pkg \
+.PHONY: help pki pki-clean test test-coverage test-env test-js test-pkg \
 	build build-% \
 	docker-build docker-build-% docker-push docker-push-% docker-tag docker-tag-% docker-pull docker-archive \
 	start stop restart clean_docker_images \
@@ -295,6 +295,39 @@ test-pkg: bbs-native-lib-staged ## Test the shared packages under pkg/
 	$(info Testing pkg)
 	LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
 		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) ./pkg/...
+
+# Coverage profile for Sonar. sonar-project.properties names
+# coverage.out, and until this target existed nothing wrote it, so
+# Sonar read every line as uncovered and the quality gate failed every
+# pull request that added a line of Go.
+#
+# This runs THE SAME GO PACKAGES AS `make test` - the per-service sets
+# and ./pkg/... - because a profile covering a different set would
+# report a coverage figure for code the suite does not actually run.
+# The JS tests are not in it: Sonar reads a Go profile here.
+#
+# -covermode=atomic is set so every profile merges under one mode
+# line; the default varies with -race.
+COVERAGE_PROFILE    := coverage.out
+COVERAGE_DIR        := .coverage
+
+test-coverage: bbs-native-lib-staged ## Run `make test`'s Go suites with coverage, merged into coverage.out
+	$(info Testing with coverage)
+	@rm -rf $(COVERAGE_DIR) && mkdir -p $(COVERAGE_DIR)
+	@set -e; for svc in $(SERVICES); do \
+		echo "Covering $$svc"; \
+		LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
+		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) \
+			-covermode=atomic -coverprofile=$(COVERAGE_DIR)/$$svc.out \
+			./cmd/$$svc/... ./internal/$$svc/...; \
+	done
+	@echo "Covering pkg"
+	@LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
+		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) \
+			-covermode=atomic -coverprofile=$(COVERAGE_DIR)/pkg.out ./pkg/...
+	@# Merge: one mode line, then every profile's body.
+	@{ echo "mode: atomic"; cat $(COVERAGE_DIR)/*.out | grep -v '^mode:' || true; } > $(COVERAGE_PROFILE)
+	@echo "Wrote $(COVERAGE_PROFILE) ($$(grep -c . $(COVERAGE_PROFILE)) lines)"
 
 test-js: test-js-deps ## Run JS unit tests for staticembed helpers
 	$(info Running JS unit tests)

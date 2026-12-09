@@ -1,6 +1,7 @@
 cover.out
 coverage.html
 coverage.out
+.coverage/
 bin/
 # `go build ./developer_tools/scripts/<tool>/` drops the binary in the
 # working directory, where `git add -A` will pick it up. Build via the
