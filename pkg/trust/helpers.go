@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/SUNET/vc/pkg/jose"
 	mb "github.com/multiformats/go-multibase"
 )
 
@@ -290,6 +291,9 @@ func extractKeyFromJWK(jwk map[string]any) (crypto.PublicKey, error) {
 		return jwkToECDSA(jwk)
 	case "OKP":
 		return jwkToEd25519(jwk)
+	case jose.KeyTypeAKP:
+		// RFC 9964 ML-DSA. `alg` names the parameter set.
+		return jose.ParseAKPJWK(jwk)
 	default:
 		return nil, fmt.Errorf("unsupported key type: %s", kty)
 	}

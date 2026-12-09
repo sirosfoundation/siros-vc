@@ -4,6 +4,8 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -240,11 +242,33 @@ func holderKeyFromCnf(issuerClaims map[string]any) (crypto.PublicKey, error) {
 // mistake there is. The key type is already fixed by the Issuer, so there
 // is nothing to negotiate.
 func validMethodsFor(key crypto.PublicKey) []string {
-	switch key.(type) {
+	switch key := key.(type) {
 	case *ecdsa.PublicKey:
-		return []string{"ES256", "ES384", "ES512"}
+		// PINNED TO THE CURVE, not to ECDSA. ES256, ES384 and ES512
+		// are each specified for exactly one curve (RFC 7518 Section
+		// 3.4), so the key already decides which of the three its
+		// holder can have used; offering all three let a proof name
+		// an algorithm its own key cannot produce.
+		switch key.Curve {
+		case elliptic.P256():
+			return []string{"ES256"}
+		case elliptic.P384():
+			return []string{"ES384"}
+		case elliptic.P521():
+			return []string{"ES512"}
+		default:
+			return nil
+		}
 	case ed25519.PublicKey:
 		return []string{"EdDSA"}
+	case *mldsa.PublicKey:
+		// RFC 9964: the parameter set IS the algorithm, so only the
+		// one this key belongs to is acceptable.
+		alg, err := jose.MLDSAAlgorithm(key)
+		if err != nil {
+			return nil
+		}
+		return []string{alg}
 	case *rsa.PublicKey:
 		return []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
 	default:

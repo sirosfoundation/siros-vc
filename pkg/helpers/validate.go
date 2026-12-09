@@ -970,7 +970,9 @@ func IsAsymmetricJWSAlg(alg string) bool {
 // be served from a published key set.
 func IsAsymmetricJWKType(kty string) bool {
 	switch kty {
-	case "RSA", "EC", "OKP":
+	// AKP is RFC 9964's key type for ML-DSA, and carries its public
+	// half in `pub` rather than in `x`/`y`/`n`.
+	case "RSA", "EC", "OKP", "AKP":
 		return true
 	default:
 		return false

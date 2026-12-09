@@ -648,11 +648,21 @@ func TestJWKToPublicKey_InvalidFormat(t *testing.T) {
 			expectError: "missing x or y coordinate",
 		},
 		{
+			// OKP is supported now, so this case moved to a kty that
+			// genuinely is not one: an OKP key with no curve is a
+			// malformed OKP key, not an unknown key type.
 			name: "Unsupported key type",
+			jwkMap: map[string]any{
+				"kty": "oct",
+			},
+			expectError: "unsupported key type",
+		},
+		{
+			name: "OKP with no curve",
 			jwkMap: map[string]any{
 				"kty": "OKP",
 			},
-			expectError: "unsupported key type",
+			expectError: "no OKP curve",
 		},
 	}
 

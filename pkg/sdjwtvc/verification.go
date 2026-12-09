@@ -3,6 +3,7 @@ package sdjwtvc
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
@@ -753,6 +754,33 @@ func jwkToPublicKey(jwkMap map[string]any) (any, error) {
 			Y:     new(big.Int).SetBytes(yBytes),
 		}
 		return pubKey, nil
+
+	case "OKP":
+		// RFC 8037. Ed25519's public key is `x`, raw, which is why
+		// the length is checked here: ed25519.Verify PANICS on a key
+		// that is not 32 bytes, and this one comes from a credential.
+		crv, _ := jwkMap["crv"].(string)
+		if crv != "Ed25519" {
+			return nil, fmt.Errorf("no OKP curve %q is supported for verification; Ed25519 is, and Ed448 has no Go implementation available to this build", crv)
+		}
+		xStr, _ := jwkMap["x"].(string)
+		if xStr == "" {
+			return nil, fmt.Errorf("missing x in OKP key")
+		}
+		xBytes, err := base64.RawURLEncoding.DecodeString(xStr)
+		if err != nil {
+			return nil, fmt.Errorf("failed to decode x: %w", err)
+		}
+		if len(xBytes) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("an Ed25519 public key is %d bytes, and this one is %d",
+				ed25519.PublicKeySize, len(xBytes))
+		}
+		return ed25519.PublicKey(xBytes), nil
+
+	case jose.KeyTypeAKP:
+		// RFC 9964. `alg` names the ML-DSA parameter set, and the
+		// encoding is checked against it.
+		return jose.ParseAKPJWK(jwkMap)
 
 	case "RSA":
 		// RSA key - not implemented yet
