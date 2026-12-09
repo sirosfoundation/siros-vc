@@ -47,6 +47,8 @@ github.com/chromedp/cdproto v0.160.13 h1:Rg4JQnS4zDOkRGKeYo7sNx/U5+hkffHvlPzhjYE
 github.com/chromedp/cdproto v0.160.13/go.mod h1:h68JaIuFr9o3yiayxEYhBdvaxgYO3shDrPSYhNlyfu0=
 github.com/chromedp/chromedp v0.24.2 h1:0hN2ipWO4aKdog1g9Hc1D1hq1YjPkBmAJnb+NJMiL60=
 github.com/chromedp/chromedp v0.24.2/go.mod h1:o9EBg6rB57R25JMXR6QMIHdik4D2hiMXM0bZae58RIk=
+github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
+github.com/cloudflare/circl v1.6.5/go.mod h1:h5LNyxAc5nTue9DS5jT+48en2PSDYt3zdGnz5OstK6c=
 github.com/cloudwego/base64x v0.1.7 h1:NppS+Fgzg5ovhn4NkUXaDT3x9jldgH5ToMCqzBSi2zI=
 github.com/cloudwego/base64x v0.1.7/go.mod h1:Cu1PV9zfrSf7ET2tIbWbbEy7jO7HHJ13q4X2SQ8aWYg=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
@@ -352,6 +354,8 @@ github.com/sirosfoundation/g119612 v0.8.3 h1:uNWmGdVCMHWgrClJuLPvGSOtpKWlnYdT3N/
 github.com/sirosfoundation/g119612 v0.8.3/go.mod h1:R/D+bnespFW7ztQXeCZQs53dkHyXqH3sAg2I3Vwasoo=
 github.com/sirosfoundation/go-cryptoutil v0.7.2 h1:V6rVKSsaFD3tNL8nVHMSQ0KdRFE9K+XrFf2/yiWGe14=
 github.com/sirosfoundation/go-cryptoutil v0.7.2/go.mod h1:6JWcg/wLtALH2x6Hofa6VYX4b6XKiMNfXAVjp4yv9CA=
+github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0 h1:2wtds6iSXVjLurpuZOLUh/Ps0SMqQRh3y6nAhqcC134=
+github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0/go.mod h1:iWzxCXjU4hEG9i8Ncf3jXNNMuFKforVuEiBmdxDkTv4=
 github.com/sirosfoundation/go-spocp v0.1.0 h1:fH/jrSHS8vc+KfAzJmq3fE9OH69ShRgL7G1ihb9FCPs=
 github.com/sirosfoundation/go-spocp v0.1.0/go.mod h1:a6WtxG5hnsUzcqUt5iHmSMvyX4PLUPMDFK7FLoDMSMs=
 github.com/sirosfoundation/go-trust v0.31.0 h1:MJVGXPEdmtMTpn63HXt61D1Om5F0RSXRhaEPpMHQpxU=

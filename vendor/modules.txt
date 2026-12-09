@@ -163,6 +163,16 @@ github.com/chromedp/cdproto/webmcp
 github.com/chromedp/chromedp
 github.com/chromedp/chromedp/device
 github.com/chromedp/chromedp/kb
+# github.com/cloudflare/circl v1.6.5
+## explicit; go 1.25.0
+github.com/cloudflare/circl/ecc/goldilocks
+github.com/cloudflare/circl/internal/conv
+github.com/cloudflare/circl/internal/sha3
+github.com/cloudflare/circl/math
+github.com/cloudflare/circl/math/fp448
+github.com/cloudflare/circl/math/mlsbset
+github.com/cloudflare/circl/sign
+github.com/cloudflare/circl/sign/ed448
 # github.com/cloudwego/base64x v0.1.7
 ## explicit; go 1.17
 github.com/cloudwego/base64x
@@ -822,6 +832,9 @@ github.com/sirosfoundation/g119612/pkg/resilience
 # github.com/sirosfoundation/go-cryptoutil v0.7.2
 ## explicit; go 1.26
 github.com/sirosfoundation/go-cryptoutil
+# github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0
+## explicit; go 1.26.4
+github.com/sirosfoundation/go-cryptoutil/ed448
 # github.com/sirosfoundation/go-spocp v0.1.0
 ## explicit; go 1.23
 github.com/sirosfoundation/go-spocp
