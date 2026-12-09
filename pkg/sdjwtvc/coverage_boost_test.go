@@ -14,6 +14,7 @@ import (
 
 	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/jose"
+	"github.com/stretchr/testify/require"
 )
 
 // TestBuildCredentialWithOptions_DefaultOptions tests default option handling
@@ -314,8 +315,10 @@ func TestSign(t *testing.T) {
 			"sub": "user123",
 		}
 
-		_, algName := jose.GetSigningMethodFromKey(privateKey)
-		signingMethod, _ := jose.GetSigningMethodFromKey(privateKey)
+		_, algName, errAlgprivateKey := jose.GetSigningMethodFromKey(privateKey)
+		require.NoError(t, errAlgprivateKey)
+		signingMethod, _, errAlgprivateKey := jose.GetSigningMethodFromKey(privateKey)
+		require.NoError(t, errAlgprivateKey)
 
 		token, err := Sign(header, payload, signingMethod, privateKey)
 		if err != nil {
@@ -345,7 +348,8 @@ func TestSign(t *testing.T) {
 			"iss": make(chan int),
 		}
 
-		signingMethod, _ := jose.GetSigningMethodFromKey(privateKey)
+		signingMethod, _, errAlgprivateKey := jose.GetSigningMethodFromKey(privateKey)
+		require.NoError(t, errAlgprivateKey)
 
 		_, err = Sign(header, payload, signingMethod, privateKey)
 		if err == nil {

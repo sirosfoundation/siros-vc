@@ -11,6 +11,7 @@ import (
 
 	"github.com/SUNET/vc/pkg/claimpath"
 	"github.com/SUNET/vc/pkg/jose"
+	"github.com/stretchr/testify/require"
 )
 
 // mockFailingHash implements hash.Hash but fails on Write
@@ -96,7 +97,8 @@ func TestSign_JSONMarshalError(t *testing.T) {
 		"iss": "test",
 	}
 
-	signingMethod, _ := jose.GetSigningMethodFromKey(privateKey)
+	signingMethod, _, errAlgprivateKey := jose.GetSigningMethodFromKey(privateKey)
+	require.NoError(t, errAlgprivateKey)
 
 	_, err := Sign(header, payload, signingMethod, privateKey)
 	if err == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -108,7 +109,8 @@ func TestGetSigningMethodFromKey_RSA(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodRS256, method)
 		assert.Equal(t, "RS256", alg)
@@ -118,7 +120,8 @@ func TestGetSigningMethodFromKey_RSA(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 3072)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodRS384, method)
 		assert.Equal(t, "RS384", alg)
@@ -128,7 +131,8 @@ func TestGetSigningMethodFromKey_RSA(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 4096)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodRS512, method)
 		assert.Equal(t, "RS512", alg)
@@ -140,7 +144,8 @@ func TestGetSigningMethodFromKey_ECDSA(t *testing.T) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodES256, method)
 		assert.Equal(t, "ES256", alg)
@@ -150,7 +155,8 @@ func TestGetSigningMethodFromKey_ECDSA(t *testing.T) {
 		key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodES384, method)
 		assert.Equal(t, "ES384", alg)
@@ -160,34 +166,78 @@ func TestGetSigningMethodFromKey_ECDSA(t *testing.T) {
 		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 		require.NoError(t, err)
 
-		method, alg := GetSigningMethodFromKey(key)
+		method, alg, err := GetSigningMethodFromKey(key)
+		require.NoError(t, err)
 
 		assert.Equal(t, jwt.SigningMethodES512, method)
 		assert.Equal(t, "ES512", alg)
 	})
 }
 
-func TestGetSigningMethodFromKey_UnknownKeyType(t *testing.T) {
-	t.Run("string_defaults_to_ES256", func(t *testing.T) {
-		method, alg := GetSigningMethodFromKey("not a key")
+// A key this cannot name is REFUSED. It used to answer ES256 for all
+// of these, which put an `alg` on the token that nothing had signed
+// it with - and these very subtests asserted that, named
+// "..._defaults_to_ES256".
+func TestGetSigningMethodFromKey_RefusesAKeyItCannotName(t *testing.T) {
+	for name, key := range map[string]any{
+		"a string":            "not a key",
+		"an int":              12345,
+		"nil":                 nil,
+		"an Ed25519 key":      mustEd25519(t),
+		"an RSA PUBLIC key":   &mustRSA(t).PublicKey,
+		"an ECDSA PUBLIC key": &mustECDSA(t, elliptic.P256()).PublicKey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			method, alg, err := GetSigningMethodFromKey(key)
 
-		assert.Equal(t, jwt.SigningMethodES256, method)
-		assert.Equal(t, "ES256", alg)
+			require.Error(t, err, "%s must not be given an algorithm", name)
+			assert.Nil(t, method, "a refused key hands back no signing method")
+			assert.Empty(t, alg, "a refused key hands back no alg name, so none can reach a header")
+			assert.NotContains(t, err.Error(), "ES256",
+				"the error must not name the algorithm this used to fall back to")
+		})
+	}
+}
+
+// An EC key on a curve JWS registers no algorithm for is refused by
+// NAME, rather than labelled ES256 and signed on the wrong curve.
+func TestGetSigningMethodFromKey_RefusesAnUnregisteredCurve(t *testing.T) {
+	method, alg, err := GetSigningMethodFromKey(mustECDSA(t, elliptic.P224()))
+
+	require.Error(t, err)
+	assert.Nil(t, method)
+	assert.Empty(t, alg)
+	assert.ErrorContains(t, err, "P-224")
+}
+
+// A key carrying no curve is an error and not a panic: Params() on a
+// nil curve would take the process down while deciding an algorithm.
+func TestGetSigningMethodFromKey_RefusesAKeyWithNoCurve(t *testing.T) {
+	require.NotPanics(t, func() {
+		_, _, err := GetSigningMethodFromKey(&ecdsa.PrivateKey{})
+		assert.ErrorContains(t, err, "no curve")
 	})
+}
 
-	t.Run("int_defaults_to_ES256", func(t *testing.T) {
-		method, alg := GetSigningMethodFromKey(12345)
+func mustECDSA(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	require.NoError(t, err)
+	return key
+}
 
-		assert.Equal(t, jwt.SigningMethodES256, method)
-		assert.Equal(t, "ES256", alg)
-	})
+func mustRSA(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	return key
+}
 
-	t.Run("nil_defaults_to_ES256", func(t *testing.T) {
-		method, alg := GetSigningMethodFromKey(nil)
-
-		assert.Equal(t, jwt.SigningMethodES256, method)
-		assert.Equal(t, "ES256", alg)
-	})
+func mustEd25519(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	return key
 }
 
 // makeJWTWithJWK creates a signed JWT with the public key embedded as a JWK in the header.

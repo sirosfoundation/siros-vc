@@ -177,7 +177,10 @@ func TestComprehensiveCoverage(t *testing.T) {
 	t.Run("jose.GetSigningMethodFromKey_with_all_curve_types", func(t *testing.T) {
 		// Test P-256
 		keyP256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		method, alg := jose.GetSigningMethodFromKey(keyP256)
+		method, alg, err := jose.GetSigningMethodFromKey(keyP256)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyP256: %v", err)
+		}
 		if alg != "ES256" {
 			t.Errorf("Expected ES256 for P-256, got %s", alg)
 		}
@@ -187,49 +190,59 @@ func TestComprehensiveCoverage(t *testing.T) {
 
 		// Test P-384
 		keyP384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-		_, alg = jose.GetSigningMethodFromKey(keyP384)
+		_, alg, err = jose.GetSigningMethodFromKey(keyP384)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyP384: %v", err)
+		}
 		if alg != "ES384" {
 			t.Errorf("Expected ES384 for P-384, got %s", alg)
 		}
 
 		// Test P-521
 		keyP521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
-		_, alg = jose.GetSigningMethodFromKey(keyP521)
+		_, alg, err = jose.GetSigningMethodFromKey(keyP521)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyP521: %v", err)
+		}
 		if alg != "ES512" {
 			t.Errorf("Expected ES512 for P-521, got %s", alg)
 		}
 
 		// Test RSA 2048
 		keyRSA2048, _ := rsa.GenerateKey(rand.Reader, 2048)
-		_, alg = jose.GetSigningMethodFromKey(keyRSA2048)
+		_, alg, err = jose.GetSigningMethodFromKey(keyRSA2048)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyRSA2048: %v", err)
+		}
 		if alg != "RS256" {
 			t.Errorf("Expected RS256 for RSA 2048, got %s", alg)
 		}
 
 		// Test RSA 3072
 		keyRSA3072, _ := rsa.GenerateKey(rand.Reader, 3072)
-		_, alg = jose.GetSigningMethodFromKey(keyRSA3072)
+		_, alg, err = jose.GetSigningMethodFromKey(keyRSA3072)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyRSA3072: %v", err)
+		}
 		if alg != "RS384" {
 			t.Errorf("Expected RS384 for RSA 3072, got %s", alg)
 		}
 
 		// Test RSA 4096
 		keyRSA4096, _ := rsa.GenerateKey(rand.Reader, 4096)
-		_, alg = jose.GetSigningMethodFromKey(keyRSA4096)
+		_, alg, err = jose.GetSigningMethodFromKey(keyRSA4096)
+		if err != nil {
+			t.Fatalf("naming the algorithm for keyRSA4096: %v", err)
+		}
 		if alg != "RS512" {
 			t.Errorf("Expected RS512 for RSA 4096, got %s", alg)
 		}
 
-		// Test unknown key type (string)
-		_, alg = jose.GetSigningMethodFromKey("unknown")
-		if alg != "ES256" {
-			t.Errorf("Expected ES256 default for unknown key, got %s", alg)
-		}
-
-		// Test another unknown type (int)
-		_, alg = jose.GetSigningMethodFromKey(12345)
-		if alg != "ES256" {
-			t.Errorf("Expected ES256 default for int key, got %s", alg)
+		// A key type this cannot name is refused, not given ES256.
+		for _, notAKey := range []any{"unknown", 12345, nil} {
+			if _, _, err := jose.GetSigningMethodFromKey(notAKey); err == nil {
+				t.Errorf("Expected an error for %T, got none", notAKey)
+			}
 		}
 	})
 
