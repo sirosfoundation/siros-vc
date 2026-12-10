@@ -325,7 +325,17 @@ jobs:
 
       - name: Verifier-side packages do not depend on pkg/bbs
         run: |
-          if go list -deps ./pkg/openid4vp ./pkg/trust ./pkg/sdjwtvc | grep -q 'SUNET/vc/pkg/bbs'; then
+          # go list at the head of a pipe reports through grep's exit
+          # status, so a discovery failure used to leave grep with
+          # nothing to match - and a guard that matches nothing passes.
+          deps=$(go list -deps ./pkg/openid4vp ./pkg/trust ./pkg/sdjwtvc) || {
+            echo "::error::go list failed, so this guard could not run (see its error above)"
+            exit 1
+          }
+          # Ask the module for its own path rather than naming it. A
+          # hardcoded one stops matching the moment the module is
+          # renamed, and the guard then passes forever in silence.
+          if printf '%s\n' "$deps" | grep -q "^$(go list -m)/pkg/bbs\$"; then
             echo "::error::pkg/openid4vp, pkg/trust or pkg/sdjwtvc depends on pkg/bbs"
             exit 1
           fi
