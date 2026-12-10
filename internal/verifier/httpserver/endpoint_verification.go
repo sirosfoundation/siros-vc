@@ -10,6 +10,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// endpointVerificationRequestObject serves the signed request object.
+//
+//	@Summary		Request object
+//	@ID				verifier-verification-request-object
+//	@Description	The signed OpenID4VP authorization request a wallet fetches from the request_uri it scanned, as a compact JWT with the RFC 9101 media type application/oauth-authz-req+jwt.
+//	@Tags			openid4vp
+//	@Produce		plain
+//	@Success		200	{string}	string	"The signed request object"
+//	@Router			/verification/request-object [get]
 func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationRequestObject called")
 
@@ -35,6 +44,19 @@ func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.
 	return nil, nil
 }
 
+// endpointVerificationDirectPost receives the wallet's presentation.
+//
+//	@Summary		Direct post
+//	@ID				verifier-verification-direct-post
+//	@Description	Where the wallet posts its presentation. The verifier checks the presentation and its trust before accepting it. A same-device flow is recognised from the session cookie.
+//	@Tags			openid4vp
+//	@Accept			x-www-form-urlencoded
+//	@Produce		json
+//	@Success		200				{object}	apiv1.VerificationDirectPostResponse
+//	@Param			vp_token		formData	string	false	"The presentation, per OpenID4VP"
+//	@Param			response		formData	string	false	"The encrypted response, where the request asked for one"
+//	@Param			state			formData	string	false	"The request's state"
+//	@Router			/verification/direct_post [post]
 func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationDirectPost called")
 
@@ -59,6 +81,16 @@ func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Con
 	return reply, nil
 }
 
+// endpointVerificationCallback returns a finished verification.
+//
+//	@Summary		Verification callback
+//	@ID				verifier-verification-callback
+//	@Description	The verified claims for a response_code, for the relying party rather than the operator page. /ui/result answers the same thing for the page itself.
+//	@Tags			openid4vp
+//	@Produce		json
+//	@Success		200				{object}	apiv1.VerificationCallbackResponse
+//	@Param			response_code	query		string	true	"The code the direct post returned"
+//	@Router			/verification/callback [get]
 func (s *Service) endpointVerificationCallback(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationCallback called")
 

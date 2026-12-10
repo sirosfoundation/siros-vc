@@ -9,10 +9,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// endpointOpenIDFederationEntityConfig serves the OpenID Federation entity configuration
-// at /.well-known/openid-federation as a self-signed JWT per OpenID Federation 1.0 §5.2.
-// The underlying *openidfederation.Service (and its signer) is constructed
-// once in New(), not per request.
+// endpointOpenIDFederationEntityConfig serves the entity configuration.
+//
+//	@Summary		OpenID Federation entity configuration
+//	@ID				verifier-openid-federation
+//	@Description	This verifier's entity configuration, as a signed entity statement. Served only where the deployment takes part in a federation; otherwise 404.
+//	@Tags			discovery
+//	@Produce		plain
+//	@Success		200	{string}	string	"A signed entity statement, media type application/entity-statement+jwt"
+//	@Failure		404	{object}	nil		"The deployment does not take part in a federation"
+//	@Router			/.well-known/openid-federation [get]
 func (s *Service) endpointOpenIDFederationEntityConfig(ctx context.Context, c *gin.Context) (any, error) {
 	if s.openidFederationService == nil {
 		c.AbortWithStatus(http.StatusNotFound)

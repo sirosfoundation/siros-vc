@@ -17,6 +17,15 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
+// endpointIndex serves the verifier's own operator page.
+//
+//	@Summary		Verifier operator page
+//	@ID				verifier-index
+//	@Description	The HTML page an operator uses to build and send a presentation request. It reads /ui/metadata for the deployment's credentials and preconfigured requests, and posts to /ui/interaction.
+//	@Tags			ui
+//	@Produce		html
+//	@Success		200	{string}	string	"The operator page"
+//	@Router			/ [get]
 func (s *Service) endpointIndex(ctx context.Context, c *gin.Context) (any, error) {
 	_, span := s.tracer.Start(ctx, "httpserver:endpointIndex")
 	defer span.End()
@@ -29,6 +38,15 @@ func (s *Service) endpointIndex(ctx context.Context, c *gin.Context) (any, error
 // endpointPaymentPage serves the operator test page for EC TS12 payment
 // requests. Not found unless verifier.ts12.enable is set: the page and the
 // "payment" member of /ui/interaction it drives are one feature.
+//
+//	@Summary		Payment test page
+//	@ID				verifier-payment-page
+//	@Description	The operator page for building an EC TS12 payment request. Served only where verifier.ts12.enable is set, the same setting that admits the `payment` member of /ui/interaction.
+//	@Tags			ui
+//	@Produce		html
+//	@Success		200	{string}	string	"The payment page"
+//	@Failure		404	{object}	nil		"TS12 payments are not enabled"
+//	@Router			/payment [get]
 func (s *Service) endpointPaymentPage(ctx context.Context, c *gin.Context) (any, error) {
 	_, span := s.tracer.Start(ctx, "httpserver:endpointPaymentPage")
 	defer span.End()
@@ -41,6 +59,15 @@ func (s *Service) endpointPaymentPage(ctx context.Context, c *gin.Context) (any,
 	return nil, nil
 }
 
+// endpointUIMetadata serves what the operator page needs to render.
+//
+//	@Summary		Verifier UI metadata
+//	@ID				verifier-ui-metadata
+//	@Description	Everything the operator page renders from: the credentials this deployment can request, the preconfigured requests it offers (from verifier.presets and from presentation_requests_dir alike), the wallets it links to, and whether the Digital Credentials API is in use.
+//	@Tags			ui
+//	@Produce		json
+//	@Success		200	{object}	apiv1.UIMetadataReply
+//	@Router			/ui/metadata [get]
 func (s *Service) endpointUIMetadata(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointUIMetadata")
 	defer span.End()
@@ -57,6 +84,16 @@ func (s *Service) endpointUIMetadata(ctx context.Context, c *gin.Context) (any, 
 // endpointUIResult returns the verified credential data for a response_code
 // as JSON, so the verifier UI can render it inline (and survive an F5
 // reload) instead of navigating away to the HTML callback page.
+//
+//	@Summary		Verification result
+//	@ID				verifier-ui-result
+//	@Description	The verified claims for a response_code, so the page can render them without navigating away. The claims are sensitive and the answer is never cached. A spent or expired code answers 404; a backend fault answers 5xx, so the caller keeps the code and can retry.
+//	@Tags			ui
+//	@Produce		json
+//	@Success		200				{object}	apiv1.VerificationCallbackResponse
+//	@Failure		404				{object}	map[string]string	"The result is no longer held"
+//	@Param			response_code	query		string				true	"The code /ui/completion or the callback returned"
+//	@Router			/ui/result [get]
 func (s *Service) endpointUIResult(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointUIResult")
 	defer span.End()
@@ -94,6 +131,16 @@ func (s *Service) endpointUIResult(ctx context.Context, c *gin.Context) (any, er
 // redirect_uri is a one-shot message; without this a reload between
 // "wallet shared" and "SSE delivered" would drop the user back on the
 // preset menu with the result still cached server-side.
+//
+//	@Summary		Session completion state
+//	@ID				verifier-ui-completion
+//	@Description	Whether the wallet has answered, for a page that reloaded and missed the one-shot notification. `status` is `pending`, `complete` with a response_code for /ui/result, or `declined` with the reason the user gave. The session id comes from the query or, failing that, the session cookie.
+//	@Tags			ui
+//	@Produce		json
+//	@Success		200			{object}	map[string]string	"`status`, plus `response_code` when complete or `error` when declined"
+//	@Failure		400			{object}	map[string]string	"No session id in the query or the cookie"
+//	@Param			session_id	query		string				false	"Falls back to the session cookie"
+//	@Router			/ui/completion [get]
 func (s *Service) endpointUICompletion(ctx context.Context, c *gin.Context) (any, error) {
 	_, span := s.tracer.Start(ctx, "httpserver:endpointUICompletion")
 	defer span.End()
@@ -148,6 +195,16 @@ func (s *Service) endpointUICompletion(ctx context.Context, c *gin.Context) (any
 // answered yet, or the response_code when it already has, so the user
 // stays on their original screen across F5 instead of landing on the
 // preset menu with no indication of what was happening.
+//
+//	@Summary		Resume a reloaded session
+//	@ID				verifier-ui-resume
+//	@Description	Enough to put a reloaded page back where it was: the pending request and its QR while the wallet has not answered, or the response_code once it has. The session id comes from the query or, failing that, the session cookie.
+//	@Tags			ui
+//	@Produce		json
+//	@Success		200			{object}	apiv1.UIResumeReply
+//	@Failure		400			{object}	map[string]string	"No session id in the query or the cookie"
+//	@Param			session_id	query		string				false	"Falls back to the session cookie"
+//	@Router			/ui/resume [get]
 func (s *Service) endpointUIResume(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointUIResume")
 	defer span.End()
@@ -217,6 +274,17 @@ func (s *Service) endpointUIInteraction(ctx context.Context, c *gin.Context) (an
 }
 
 // endpointUINotify handles SSE connections for real-time notifications
+//
+//	@Summary		Session event stream
+//	@ID				verifier-ui-notify
+//	@Description	A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that fails answers 503 so the browser keeps reconnecting.
+//	@Tags			ui
+//	@Produce		plain
+//	@Success		200			{string}	string				"An event stream, media type text/event-stream"
+//	@Failure		400			{object}	map[string]string	"No session id in the query or the cookie"
+//	@Failure		503			{object}	map[string]string	"The session could not be looked up; retry"
+//	@Param			session_id	query		string				false	"Falls back to the session cookie"
+//	@Router			/ui/notify [get]
 func (s *Service) endpointUINotify(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointUINotify")
 

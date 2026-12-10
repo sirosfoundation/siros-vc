@@ -11,6 +11,16 @@ import (
 )
 
 // endpointOIDCRequestObject handles OpenID4VP request object retrieval (for OIDC flow)
+//
+//	@Summary		Request object for an OIDC session
+//	@ID				verifier-oidc-request-object
+//	@Description	The signed OpenID4VP request for a session started through /authorize, as a compact JWT with the RFC 9101 media type application/oauth-authz-req+jwt. This is what the QR code and the deep link point at.
+//	@Tags			openid4vp
+//	@Produce		plain
+//	@Success		200			{string}	string	"The signed request object"
+//	@Failure		404			{object}	nil		"Unknown session"
+//	@Param			session_id	path		string	true	"Session id, as returned by /authorize"
+//	@Router			/verification/request-object/{session_id} [get]
 func (s *Service) endpointOIDCRequestObject(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointOIDCRequestObject")
 	defer span.End()
@@ -45,6 +55,19 @@ func (s *Service) endpointOIDCRequestObject(ctx context.Context, c *gin.Context)
 }
 
 // endpointOIDCDirectPost handles OpenID4VP direct_post responses from wallet (for OIDC flow)
+//
+//	@Summary		Direct post for an OIDC session
+//	@ID				verifier-oidc-direct-post
+//	@Description	Where the wallet posts its presentation for a session started through /authorize. Always 200 with a JSON body, as OpenID4VP section 7.2 requires: a redirect would make the wallet's HTTP client follow it and spend the authorization code. A same-device web wallet gets redirect_uri in that body; a cross-device flow gets an empty object, and the tab that opened /authorize polls instead.
+//	@Tags			openid4vp
+//	@Accept			x-www-form-urlencoded
+//	@Produce		json
+//	@Success		200			{object}	map[string]string	"`redirect_uri` for a same-device flow, otherwise empty"
+//	@Failure		400			{object}	map[string]string	"`error` and `error_description`"
+//	@Param			vp_token	formData	string	false	"The presentation, per OpenID4VP"
+//	@Param			response	formData	string	false	"The encrypted response, where the request asked for one"
+//	@Param			state		formData	string	false	"The request's state"
+//	@Router			/verification/oidc-direct_post [post]
 func (s *Service) endpointOIDCDirectPost(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointOIDCDirectPost")
 	defer span.End()
@@ -91,6 +114,14 @@ func (s *Service) endpointOIDCDirectPost(ctx context.Context, c *gin.Context) (a
 }
 
 // endpointOIDCCallback handles callback requests (for OIDC flow)
+//
+//	@Summary		Callback for an OIDC session
+//	@ID				verifier-oidc-callback
+//	@Description	Sends the browser on to the relying party once the wallet has answered, carrying the authorization code. Answers 200 with no body where the session names no redirect_uri.
+//	@Tags			openid4vp
+//	@Success		302	{string}	string	"Redirect to the relying party"
+//	@Success		200	{object}	nil		"The session has no redirect_uri"
+//	@Router			/verification/oidc-callback [get]
 func (s *Service) endpointOIDCCallback(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointOIDCCallback")
 	defer span.End()
