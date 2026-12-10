@@ -5,57 +5,99 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/goccy/go-yaml"
 )
 
 // PaymentAmount accepts a JSON number or a numeric string, so the published
-// schema has to say both. swag writes only "string", the Go underlying type,
-// and no annotation can widen it - see
+// schema has to say both. swag writes only "string", the Go underlying
+// type, and no annotation can widen it - see
 // developer_tools/scripts/swagger_union_types for why. That command runs
-// after `swag init`; this guards the committed artifact so the union cannot
-// silently stop being applied.
-func TestPublishedPaymentAmountAcceptsStringAndNumber(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "docs", "verifier", "swagger.json")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading %s: %v", path, err)
-	}
-	var doc struct {
-		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]struct {
-					Type json.RawMessage `json:"type"`
-				} `json:"properties"`
-			} `json:"schemas"`
-		} `json:"components"`
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		t.Fatalf("parsing %s: %v", path, err)
-	}
+// after `swag init`; these guard the committed artifacts so the union
+// cannot silently stop being applied.
+//
+// BOTH artifacts are checked, because the tool writes both and a consumer
+// may read either. Guarding only swagger.json would leave swagger.yaml
+// free to revert to "string" with the suite still green, and a YAML
+// consumer would go on rejecting a numeric amount the service accepts.
 
-	schema, ok := doc.Components.Schemas["apiv1.UIPaymentRequest"]
-	if !ok {
-		t.Fatal("no apiv1.UIPaymentRequest schema; did swag rename it?")
-	}
-	prop, ok := schema.Properties["amount"]
-	if !ok {
-		t.Fatal("apiv1.UIPaymentRequest has no amount property")
-	}
+// amountType pulls components.schemas["apiv1.UIPaymentRequest"].
+// properties.amount.type out of an already-decoded document, failing the
+// test rather than panicking when a step is missing.
+func amountType(t *testing.T, name string, doc map[string]any) any {
+	t.Helper()
 
-	var types []string
-	if err := json.Unmarshal(prop.Type, &types); err != nil {
-		t.Fatalf("amount.type is %s, want the array [\"string\",\"number\"]; run `make swagger-verifier`: %v", prop.Type, err)
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no components object", name)
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no components.schemas object", name)
+	}
+	schema, ok := schemas["apiv1.UIPaymentRequest"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no apiv1.UIPaymentRequest schema; did swag rename it?", name)
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: apiv1.UIPaymentRequest has no properties", name)
+	}
+	property, ok := properties["amount"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: apiv1.UIPaymentRequest has no amount property", name)
+	}
+	return property["type"]
+}
+
+// assertUnion checks the type is exactly the two accepted JSON types, in
+// either order, and nothing else.
+func assertUnion(t *testing.T, name string, got any) {
+	t.Helper()
+
+	list, ok := got.([]any)
+	if !ok {
+		t.Fatalf("%s: amount.type is %v, want the array [\"string\",\"number\"]; run `make swagger-verifier`", name, got)
 	}
 	want := map[string]bool{"string": true, "number": true}
-	if len(types) != len(want) {
-		t.Fatalf("amount.type is %v, want exactly string and number", types)
+	if len(list) != len(want) {
+		t.Fatalf("%s: amount.type is %v, want exactly string and number", name, list)
 	}
-	for _, got := range types {
-		if !want[got] {
-			t.Errorf("amount.type contains %q, which PaymentAmount does not accept", got)
+	for _, entry := range list {
+		named, ok := entry.(string)
+		if !ok {
+			t.Errorf("%s: amount.type contains %v, which is not a type name", name, entry)
+			continue
 		}
-		delete(want, got)
+		if !want[named] {
+			t.Errorf("%s: amount.type contains %q, which PaymentAmount does not accept", name, named)
+		}
+		delete(want, named)
 	}
 	for missing := range want {
-		t.Errorf("amount.type omits %q, which PaymentAmount accepts", missing)
+		t.Errorf("%s: amount.type omits %q, which PaymentAmount accepts", name, missing)
+	}
+}
+
+func TestPublishedPaymentAmountAcceptsStringAndNumber(t *testing.T) {
+	for _, tc := range []struct {
+		file      string
+		unmarshal func([]byte, any) error
+	}{
+		{"swagger.json", json.Unmarshal},
+		{"swagger.yaml", yaml.Unmarshal},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			path := filepath.Join("..", "..", "..", "docs", "verifier", tc.file)
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading %s: %v", path, err)
+			}
+			doc := map[string]any{}
+			if err := tc.unmarshal(b, &doc); err != nil {
+				t.Fatalf("parsing %s: %v", path, err)
+			}
+			assertUnion(t, tc.file, amountType(t, tc.file, doc))
+		})
 	}
 }
