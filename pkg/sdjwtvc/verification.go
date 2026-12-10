@@ -761,7 +761,7 @@ func jwkToPublicKey(jwkMap map[string]any) (any, error) {
 		// that is not 32 bytes, and this one comes from a credential.
 		crv, _ := jwkMap["crv"].(string)
 		if crv != "Ed25519" {
-			return nil, fmt.Errorf("no OKP curve %q is supported for verification; Ed25519 is, and Ed448 has no Go implementation available to this build", crv)
+			return nil, fmt.Errorf("no OKP curve %q is supported for verification here; Ed25519 is. Ed448 keys can now be parsed (see pkg/keyresolver), but no Ed448 signature verification is wired into this path: golang-jwt dispatches the polymorphic \"EdDSA\" alg to Ed25519, so Ed448 needs a signing method registered under RFC 9864's fully-specified \"Ed448\" rather than widening \"EdDSA\"", crv)
 		}
 		xStr, _ := jwkMap["x"].(string)
 		if xStr == "" {
