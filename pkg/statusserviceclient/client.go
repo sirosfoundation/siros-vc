@@ -387,17 +387,21 @@ func New(cfg Config, log *logger.Log) (*Client, error) {
 	// actually produce it. A signer announcing ES256 while holding a
 	// P-384 key would be accepted by the check above and then rejected
 	// by the service, so the pair is checked here too.
-	keyAlg, err := jose.AlgorithmForPublicKey(cfg.Signer.PublicKey())
+	keyAlgs, err := jose.AlgorithmsForPublicKey(cfg.Signer.PublicKey())
 	if err != nil {
 		return nil, fmt.Errorf("statusserviceclient: Signer's public key: %w", err)
 	}
-	if keyAlg != alg {
+	// Membership, not equality. An RSA key of sufficient size produces
+	// any of six algorithms, so asking which one it signs has no answer -
+	// and picking one from the modulus size would reject a 2048-bit
+	// signer explicitly configured for RS512.
+	if !slices.Contains(keyAlgs, alg) {
 		if want, ok := ecdsaCurveFor[alg]; ok {
 			return nil, fmt.Errorf("statusserviceclient: Signer says it signs %s, which needs a %s key, but its key signs %s",
-				alg, want, keyAlg)
+				alg, want, strings.Join(keyAlgs, ", "))
 		}
 		return nil, fmt.Errorf("statusserviceclient: Signer says it signs %s, but its %T public key signs %s",
-			alg, cfg.Signer.PublicKey(), keyAlg)
+			alg, cfg.Signer.PublicKey(), strings.Join(keyAlgs, ", "))
 	}
 	if cfg.PoolSize <= 0 {
 		cfg.PoolSize = defaultPoolSize
