@@ -236,6 +236,11 @@ func ParseJWTWithJWKHeader(token string) (jwt.MapClaims, map[string]any, map[str
 func AlgorithmForPublicKey(publicKey any) (string, error) {
 	switch key := publicKey.(type) {
 	case *rsa.PublicKey:
+		// A TYPED NIL REACHES THIS CASE, not the `case nil` arm below,
+		// and so does a key carrying no modulus; both panic on BitLen.
+		if key == nil || key.N == nil {
+			return "", fmt.Errorf("the RSA key has no modulus")
+		}
 		switch size := key.N.BitLen(); {
 		case size >= 4096:
 			return "RS512", nil
@@ -246,7 +251,8 @@ func AlgorithmForPublicKey(publicKey any) (string, error) {
 		}
 
 	case *ecdsa.PublicKey:
-		if key.Curve == nil {
+		// As above: a typed nil arrives here, and reading Curve panics.
+		if key == nil || key.Curve == nil {
 			return "", fmt.Errorf("the ECDSA key names no curve")
 		}
 		switch name := key.Curve.Params().Name; name {
