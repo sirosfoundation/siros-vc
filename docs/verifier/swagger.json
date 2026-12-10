@@ -725,7 +725,8 @@
                         "type": "string"
                     },
                     "dcql_query": {
-                        "$ref": "#/components/schemas/openid4vp.DCQL"
+                        "description": "swaggertype:\"object\" for the reason UIInteractionRequest's own\nfields carry it: swag reads the `dive,required` that applies to the\nELEMENTS of credential_sets and claim_sets as marking those fields\nthemselves required, so descending into DCQL here published a\nschema that rejects a perfectly ordinary pending reply - one\nwithout either member. An opaque object says less and nothing\nfalse.",
+                        "type": "object"
                     },
                     "error": {
                         "description": "Declined-only fields.",
@@ -749,12 +750,6 @@
                         "$ref": "#/components/schemas/apiv1.UIResumeStatus"
                     },
                     "validations": {
-                        "additionalProperties": {
-                            "items": {
-                                "$ref": "#/components/schemas/openid4vp.ClaimValidation"
-                            },
-                            "type": "array"
-                        },
                         "type": "object"
                     }
                 },
@@ -1106,9 +1101,6 @@
                 },
                 "type": "object"
             },
-            "openid4vp.ClaimQuery": {
-                "type": "object"
-            },
             "openid4vp.ClaimValidation": {
                 "properties": {
                     "path": {
@@ -1135,172 +1127,6 @@
                 ],
                 "type": "object"
             },
-            "openid4vp.CredentialQuery": {
-                "properties": {
-                    "_req": {
-                        "description": "Req is the circuit_zk format's list of requested calculations.\n\nIt replaces Claims rather than accompanying it: a circuit_zk\npresentation discloses no issuer-signed attribute at all, so every\nvalue a Verifier wants is the output of a function named here. A\nquery carrying both is one the planner rejects - which this does\nnot prevent, because sending it is how a wallet gets tested.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.ReqItem"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "claim_sets": {
-                        "description": "ClaimSet OPTIONAL. A non-empty array containing arrays of identifiers for elements in claims that specifies which combinations of claims for the Credential are requested. The rules for selecting claims to send are defined in Section 6.4.1.",
-                        "items": {
-                            "items": {
-                                "type": "string"
-                            },
-                            "type": "array"
-                        },
-                        "minItems": 1,
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "claims": {
-                        "description": "Claims OPTIONAL. A non-empty array of objects as defined in Section 6.3 that specifies claims in the requested Credential. Verifiers MUST NOT point to the same claim more than once in a single query. Wallets SHOULD ignore such duplicate claim queries.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.ClaimQuery"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "format": {
-                        "description": "Format REQUIRED. A string that specifies the format of the requested Credential. Valid Credential Format Identifier values are defined in Appendix B.",
-                        "type": "string"
-                    },
-                    "id": {
-                        "description": "ID REQUIRED. A string identifying the Credential in the response and, if provided, the constraints in credential_sets. The value MUST be a non-empty string consisting of alphanumeric, underscore (_), or hyphen (-) characters. Within the Authorization Request, the same id MUST NOT be present more than once.",
-                        "type": "string"
-                    },
-                    "meta": {
-                        "$ref": "#/components/schemas/openid4vp.MetaQuery",
-                        "description": "Meta REQUIRED. An object defining additional properties requested by the Verifier that apply to the metadata and validity data of the Credential. The properties of this object are defined per Credential Format. Examples of those are in Appendix B.3.5 and Appendix B.2.3. If empty, no specific constraints are placed on the metadata or validity of the requested Credential."
-                    },
-                    "multiple": {
-                        "description": "Multiple OPTIONAL. A boolean which indicates whether multiple Credentials can be returned for this Credential Query. If omitted, the default value is false.\n\nA POINTER, for the same reason RequireCryptographicHolderBinding\nbelow is one: with a plain bool, omitempty cannot tell an absent\nmember from an explicit false, so `\"multiple\": false` - an\nordinary, valid query - did not encode back to what arrived and\nwas kept as Raw. That is not a harmless detour: a raw query is\nemitted from its original bytes, so augmentDCQLFromVCTM's rewrite\nof the shadow Claims was silently discarded and the request went\nout with the un-augmented paths.",
-                        "type": "boolean"
-                    },
-                    "require_cryptographic_holder_binding": {
-                        "description": "RequireCryptographicHolderBinding OPTIONAL. Spec default is true when omitted; nil pointer preserves that distinction from an explicit false.",
-                        "type": "boolean"
-                    },
-                    "trusted_authorities": {
-                        "description": "TrustedAuthorities OPTIONAL. A non-empty array of objects as defined in Section 6.1.1 that specifies expected authorities or trust frameworks that certify Issuers, that the Verifier will accept. Every Credential returned by the Wallet SHOULD match at least one of the conditions present in the corresponding trusted_authorities array if present.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.TrustedAuthority"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    }
-                },
-                "required": [
-                    "claim_sets",
-                    "format",
-                    "id",
-                    "meta"
-                ],
-                "type": "object"
-            },
-            "openid4vp.CredentialSetQuery": {
-                "properties": {
-                    "options": {
-                        "description": "Options REQUIRED A non-empty array, where each value in the array is a list of Credential Query identifiers representing one set of Credentials that satisfies the use case. The value of each element in the options array is a non-empty array of identifiers which reference elements in credentials.",
-                        "items": {
-                            "items": {
-                                "type": "string"
-                            },
-                            "type": "array"
-                        },
-                        "minItems": 1,
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "required": {
-                        "description": "Required OPTIONAL. Spec default is true when omitted; nil pointer preserves that distinction from an explicit false.",
-                        "type": "boolean"
-                    }
-                },
-                "required": [
-                    "options"
-                ],
-                "type": "object"
-            },
-            "openid4vp.DCQL": {
-                "properties": {
-                    "credential_sets": {
-                        "description": "CredentialSets OPTIONAL. A non-empty array of Credential Set Queries as defined in Section 6.2 that specifies additional constraints on which of the requested Credentials to return.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.CredentialSetQuery"
-                        },
-                        "minItems": 1,
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "credentials": {
-                        "description": "Credentials REQUIRED. A non-empty array of Credential Queries as defined in Section 6.1 that specify the requested Credentials.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.CredentialQuery"
-                        },
-                        "minItems": 1,
-                        "type": "array",
-                        "uniqueItems": false
-                    }
-                },
-                "required": [
-                    "credential_sets",
-                    "credentials"
-                ],
-                "type": "object"
-            },
-            "openid4vp.MetaQuery": {
-                "properties": {
-                    "doctype_value": {
-                        "description": "DoctypeValue for ISO mdoc format (mso_mdoc) and ZK-mdoc format (mso_mdoc_zk).\nString that specifies an allowed value for the doctype of the requested Verifiable Credential.",
-                        "type": "string"
-                    },
-                    "ppid_context": {
-                        "description": "PPIDContext for ZK-mdoc format (mso_mdoc_zk) only.\nAn optional verifier-supplied string that further scopes a requested\npairwise pseudonym (PPID) beyond the verifier's own identity - see\npkg/mdoc.ComputeZkVerifierContext.",
-                        "type": "string"
-                    },
-                    "schema_id_value": {
-                        "description": "SchemaIDValue is the type value for a bbs_cd source format, the\nway DoctypeValue is for mso_mdoc. Exactly one of the two\nbelongs in a zkp_req query's meta, decided by source_format.",
-                        "type": "string"
-                    },
-                    "source_format": {
-                        "description": "SourceFormat is the stored attestation a zkp_req proof is made\nover: \"mso_mdoc\" or \"bbs_cd\". It decides whether proof_time is\nrequired in the response - every approved mso_mdoc circuit checks\nthe MSO validity period, so it is required there.",
-                        "type": "string"
-                    },
-                    "type_values": {
-                        "description": "TypeValues for W3C VC format (ldp_vc, jwt_vc_json).\nA non-empty array of string arrays specifying the fully expanded types (IRIs) that the Verifier accepts.\nEach top-level array specifies one alternative to match the fully expanded type values of the Verifiable Credential.\nEach inner array specifies a set of fully expanded types that MUST be present in the credential's type property.",
-                        "items": {
-                            "items": {
-                                "type": "string"
-                            },
-                            "type": "array"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "vct_values": {
-                        "description": "VCTValues for SD-JWT VC format (dc+sd-jwt).\nA non-empty array of strings that specifies allowed values for the type of the requested Verifiable Credential.\nAll elements in the array MUST be valid type identifiers as defined in [I-D.ietf-oauth-sd-jwt-vc].\nThe Wallet MAY return Credentials that inherit from any of the specified types.",
-                        "items": {
-                            "type": "string"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    },
-                    "zk_system_type": {
-                        "description": "ZKSystemType for ZK-mdoc format (mso_mdoc_zk) only.\nA non-empty array of ZK proof system/circuit variants the Verifier is\nwilling to accept (e.g. Longfellow circuits for different attribute\ncounts). See ZKSystemTypeSpec and dcql_zk.go.",
-                        "items": {
-                            "$ref": "#/components/schemas/openid4vp.ZKSystemTypeSpec"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
-                    }
-                },
-                "type": "object"
-            },
             "openid4vp.ReqItem": {
                 "properties": {
                     "fn_id": {
@@ -1317,33 +1143,6 @@
                         "type": "string"
                     }
                 },
-                "type": "object"
-            },
-            "openid4vp.TrustedAuthority": {
-                "properties": {
-                    "type": {
-                        "description": "REQUIRED. A string uniquely identifying the type of information about the issuer trust framework. Types defined by this specification are listed below.",
-                        "enum": [
-                            "aki",
-                            "etsi_tl",
-                            "openid_federation"
-                        ],
-                        "type": "string"
-                    },
-                    "values": {
-                        "description": "REQUIRED. A non-empty array of strings, where each string (value) contains information specific to the used Trusted Authorities Query type that allows the identification of an issuer, a trust framework, or a federation that an issuer belongs to.",
-                        "items": {
-                            "type": "string"
-                        },
-                        "minItems": 1,
-                        "type": "array",
-                        "uniqueItems": false
-                    }
-                },
-                "required": [
-                    "type",
-                    "values"
-                ],
                 "type": "object"
             },
             "openid4vp.ZKSystemTypeSpec": {
@@ -1506,17 +1305,17 @@
                 "responses": {
                     "200": {
                         "content": {
-                            "text/plain": {
+                            "application/entity-statement+jwt": {
                                 "schema": {
                                     "type": "string"
                                 }
                             }
                         },
-                        "description": "A signed entity statement, media type application/entity-statement+jwt"
+                        "description": "A signed entity statement"
                     },
                     "404": {
                         "content": {
-                            "text/plain": {}
+                            "application/entity-statement+jwt": {}
                         },
                         "description": "The deployment does not take part in a federation"
                     }
@@ -1817,6 +1616,16 @@
             "post": {
                 "description": "Registers a relying party and returns its credentials, including the registration access token the RFC 7592 endpoints below require. Not served at all where dynamic registration is disabled, which is also when registration_endpoint is absent from discovery. The body is RFC 7591 client metadata: redirect_uris is required; grant_types defaults to [\"authorization_code\"] and response_types to [\"code\"], the only values accepted. Its schema is published as a free-form object - see the note in the Makefile's swagger-verifier target.",
                 "operationId": "verifier-register-client",
+                "parameters": [
+                    {
+                        "description": "An INITIAL access token, required when dynamic_registration_auth is static or jwt. Not the registration access token, which this call returns for use on the operations below",
+                        "in": "header",
+                        "name": "Authorization",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1854,6 +1663,16 @@
                             }
                         },
                         "description": "invalid_client_metadata or invalid_request"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The deployment requires an initial access token and none was accepted"
                     },
                     "404": {
                         "content": {
@@ -1903,17 +1722,17 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                    "type": "object"
                                 }
                             }
                         },
-                        "description": "Missing or wrong registration access token"
+                        "description": "Missing or wrong registration access token, and what an unknown client_id answers too. The framework's nested envelope, not a bare OAuth error object"
                     },
                     "404": {
                         "content": {
                             "application/json": {}
                         },
-                        "description": "Unknown client, or dynamic registration is disabled"
+                        "description": "Dynamic registration is disabled, so the route is not served"
                     }
                 },
                 "summary": "Delete a client registration",
@@ -1959,17 +1778,17 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                    "type": "object"
                                 }
                             }
                         },
-                        "description": "Missing or wrong registration access token"
+                        "description": "Missing or wrong registration access token - and ALSO what an unknown client_id answers, because the token cannot match one that does not exist. The body is the framework's nested envelope, not a bare OAuth error object"
                     },
                     "404": {
                         "content": {
                             "application/json": {}
                         },
-                        "description": "Unknown client, or dynamic registration is disabled"
+                        "description": "Dynamic registration is disabled, so the route is not served"
                     }
                 },
                 "summary": "Read a client registration",
@@ -1978,7 +1797,7 @@
                 ]
             },
             "put": {
-                "description": "Replaces a registered client's metadata. The body carries the complete metadata, not a patch, in the same RFC 7591 shape POST /register takes, and is published as a free-form object for the same reason.",
+                "description": "Updates a registered client's metadata, in the same RFC 7591 shape POST /register takes. An omitted or empty member - client_name, scope, jwks_uri - leaves the stored value alone rather than clearing it, so this does not remove metadata by omission. Published as a free-form object for the reason POST /register gives.",
                 "operationId": "verifier-update-client",
                 "parameters": [
                     {
@@ -2014,7 +1833,7 @@
                             }
                         }
                     },
-                    "description": "The complete replacement metadata, in the same shape",
+                    "description": "The members to change, in the same shape",
                     "required": true
                 },
                 "responses": {
@@ -2042,17 +1861,17 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                    "type": "object"
                                 }
                             }
                         },
-                        "description": "Missing or wrong registration access token"
+                        "description": "Missing or wrong registration access token, and what an unknown client_id answers too. The framework's nested envelope, not a bare OAuth error object"
                     },
                     "404": {
                         "content": {
                             "application/json": {}
                         },
-                        "description": "Unknown client, or dynamic registration is disabled"
+                        "description": "Dynamic registration is disabled, so the route is not served"
                     }
                 },
                 "summary": "Update a client registration",
@@ -2063,7 +1882,7 @@
         },
         "/token": {
             "post": {
-                "description": "Exchanges the authorization code from /authorize for an ID token and an access token. Errors answer in the OAuth 2.0 shape, with 401 reserved for an unauthenticated client.",
+                "description": "Exchanges the authorization code from /authorize for an ID token and an access token. BEWARE THE STATUS: an error is answered with 200 and a body carrying `error` and `error_description`, not with the 400 or 401 RFC 6749 section 5.2 requires, because the route writes any non-nil result as a success. A client must therefore look for `error` in the body rather than trust the status. Tracked as issue #73; this describes the endpoint as it behaves today.",
                 "operationId": "verifier-token",
                 "requestBody": {
                     "content": {
@@ -2071,7 +1890,11 @@
                             "schema": {
                                 "properties": {
                                     "client_id": {
-                                        "description": "Required for a public client",
+                                        "description": "The client this code was issued to",
+                                        "type": "string"
+                                    },
+                                    "client_secret": {
+                                        "description": "Required for a confidential client; a public client sends none",
                                         "type": "string"
                                     },
                                     "code": {
@@ -2111,33 +1934,7 @@
                                 }
                             }
                         },
-                        "description": "OK"
-                    },
-                    "400": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "additionalProperties": {
-                                        "type": "string"
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        },
-                        "description": "`error` and `error_description`"
-                    },
-                    "401": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "additionalProperties": {
-                                        "type": "string"
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        },
-                        "description": "invalid_client"
+                        "description": "The tokens - or, today, an `error` body; see the description"
                     }
                 },
                 "summary": "Token",
@@ -2253,7 +2050,7 @@
         },
         "/ui/notify": {
             "get": {
-                "description": "A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that fails answers 503 so the browser keeps reconnecting.",
+                "description": "A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that FAILS answers 503 rather than 404, so the browser keeps reconnecting instead of giving up on a session that exists. The operation is published as text/event-stream, which is what the stream itself is and the one thing a client must get right; every refusal below is in fact application/json, which swag has no way to state per status here.",
                 "operationId": "verifier-ui-notify",
                 "parameters": [
                     {
@@ -2268,17 +2065,17 @@
                 "responses": {
                     "200": {
                         "content": {
-                            "text/plain": {
+                            "text/event-stream": {
                                 "schema": {
                                     "type": "string"
                                 }
                             }
                         },
-                        "description": "An event stream, media type text/event-stream"
+                        "description": "The event stream"
                     },
                     "400": {
                         "content": {
-                            "text/plain": {
+                            "text/event-stream": {
                                 "schema": {
                                     "additionalProperties": {
                                         "type": "string"
@@ -2287,11 +2084,24 @@
                                 }
                             }
                         },
-                        "description": "No session id in the query or the cookie"
+                        "description": "No session id in the query or the cookie; application/json"
+                    },
+                    "404": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The verifier holds no such session; application/json"
                     },
                     "503": {
                         "content": {
-                            "text/plain": {
+                            "text/event-stream": {
                                 "schema": {
                                     "additionalProperties": {
                                         "type": "string"
@@ -2300,7 +2110,7 @@
                                 }
                             }
                         },
-                        "description": "The session could not be looked up; retry"
+                        "description": "The session could not be looked up; retry. application/json"
                     }
                 },
                 "summary": "Session event stream",
@@ -2445,7 +2255,7 @@
         },
         "/verification/callback": {
             "get": {
-                "description": "The verified claims for a response_code, for the relying party rather than the operator page. /ui/result answers the same thing for the page itself.",
+                "description": "The browser-facing end of a verification: it always renders the callback page, whatever the caller asks for. A client that wants the claims as data reads /ui/result instead, which answers the same verification as JSON.",
                 "operationId": "verifier-verification-callback",
                 "parameters": [
                     {
@@ -2461,13 +2271,13 @@
                 "responses": {
                     "200": {
                         "content": {
-                            "application/json": {
+                            "text/html": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apiv1.VerificationCallbackResponse"
+                                    "type": "string"
                                 }
                             }
                         },
-                        "description": "OK"
+                        "description": "The callback page"
                     }
                 },
                 "summary": "Verification callback",
@@ -2530,23 +2340,31 @@
         },
         "/verification/direct_post": {
             "post": {
-                "description": "Where the wallet posts its presentation. The verifier checks the presentation and its trust before accepting it. A same-device flow is recognised from the session cookie.",
+                "description": "Where the wallet posts its presentation. This endpoint takes the ENCRYPTED response only - VerificationDirectPostRequest has no vp_token member, so a plaintext presentation is not read. A wallet refusing instead sends error with error_description. The verifier checks the presentation and its trust before accepting it, and a same-device flow is recognised from the session cookie.",
                 "operationId": "verifier-verification-direct-post",
                 "requestBody": {
                     "content": {
                         "application/x-www-form-urlencoded": {
                             "schema": {
                                 "properties": {
+                                    "dc_api": {
+                                        "description": "The response arrived through the Digital Credentials API",
+                                        "type": "boolean"
+                                    },
+                                    "error": {
+                                        "description": "Set instead of response when the wallet refuses",
+                                        "type": "string"
+                                    },
+                                    "error_description": {
+                                        "description": "Why it refused",
+                                        "type": "string"
+                                    },
                                     "response": {
-                                        "description": "The encrypted response, where the request asked for one",
+                                        "description": "The encrypted response, per OpenID4VP",
                                         "type": "string"
                                     },
                                     "state": {
                                         "description": "The request's state",
-                                        "type": "string"
-                                    },
-                                    "vp_token": {
-                                        "description": "The presentation, per OpenID4VP",
                                         "type": "string"
                                     }
                                 },
@@ -2554,7 +2372,7 @@
                             }
                         }
                     },
-                    "description": "The presentation, per OpenID4VP"
+                    "description": "The encrypted response, per OpenID4VP"
                 },
                 "responses": {
                     "200": {
@@ -2615,8 +2433,35 @@
         },
         "/verification/oidc-callback": {
             "get": {
-                "description": "Sends the browser on to the relying party once the wallet has answered, carrying the authorization code. Answers 200 with no body where the session names no redirect_uri.",
+                "description": "Sends the browser on to the relying party once the wallet has answered, carrying through whichever of code or error it was given. Answers 200 with no body where the session names no redirect_uri.",
                 "operationId": "verifier-oidc-callback",
+                "parameters": [
+                    {
+                        "description": "The request's state; required",
+                        "in": "query",
+                        "name": "state",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The authorization code to carry to the relying party",
+                        "in": "query",
+                        "name": "code",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Carried instead of code when the flow failed",
+                        "in": "query",
+                        "name": "error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "content": {
@@ -2705,12 +2550,23 @@
         },
         "/verification/request-object": {
             "get": {
-                "description": "The signed OpenID4VP authorization request a wallet fetches from the request_uri it scanned, as a compact JWT with the RFC 9101 media type application/oauth-authz-req+jwt.",
+                "description": "The signed OpenID4VP authorization request a wallet fetches from the request_uri it scanned, as a compact JWT. RFC 9101 section 10.2 gives it the media type below; it is stated literally rather than as `plain`, which would publish text/plain and send a generated client looking for the wrong thing.",
                 "operationId": "verifier-verification-request-object",
+                "parameters": [
+                    {
+                        "description": "Identifies the cached request object. Required - this route takes no session_id, unlike the OIDC one",
+                        "in": "query",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "content": {
-                            "text/plain": {
+                            "application/oauth-authz-req+jwt": {
                                 "schema": {
                                     "type": "string"
                                 }
@@ -2727,7 +2583,7 @@
         },
         "/verification/request-object/{session_id}": {
             "get": {
-                "description": "The signed OpenID4VP request for a session started through /authorize, as a compact JWT with the RFC 9101 media type application/oauth-authz-req+jwt. This is what the QR code and the deep link point at.",
+                "description": "The signed OpenID4VP request for a session started through /authorize, as a compact JWT. RFC 9101 section 10.2 gives it the media type below. This is what the QR code and the deep link point at.",
                 "operationId": "verifier-oidc-request-object",
                 "parameters": [
                     {
@@ -2743,7 +2599,7 @@
                 "responses": {
                     "200": {
                         "content": {
-                            "text/plain": {
+                            "application/oauth-authz-req+jwt": {
                                 "schema": {
                                     "type": "string"
                                 }
@@ -2753,7 +2609,7 @@
                     },
                     "404": {
                         "content": {
-                            "text/plain": {}
+                            "application/oauth-authz-req+jwt": {}
                         },
                         "description": "Unknown session"
                     }

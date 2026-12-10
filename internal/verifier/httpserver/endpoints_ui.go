@@ -277,12 +277,13 @@ func (s *Service) endpointUIInteraction(ctx context.Context, c *gin.Context) (an
 //
 //	@Summary		Session event stream
 //	@ID				verifier-ui-notify
-//	@Description	A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that fails answers 503 so the browser keeps reconnecting.
+//	@Description	A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that FAILS answers 503 rather than 404, so the browser keeps reconnecting instead of giving up on a session that exists. The operation is published as text/event-stream, which is what the stream itself is and the one thing a client must get right; every refusal below is in fact application/json, which swag has no way to state per status here.
 //	@Tags			ui
-//	@Produce		plain
-//	@Success		200			{string}	string				"An event stream, media type text/event-stream"
-//	@Failure		400			{object}	map[string]string	"No session id in the query or the cookie"
-//	@Failure		503			{object}	map[string]string	"The session could not be looked up; retry"
+//	@Produce		text/event-stream
+//	@Success		200			{string}	string				"The event stream"
+//	@Failure		400			{object}	map[string]string	"No session id in the query or the cookie; application/json"
+//	@Failure		404			{object}	map[string]string	"The verifier holds no such session; application/json"
+//	@Failure		503			{object}	map[string]string	"The session could not be looked up; retry. application/json"
 //	@Param			session_id	query		string				false	"Falls back to the session cookie"
 //	@Router			/ui/notify [get]
 func (s *Service) endpointUINotify(ctx context.Context, c *gin.Context) (any, error) {

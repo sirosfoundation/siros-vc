@@ -14,9 +14,9 @@ import (
 //
 //	@Summary		Request object for an OIDC session
 //	@ID				verifier-oidc-request-object
-//	@Description	The signed OpenID4VP request for a session started through /authorize, as a compact JWT with the RFC 9101 media type application/oauth-authz-req+jwt. This is what the QR code and the deep link point at.
+//	@Description	The signed OpenID4VP request for a session started through /authorize, as a compact JWT. RFC 9101 section 10.2 gives it the media type below. This is what the QR code and the deep link point at.
 //	@Tags			openid4vp
-//	@Produce		plain
+//	@Produce		application/oauth-authz-req+jwt
 //	@Success		200			{string}	string	"The signed request object"
 //	@Failure		404			{object}	nil		"Unknown session"
 //	@Param			session_id	path		string	true	"Session id, as returned by /authorize"
@@ -117,10 +117,13 @@ func (s *Service) endpointOIDCDirectPost(ctx context.Context, c *gin.Context) (a
 //
 //	@Summary		Callback for an OIDC session
 //	@ID				verifier-oidc-callback
-//	@Description	Sends the browser on to the relying party once the wallet has answered, carrying the authorization code. Answers 200 with no body where the session names no redirect_uri.
+//	@Description	Sends the browser on to the relying party once the wallet has answered, carrying through whichever of code or error it was given. Answers 200 with no body where the session names no redirect_uri.
 //	@Tags			openid4vp
-//	@Success		302	{string}	string	"Redirect to the relying party"
-//	@Success		200	{object}	nil		"The session has no redirect_uri"
+//	@Success		302		{string}	string	"Redirect to the relying party"
+//	@Success		200		{object}	nil		"The session has no redirect_uri"
+//	@Param			state	query		string	true	"The request's state; required"
+//	@Param			code	query		string	false	"The authorization code to carry to the relying party"
+//	@Param			error	query		string	false	"Carried instead of code when the flow failed"
 //	@Router			/verification/oidc-callback [get]
 func (s *Service) endpointOIDCCallback(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointOIDCCallback")

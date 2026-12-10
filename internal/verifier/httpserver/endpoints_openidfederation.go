@@ -15,8 +15,8 @@ import (
 //	@ID				verifier-openid-federation
 //	@Description	This verifier's entity configuration, as a signed entity statement. Served only where the deployment takes part in a federation; otherwise 404.
 //	@Tags			discovery
-//	@Produce		plain
-//	@Success		200	{string}	string	"A signed entity statement, media type application/entity-statement+jwt"
+//	@Produce		application/entity-statement+jwt
+//	@Success		200	{string}	string	"A signed entity statement"
 //	@Failure		404	{object}	nil		"The deployment does not take part in a federation"
 //	@Router			/.well-known/openid-federation [get]
 func (s *Service) endpointOpenIDFederationEntityConfig(ctx context.Context, c *gin.Context) (any, error) {

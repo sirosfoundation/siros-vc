@@ -171,17 +171,16 @@ func (s *Service) endpointAuthorize(ctx context.Context, c *gin.Context) (any, e
 //
 //	@Summary		Token
 //	@ID				verifier-token
-//	@Description	Exchanges the authorization code from /authorize for an ID token and an access token. Errors answer in the OAuth 2.0 shape, with 401 reserved for an unauthenticated client.
+//	@Description	Exchanges the authorization code from /authorize for an ID token and an access token. BEWARE THE STATUS: an error is answered with 200 and a body carrying `error` and `error_description`, not with the 400 or 401 RFC 6749 section 5.2 requires, because the route writes any non-nil result as a success. A client must therefore look for `error` in the body rather than trust the status. Tracked as issue #73; this describes the endpoint as it behaves today.
 //	@Tags			oauth2
 //	@Accept			x-www-form-urlencoded
 //	@Produce		json
-//	@Success		200				{object}	apiv1.TokenResponse
-//	@Failure		400				{object}	map[string]string	"`error` and `error_description`"
-//	@Failure		401				{object}	map[string]string	"invalid_client"
+//	@Success		200				{object}	apiv1.TokenResponse	"The tokens - or, today, an `error` body; see the description"
 //	@Param			grant_type		formData	string				true	"`authorization_code`, the only grant accepted"
 //	@Param			code			formData	string				true	"The code /authorize issued"
 //	@Param			redirect_uri	formData	string				true	"The same value sent to /authorize"
-//	@Param			client_id		formData	string				false	"Required for a public client"
+//	@Param			client_id		formData	string				false	"The client this code was issued to"
+//	@Param			client_secret	formData	string				false	"Required for a confidential client; a public client sends none"
 //	@Param			code_verifier	formData	string				false	"The PKCE verifier; required whenever a challenge was sent"
 //	@Router			/token [post]
 func (s *Service) endpointToken(ctx context.Context, c *gin.Context) (any, error) {
