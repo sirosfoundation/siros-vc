@@ -445,7 +445,7 @@ func splitMembers(data []byte, what string, known ...string) ([]byte, map[string
 // ORIGINAL TEXT.
 //
 // yaml.v2 resolves a non-integer scalar to a float64 and discards the
-// lexeme (vendor/gopkg.in/yaml.v2/resolve.go), so a configured
+// lexeme (gopkg.in/yaml.v2 resolve.go), so a configured
 // 1.00000000000000001 is already 1 by the time any check here could look
 // at it - and a check downstream then sees a value that is perfectly
 // stable, because the damage is upstream of it. Integers survive yaml.v2
@@ -905,7 +905,7 @@ func mergeExtraYAML(m map[string]any, extra map[string]any, reserved map[string]
 //
 // The YAML marshal path bridges through JSON, so an exactly-preserved
 // param arrives here as a json.Number - and yaml.v2 encodes one by trying
-// Int64 and falling back to Float64 (vendor/gopkg.in/yaml.v2/encode.go).
+// Int64 and falling back to Float64 (gopkg.in/yaml.v2 encode.go).
 // An integer beyond int64, or a decimal with more digits than a float64
 // holds, is therefore RENDERED DIFFERENTLY than it was configured.
 //

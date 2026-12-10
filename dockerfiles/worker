@@ -40,11 +40,30 @@ ARG ZK_CRED_BBS_REF=
 ARG ZK_CRED_LONGFELLOW_REF=
 ARG ZK_CRED_VEGA_REF=
 
+# GOTOOLCHAIN stays local: the toolchain is the one baked into this image,
+# so a go.mod the base image is too old for fails here, naming the thing to
+# fix, rather than silently building against a toolchain fetched at build
+# time.
 ENV GOTOOLCHAIN=local
-ENV GOFLAGS=-mod=vendor
-ENV GOPROXY=off
-ENV GONOSUMDB=*
-ENV GONOSUMCHECK=*
+
+# The module proxy, since there is no vendor/ to read instead. The public
+# proxy is the Go default; a deployment that builds behind its own proxy
+# passes --build-arg GOPROXY=... rather than editing this file.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
+# GONOSUMDB and GONOSUMCHECK were set to * here. GONOSUMDB is a live
+# setting - a glob list of module prefixes to fetch directly and skip the
+# checksum database for - and * meant every module. That was inert while
+# the build read vendor/ and fetched nothing; now that modules are
+# downloaded it would switch off the transparency-log check for all of
+# them, which is the guarantee that replaces the vendored tree. Dropped.
+# GONOSUMCHECK is not a setting the go command reads at all.
+
+# go.mod and go.sum alone, so the download layer is cached until the
+# dependencies themselves change rather than on every source edit.
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
