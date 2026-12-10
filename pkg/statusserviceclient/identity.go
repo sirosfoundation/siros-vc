@@ -3,6 +3,9 @@ package statusserviceclient
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -30,19 +33,9 @@ import (
 // live in an HSM: the assertion is proof of possession, and possession is
 // demonstrated by producing the signature, not by holding the bytes.
 func buildAssertion(ctx context.Context, issuerID string, signer pki.Signer, audience string, gate chan struct{}) (string, error) {
-	pub, ok := signer.PublicKey().(*ecdsa.PublicKey)
-	if !ok {
-		return "", fmt.Errorf("client assertion signer must hold an EC public key, got %T", signer.PublicKey())
-	}
-
-	jwk := josev4.JSONWebKey{Key: pub}
-	raw, err := jwk.MarshalJSON()
+	jwkMap, err := assertionJWK(signer.PublicKey())
 	if err != nil {
-		return "", fmt.Errorf("marshal client assertion jwk: %w", err)
-	}
-	var jwkMap map[string]any
-	if err := json.Unmarshal(raw, &jwkMap); err != nil {
-		return "", fmt.Errorf("unmarshal client assertion jwk: %w", err)
+		return "", err
 	}
 
 	now := time.Now()
@@ -119,4 +112,36 @@ func signWithin(ctx context.Context, gate chan struct{}, sign func() (string, er
 	case <-ctx.Done():
 		return "", fmt.Errorf("the signer did not answer within this call's deadline: %w", ctx.Err())
 	}
+}
+
+// assertionJWK renders the signer's public key for the assertion's
+// `jwk` header.
+//
+// The key type is not pinned to ECDSA: an issuer reusing an Ed25519
+// or ML-DSA signing key would otherwise be refused here even where
+// the service accepts it. What IS still refused is a key this cannot
+// render, rather than one rendered into a header a verifier would
+// read as something else.
+func assertionJWK(publicKey any) (map[string]any, error) {
+	// ML-DSA first: go-jose has no AKP, and would marshal it as an
+	// unknown key type rather than failing.
+	if key, ok := publicKey.(*mldsa.PublicKey); ok {
+		return jose.AKPJWK(key)
+	}
+
+	switch publicKey.(type) {
+	case *ecdsa.PublicKey, ed25519.PublicKey, *rsa.PublicKey:
+	default:
+		return nil, fmt.Errorf("client assertion signer holds a %T public key, which has no JWK form here", publicKey)
+	}
+
+	raw, err := (&josev4.JSONWebKey{Key: publicKey}).MarshalJSON()
+	if err != nil {
+		return nil, fmt.Errorf("marshal client assertion jwk: %w", err)
+	}
+	var jwkMap map[string]any
+	if err := json.Unmarshal(raw, &jwkMap); err != nil {
+		return nil, fmt.Errorf("unmarshal client assertion jwk: %w", err)
+	}
+	return jwkMap, nil
 }
