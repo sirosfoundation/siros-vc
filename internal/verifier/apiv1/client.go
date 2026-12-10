@@ -101,7 +101,13 @@ type Client struct {
 
 	// OIDC related
 	presentationBuilder *openid4vp.PresentationBuilder
-	claimsExtractor     *openid4vp.ClaimsExtractor
+	// presentationTemplates are the enabled templates loaded from
+	// presentation_requests_dir, kept so /ui/metadata can publish them.
+	// Only the builder was retained before, which left a deployment's
+	// curated templates loaded, used by the OIDC scope path, and invisible
+	// to the UI that advertises preconfigured requests (#64).
+	presentationTemplates []*configuration.PresentationRequestTemplate
+	claimsExtractor       *openid4vp.ClaimsExtractor
 
 	statusAggregator *status.Aggregator
 
@@ -301,7 +307,9 @@ func (c *Client) loadPresentationTemplates(ctx context.Context) error {
 	}
 
 	// Create presentation builder
-	c.presentationBuilder = openid4vp.NewPresentationBuilder(config.GetEnabledTemplates())
+	enabled := config.GetEnabledTemplates()
+	c.presentationBuilder = openid4vp.NewPresentationBuilder(enabled)
+	c.presentationTemplates = enabled
 
 	templateCount := len(config.Templates)
 	enabledCount := len(config.GetEnabledTemplates())

@@ -462,7 +462,76 @@ func (c *Client) UIMetadata(ctx context.Context) (*UIMetadataReply, error) {
 		}
 	}
 
+	c.addTemplatePresets(reply)
+
 	return reply, nil
+}
+
+// addTemplatePresets publishes the templates loaded from
+// presentation_requests_dir alongside the configured presets.
+//
+// Both answer the same question - which preconfigured requests does this
+// deployment offer - and the UI renders one section for it. Until now only
+// verifier.presets reached that section, so a deployment that curated its
+// requests as template files saw an empty list however many it had loaded,
+// and the only interface advertising them showed none (#64).
+//
+// A template is published whole or not at all, for the reason the preset
+// loop above gives: a named request that asks for less than its name says
+// is worse than no button. credential_sets is the case that forces a skip -
+// it constrains WHICH of the requested credentials satisfy the request, and
+// UIPreset has nowhere to carry it, so a template using one would render as
+// a request for all of them.
+func (c *Client) addTemplatePresets(reply *UIMetadataReply) {
+	for _, t := range c.presentationTemplates {
+		if t == nil || t.DCQLQuery == nil || len(t.DCQLQuery.Credentials) == 0 {
+			continue
+		}
+		label := t.Name
+		if label == "" {
+			label = t.ID
+		}
+		if reply.Presets != nil {
+			if _, taken := reply.Presets[label]; taken {
+				// A configured preset wins: it is the operator's own
+				// wording for that name, and silently replacing it would
+				// change what a familiar button does.
+				c.log.Info("presentation request template omitted from the verifier UI: a configured preset already uses its name",
+					"template", t.ID, "name", label)
+				continue
+			}
+		}
+		if len(t.DCQLQuery.CredentialSets) > 0 {
+			c.log.Info("presentation request template omitted from the verifier UI: credential_sets cannot be published as a preset",
+				"template", t.ID)
+			continue
+		}
+
+		creds := make([]UIPresetCredential, 0, len(t.DCQLQuery.Credentials))
+		for _, q := range t.DCQLQuery.Credentials {
+			cred := UIPresetCredential{
+				ID:     q.ID,
+				Format: q.Format,
+				Meta: UIPresetMeta{
+					VCTValues:    q.Meta.VCTValues,
+					TypeValues:   q.Meta.TypeValues,
+					DoctypeValue: q.Meta.DoctypeValue,
+				},
+			}
+			for _, claim := range q.Claims {
+				cred.Claims = append(cred.Claims, UIPresetClaim{Path: claim.Path})
+			}
+			creds = append(creds, cred)
+		}
+
+		if reply.Presets == nil {
+			reply.Presets = make(map[string]*UIPreset, len(c.presentationTemplates))
+		}
+		reply.Presets[label] = &UIPreset{
+			Label:       label,
+			Credentials: creds,
+		}
+	}
 }
 
 type UIInteractionRequest struct {
