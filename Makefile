@@ -47,10 +47,21 @@ MODULE                  := $(shell go list -m 2>/dev/null)
 # Every package test-SERVICE and test-pkg leave out, as the complement
 # of what they cover rather than a hand-kept list. Shared by test-rest
 # and test-coverage.
-UNCOVERED_PKGS           = go list ./... | sed 's|^$(MODULE)/||;s|^$(MODULE)$$||' \
+# Discovery is two steps on purpose. A pipeline's exit status is its LAST
+# command, so with `go list` at the head of this filter a package-loading
+# failure - an unresolved import in a new tool, say - was reported by the
+# trailing sed as success, leaving the package list empty. test-rest then
+# said "nothing left uncovered" and exited 0, and test-coverage skipped the
+# profile: the two targets that exist to stop CI claiming more than it
+# measures would have gone quiet in exactly the case they are for.
+GO_LIST_ALL              = go list ./...
+UNCOVERED_FILTER         = sed 's|^$(MODULE)/||;s|^$(MODULE)$$||' \
 	| grep -vE '^pkg/' \
 	| grep -vE '^(cmd|internal)/($(SERVICE_RE))(/|$$)' \
 	| grep -v '^$$' | sed 's|^|$(MODULE)/|'
+# Recipes use: $(call uncovered_pkgs)
+uncovered_pkgs = all=$$($(GO_LIST_ALL)) || { echo "package discovery failed: go list could not load every package (see its error above)" >&2; exit 1; }; \
+	pkgs=$$(printf '%s\n' "$$all" | $(UNCOVERED_FILTER))
 WORKER_SERVICES         := verifier registry apigw issuer
 
 # Docker Configuration
@@ -318,7 +329,7 @@ test-env: ## Set up test environment
 # build breakage in the commands and scripts too.
 test-rest: bbs-native-lib-staged ## Test every package no other test target reaches
 	$(info Testing everything else)
-	@pkgs=$$($(UNCOVERED_PKGS)); \
+	@$(call uncovered_pkgs); \
 	if [ -z "$$pkgs" ]; then echo "nothing left uncovered"; exit 0; fi; \
 	echo "$$pkgs" | sed 's|^$(MODULE)/|  |'; \
 	LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
@@ -355,7 +366,7 @@ test-coverage: bbs-native-lib-staged ## Run `make test`'s Go suites with coverag
 			./cmd/$$svc/... ./internal/$$svc/...; \
 	done
 	@echo "Covering everything else"
-	@pkgs=$$($(UNCOVERED_PKGS)); \
+	@$(call uncovered_pkgs); \
 	if [ -n "$$pkgs" ]; then \
 		LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
 		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) \
