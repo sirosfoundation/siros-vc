@@ -390,7 +390,7 @@ func contextLinkTarget(resp *http.Response) (string, error) {
 // The cache hands the same object to every caller, and json-gold MUTATES
 // what it is given: handling "@import" it merges the importing context's
 // members into the imported document's own map - including the "@import"
-// key itself (see vendor/github.com/piprate/json-gold/ld/context.go, "merge
+// key itself (see github.com/piprate/json-gold ld/context.go, "merge
 // import context into the outer context"). The cached document is then a
 // context that declares a nested @import, which the very next expansion
 // refuses with "must not include @import entry".

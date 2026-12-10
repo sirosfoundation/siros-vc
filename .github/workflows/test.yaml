@@ -17,6 +17,16 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: "**/*.sum"
 
+      # What the vendored tree used to guarantee. Without vendor/ the
+      # dependencies arrive from the proxy, so check them against go.sum
+      # before anything builds: verify re-hashes every module already in
+      # the cache and fails on a mismatch, and -mod=readonly (the default)
+      # refuses to edit go.mod or go.sum to make a build work.
+      - name: Verify module checksums
+        run: |
+          go mod download
+          go mod verify
+
       - name: Install Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
