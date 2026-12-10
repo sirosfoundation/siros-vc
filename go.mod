@@ -49,7 +49,8 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/russellhaering/goxmldsig v1.6.1
-	github.com/sirosfoundation/go-cryptoutil v0.7.2
+	github.com/sirosfoundation/go-cryptoutil v0.9.1
+	github.com/sirosfoundation/go-cryptoutil/ed448 v0.9.1
 	github.com/sirosfoundation/go-spocp v0.1.0
 	github.com/sirosfoundation/go-trust v0.31.0
 	github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0
@@ -182,7 +183,6 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.10 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/sirosfoundation/g119612 v0.8.3 // indirect
-	github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect

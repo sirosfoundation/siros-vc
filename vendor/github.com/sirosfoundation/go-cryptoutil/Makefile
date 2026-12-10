@@ -19,6 +19,10 @@ test: ## Run all tests
 test-brainpool: ## Run brainpool plugin tests
 	cd brainpool && go test -v -race ./...
 
+.PHONY: test-jcs
+test-jcs: ## Run jcs cryptosuite tests
+	cd jcs && go test -v -race ./...
+
 .PHONY: test-ecparams
 test-ecparams: ## Run ecparams plugin tests
 	cd ecparams && go test -v -race ./...
@@ -34,6 +38,10 @@ test-release-script: ## Test scripts/release.sh in a temp clone with a fake remo
 .PHONY: test-pkcs11pool
 test-pkcs11pool: ## Run pkcs11pool module tests (nested module, not reached by ./...)
 	cd pkcs11pool && go test -v -race ./...
+
+.PHONY: test-ed448
+test-ed448: ## Run ed448 module tests (nested module, not reached by ./...)
+	cd ed448 && go test -v -race ./...
 
 .PHONY: coverage
 coverage: ## Generate coverage report
@@ -54,12 +62,8 @@ check-coverage: install-go-test-coverage ## Check coverage thresholds
 	${GOBIN}/go-test-coverage --config=./.testcoverage.yml
 
 .PHONY: lint
-lint: ## Run golangci-lint
-	@if command -v $(GOLINT) > /dev/null 2>&1; then \
-		$(GOLINT) run ./...; \
-	else \
-		echo "golangci-lint not installed. Run: make tools"; \
-	fi
+lint: ## Run golangci-lint on every module
+	@GOLINT=$(GOLINT) ./scripts/run-module-lint.sh
 
 .PHONY: fmt
 fmt: ## Format code

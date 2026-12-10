@@ -352,10 +352,10 @@ github.com/shopspring/decimal v1.6.0 h1:DcTwjCj4tJPLuGZYsR9W0hyX9pQwMIkdo26Ig1T9
 github.com/shopspring/decimal v1.6.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
 github.com/sirosfoundation/g119612 v0.8.3 h1:uNWmGdVCMHWgrClJuLPvGSOtpKWlnYdT3N/M3eRHYJQ=
 github.com/sirosfoundation/g119612 v0.8.3/go.mod h1:R/D+bnespFW7ztQXeCZQs53dkHyXqH3sAg2I3Vwasoo=
-github.com/sirosfoundation/go-cryptoutil v0.7.2 h1:V6rVKSsaFD3tNL8nVHMSQ0KdRFE9K+XrFf2/yiWGe14=
-github.com/sirosfoundation/go-cryptoutil v0.7.2/go.mod h1:6JWcg/wLtALH2x6Hofa6VYX4b6XKiMNfXAVjp4yv9CA=
-github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0 h1:2wtds6iSXVjLurpuZOLUh/Ps0SMqQRh3y6nAhqcC134=
-github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0/go.mod h1:iWzxCXjU4hEG9i8Ncf3jXNNMuFKforVuEiBmdxDkTv4=
+github.com/sirosfoundation/go-cryptoutil v0.9.1 h1:fXDo8tuws6B9DxMbEXYAdIIVOevs9/MbLnBiozOYhXs=
+github.com/sirosfoundation/go-cryptoutil v0.9.1/go.mod h1:6JWcg/wLtALH2x6Hofa6VYX4b6XKiMNfXAVjp4yv9CA=
+github.com/sirosfoundation/go-cryptoutil/ed448 v0.9.1 h1:9eqTB9rFIzzuTas2l/nL2G7gxAp6kB6ndQIDmqVuJGo=
+github.com/sirosfoundation/go-cryptoutil/ed448 v0.9.1/go.mod h1:iWzxCXjU4hEG9i8Ncf3jXNNMuFKforVuEiBmdxDkTv4=
 github.com/sirosfoundation/go-spocp v0.1.0 h1:fH/jrSHS8vc+KfAzJmq3fE9OH69ShRgL7G1ihb9FCPs=
 github.com/sirosfoundation/go-spocp v0.1.0/go.mod h1:a6WtxG5hnsUzcqUt5iHmSMvyX4PLUPMDFK7FLoDMSMs=
 github.com/sirosfoundation/go-trust v0.31.0 h1:MJVGXPEdmtMTpn63HXt61D1Om5F0RSXRhaEPpMHQpxU=

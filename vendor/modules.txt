@@ -829,10 +829,10 @@ github.com/sirosfoundation/g119612/pkg/etsi119602/xmltypes
 github.com/sirosfoundation/g119612/pkg/etsi119612
 github.com/sirosfoundation/g119612/pkg/logging
 github.com/sirosfoundation/g119612/pkg/resilience
-# github.com/sirosfoundation/go-cryptoutil v0.7.2
+# github.com/sirosfoundation/go-cryptoutil v0.9.1
 ## explicit; go 1.26
 github.com/sirosfoundation/go-cryptoutil
-# github.com/sirosfoundation/go-cryptoutil/ed448 v0.8.0
+# github.com/sirosfoundation/go-cryptoutil/ed448 v0.9.1
 ## explicit; go 1.26.4
 github.com/sirosfoundation/go-cryptoutil/ed448
 # github.com/sirosfoundation/go-spocp v0.1.0

@@ -34,6 +34,9 @@ Zero external dependencies. Provides:
   JWS, XML-DSIG, and COSE algorithm identifiers.
 - **`keyutil.go`** — Extensible private key parsing (PKCS#8, EC, PKCS#1) plus
   key type inspection helpers.
+- **`jwk.go`** — Public-key JWKs: RFC 7638 thumbprints, key matching and
+  conversion to and from Go keys for EC, RSA, OKP (Ed25519, Ed448) and AKP
+  (ML-DSA, RFC 9964; the typed conversion needs Go 1.27 for `crypto/mldsa`).
 
 ### Brainpool Plugin (`go-cryptoutil/brainpool`)
 
@@ -41,6 +44,23 @@ Separate Go module with the gematik brainpool dependency. Provides:
 
 - `Register(ext)` — Registers brainpool P256r1, P384r1, P512r1 certificate
   parsing, signature verification, key parsing, and algorithm mappings.
+
+### Ed448 Plugin (`go-cryptoutil/ed448`)
+
+Separate Go module providing Ed448 signing and verification, which the Go
+standard library does not implement, over
+[cloudflare/circl](https://github.com/cloudflare/circl) (BSD-3-Clause).
+
+- Pure Ed448 with an empty context only — the variant RFC 8037 binds JOSE to.
+  Ed448ph and a caller-chosen context are deliberately not reachable, so there
+  is no second valid signature over the same message.
+- `Verify` returns an `error`, not a `bool`, and a key or signature of the
+  wrong length is refused before it reaches the curve code.
+- RFC 9864's **fully-specified** identifiers (`Ed448`, COSE `-53`) alongside
+  the older polymorphic `EdDSA`/`-8` pair. Prefer the fully-specified ones: a
+  deployment keyed on `EdDSA` cannot tell Ed448 from Ed25519, and so cannot
+  deprecate one without refusing the other.
+- Tested against the RFC 8032 Section 7.4 vectors.
 
 ### Explicit EC Parameters Plugin (`go-cryptoutil/ecparams`)
 
@@ -120,6 +140,9 @@ go get github.com/sirosfoundation/go-cryptoutil/brainpool
 
 # Explicit EC parameters / lenient eMRTD certificate plugin
 go get github.com/sirosfoundation/go-cryptoutil/ecparams
+
+# Ed448 signing and verification (adds the cloudflare/circl dependency)
+go get github.com/sirosfoundation/go-cryptoutil/ed448
 ```
 
 ## Usage
@@ -169,6 +192,7 @@ go-cryptoutil/           Core module (zero deps)
 ├── ecdsa.go             ECDSA raw↔ASN.1 conversion
 ├── algorithms.go        Cross-protocol algorithm registry
 ├── keyutil.go           Extensible key parsing + helpers
+├── jwk.go               JWK thumbprints, matching, key conversion
 ├── brainpool/           Plugin submodule
 │   └── brainpool.go     Brainpool P256r1/P384r1/P512r1 support
 └── ecparams/            Plugin submodule

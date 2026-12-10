@@ -101,7 +101,7 @@ func GenerateKey(rand io.Reader) (PublicKey, PrivateKey, error) {
 // Bytes returns the raw public key.
 func (k PublicKey) Bytes() []byte { return append([]byte(nil), k.key...) }
 
-// IsZero reports whether the key was never initialised. A zero
+// IsZero reports whether the key was never initialized. A zero
 // PublicKey verifies nothing: Verify refuses it rather than treating
 // it as a key that simply fails.
 func (k PublicKey) IsZero() bool { return len(k.key) != PublicKeySize }
@@ -123,7 +123,7 @@ func (k PrivateKey) Public() crypto.PublicKey {
 	return PublicKey{key: k.key.Public().(circl.PublicKey)}
 }
 
-// Seed returns the private key's seed, or nil for an uninitialised
+// Seed returns the private key's seed, or nil for an uninitialized
 // key. The guard is not decoration: circl's Seed slices the key to 57
 // bytes, which PANICS on the zero value.
 func (k PrivateKey) Seed() []byte {
@@ -133,7 +133,7 @@ func (k PrivateKey) Seed() []byte {
 	return append([]byte(nil), k.key.Seed()...)
 }
 
-// IsZero reports whether the key was never initialised.
+// IsZero reports whether the key was never initialized.
 func (k PrivateKey) IsZero() bool { return len(k.key) != PrivateKeySize }
 
 // Sign signs message with pure Ed448 and an empty context.
@@ -150,7 +150,7 @@ func (k PrivateKey) IsZero() bool { return len(k.key) != PrivateKeySize }
 // package exists to make impossible.
 func (k PrivateKey) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if k.IsZero() {
-		return nil, fmt.Errorf("the Ed448 private key is not initialised")
+		return nil, fmt.Errorf("the Ed448 private key is not initialized")
 	}
 	switch o := opts.(type) {
 	case nil:
@@ -187,7 +187,7 @@ func Verify(pub PublicKey, message, signature []byte) error {
 // JWK renders the public key as an RFC 8037 OKP JWK.
 func (k PublicKey) JWK() (map[string]any, error) {
 	if k.IsZero() {
-		return nil, fmt.Errorf("the Ed448 public key is not initialised")
+		return nil, fmt.Errorf("the Ed448 public key is not initialized")
 	}
 	return map[string]any{
 		"kty": JWKKeyType,
