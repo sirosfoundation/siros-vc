@@ -462,7 +462,141 @@ func (c *Client) UIMetadata(ctx context.Context) (*UIMetadataReply, error) {
 		}
 	}
 
+	c.addTemplatePresets(reply)
+
 	return reply, nil
+}
+
+// addTemplatePresets publishes the templates loaded from
+// presentation_requests_dir alongside the configured presets.
+//
+// Both answer the same question - which preconfigured requests does this
+// deployment offer - and the UI renders one section for it. Until now only
+// verifier.presets reached that section, so a deployment that curated its
+// requests as template files saw an empty list however many it had loaded,
+// and the only interface advertising them showed none (#64).
+//
+// A template is published whole or not at all, for the reason the preset
+// loop above gives: a named request that asks for less than its name says
+// is worse than no button. That rule is enforced by
+// unrepresentableInPreset, which FAILS CLOSED - it names what it cannot
+// carry rather than publishing a quietly narrower request.
+func (c *Client) addTemplatePresets(reply *UIMetadataReply) {
+	for _, t := range c.presentationTemplates {
+		if t == nil || t.DCQLQuery == nil || len(t.DCQLQuery.Credentials) == 0 {
+			continue
+		}
+		label := t.Name
+		if label == "" {
+			label = t.ID
+		}
+
+		// A configured preset wins: it is the operator's own wording for
+		// that name, and silently replacing it would change what a
+		// familiar button does. Checked against the CONFIGURATION, not
+		// just against what reached reply.Presets - a preset the loop
+		// above dropped (none of its credentials requestable) is still
+		// the operator's, and a template must not take its name by
+		// stepping into the gap.
+		_, configured := c.cfg.Verifier.Presets[label]
+		if _, published := reply.Presets[label]; configured || published {
+			c.log.Info("presentation request template omitted from the verifier UI: a configured preset already uses its name",
+				"template", t.ID, "name", label)
+			continue
+		}
+
+		if missing := unrepresentableInPreset(t.DCQLQuery); missing != "" {
+			c.log.Info("presentation request template omitted from the verifier UI: the preset shape cannot carry part of its query",
+				"template", t.ID, "unrepresentable", missing)
+			continue
+		}
+
+		creds := make([]UIPresetCredential, 0, len(t.DCQLQuery.Credentials))
+		for _, q := range t.DCQLQuery.Credentials {
+			cred := UIPresetCredential{
+				ID:     q.ID,
+				Format: q.Format,
+				Meta: UIPresetMeta{
+					VCTValues:    q.Meta.VCTValues,
+					TypeValues:   q.Meta.TypeValues,
+					DoctypeValue: q.Meta.DoctypeValue,
+					// The ZK members the browser already reads back as
+					// the query's meta. Dropping them left an
+					// mso_mdoc_zk template producing a request
+					// UIInteraction then refused for a missing
+					// zk_system_type.
+					ZKSystemType: q.Meta.ZKSystemType,
+					SourceFormat: q.Meta.SourceFormat,
+				},
+				// A circuit_zk template's requested calculations.
+				Req: q.Req,
+			}
+			for _, claim := range q.Claims {
+				cred.Claims = append(cred.Claims, UIPresetClaim{Path: claim.Path})
+			}
+			creds = append(creds, cred)
+		}
+
+		if reply.Presets == nil {
+			reply.Presets = make(map[string]*UIPreset, len(c.presentationTemplates))
+		}
+		reply.Presets[label] = &UIPreset{
+			Label:       label,
+			Credentials: creds,
+		}
+	}
+}
+
+// unrepresentableInPreset names the first part of a DCQL query that
+// UIPreset cannot carry, or "" when the whole query fits.
+//
+// It is an ALLOWLIST by construction: every member of CredentialQuery,
+// MetaQuery and ClaimQuery that UIPresetCredential has nowhere to put is
+// listed here, so a member added to the query types later is caught the
+// moment someone writes a template using it - the check does not silently
+// widen the way a blocklist of one field did.
+//
+// The alternative to refusing is worse than an absent button. The browser
+// rebuilds the request from what it is given, so a dropped constraint is
+// not a cosmetic loss: claim_sets alternatives become a request for every
+// claim at once, claim values stop constraining anything, and trusted
+// authorities stop restricting who may have issued the credential. Each
+// publishes a request that asks for MORE than the template says.
+func unrepresentableInPreset(dcql *openid4vp.DCQL) string {
+	// Constrains WHICH of the requested credentials satisfy the request;
+	// published as a preset it would read as a request for all of them.
+	if len(dcql.CredentialSets) > 0 {
+		return "credential_sets"
+	}
+	for _, q := range dcql.Credentials {
+		switch {
+		case len(q.ClaimSet) > 0:
+			return "claim_sets"
+		case len(q.TrustedAuthorities) > 0:
+			return "trusted_authorities"
+		case q.Multiple != nil:
+			return "multiple"
+		case q.RequireCryptographicHolderBinding != nil:
+			return "require_cryptographic_holder_binding"
+		case q.Meta.SchemaIDValue != "":
+			return "meta.schema_id_value"
+		case q.Meta.PPIDContext != "":
+			return "meta.ppid_context"
+		case len(q.Extra) > 0:
+			return "unrecognised query members"
+		case len(q.Raw) > 0:
+			// A raw query is emitted from its original bytes, so a
+			// preset rebuilt from the decoded fields is not the same
+			// request.
+			return "a query kept in its original bytes"
+		}
+		for _, claim := range q.Claims {
+			if len(claim.Values) > 0 {
+				return "claim values"
+			}
+		}
+	}
+	return ""
 }
 
 type UIInteractionRequest struct {
