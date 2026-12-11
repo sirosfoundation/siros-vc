@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/SUNET/vc/pkg/pki"
 
@@ -219,4 +222,85 @@ func ParseJWTWithJWKHeader(token string) (jwt.MapClaims, map[string]any, map[str
 	}
 
 	return claims, tokenHeader, jwkHeader, thumbprint, nil
+}
+
+// rsaAlgorithms are every JOSE algorithm an RSA key of sufficient size
+// can produce. RFC 7518 section 3.1 registers all six against one key
+// type, and nothing there ties the hash to the modulus.
+var rsaAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
+
+// AlgorithmsForPublicKey names every JOSE algorithm a public key can
+// produce, and REFUSES A KEY IT CANNOT NAME ONE FOR.
+//
+// It is the public-key counterpart of GetSigningMethodFromKey, for the
+// places that hold only the public half - a pki.Signer's PublicKey, a
+// `cnf` key, a certificate - and need to check an algorithm somebody
+// else declared against the key it is declared for. A signer announcing
+// ES256 while holding a P-384 key is a mismatch of the kind a
+// polymorphic identifier invites, and the pair is what decides.
+//
+// It returns a SET, not a name, because for one key type the answer is
+// genuinely plural. An ECDSA curve fixes its algorithm - P-256 signs
+// ES256 and nothing else - and so does an Ed25519 or ML-DSA key. An RSA
+// modulus fixes nothing: RFC 7518 section 3.1 registers RS256, RS384,
+// RS512, PS256, PS384 and PS512 against the one key type, and the only
+// size rule in it is sections 3.3 and 3.5's "A key of size 2048 bits or
+// larger MUST be used". Reading the hash off the modulus - 4096 bits
+// means RS512 - invents a constraint the specification does not make,
+// and rejects a 2048-bit signer that is explicitly configured for
+// RS512.
+func AlgorithmsForPublicKey(publicKey any) ([]string, error) {
+	switch key := publicKey.(type) {
+	case *rsa.PublicKey:
+		// A TYPED NIL REACHES THIS CASE, not the `case nil` arm below,
+		// and so does a key carrying no modulus; both panic on BitLen.
+		if key == nil || key.N == nil {
+			return nil, fmt.Errorf("the RSA key has no modulus")
+		}
+		// The one size rule there is, and it is a floor rather than a
+		// selector: below it no RSA JOSE algorithm may be used at all.
+		if size := key.N.BitLen(); size < 2048 {
+			return nil, fmt.Errorf("RFC 7518 requires an RSA key of 2048 bits or larger, and this one is %d", size)
+		}
+		return slices.Clone(rsaAlgorithms), nil
+
+	case *ecdsa.PublicKey:
+		// As above: a typed nil arrives here, and reading Curve panics.
+		if key == nil || key.Curve == nil {
+			return nil, fmt.Errorf("the ECDSA key names no curve")
+		}
+		switch name := key.Curve.Params().Name; name {
+		case "P-256":
+			return []string{"ES256"}, nil
+		case "P-384":
+			return []string{"ES384"}, nil
+		case "P-521":
+			return []string{"ES512"}, nil
+		default:
+			return nil, fmt.Errorf("no JOSE algorithm signs with an ECDSA key on %s", name)
+		}
+
+	case ed25519.PublicKey:
+		if len(key) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("an Ed25519 public key is %d bytes, and this one is %d", ed25519.PublicKeySize, len(key))
+		}
+		// The polymorphic name, which is what JWS has carried for
+		// Ed25519 since RFC 8037. RFC 9864 registers "Ed25519" as the
+		// fully-specified replacement; this returns what a verifier
+		// expects on the wire today.
+		return []string{"EdDSA"}, nil
+
+	case *mldsa.PublicKey:
+		alg, err := MLDSAAlgorithm(key)
+		if err != nil {
+			return nil, err
+		}
+		return []string{alg}, nil
+
+	case nil:
+		return nil, fmt.Errorf("no public key")
+
+	default:
+		return nil, fmt.Errorf("no JOSE algorithm is configured here for a %T public key", publicKey)
+	}
 }
