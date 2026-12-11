@@ -1101,7 +1101,14 @@ swagger-registry: ## Generate registry Swagger docs
 	swag init -d internal/registry/apiv1/ -g client.go --output docs/registry $(SWAGGER_OPTS)
 
 swagger-verifier: ## Generate verifier Swagger docs
-	swag init -d internal/verifier/apiv1/ -g client.go --output docs/verifier $(SWAGGER_OPTS)
+	@# httpserver holds the route table and most of the handlers, so the
+	@# annotations live there; the pkg/ directories are only the types the
+	@# responses name, which swag must be able to resolve or it drops the
+	@# whole schema. Two array-valued `default` tags on
+	@# ClientRegistrationRequest are more than swag v2 can parse, and
+	@# creasty/defaults applies them at bind time, so they stay and that
+	@# one request body is published as a free-form object.
+	swag init -d internal/verifier/apiv1/,internal/verifier/httpserver/,pkg/jose,pkg/oauth2,pkg/sdjwtvc,pkg/openid4vp -g client.go --output docs/verifier $(SWAGGER_OPTS)
 	@# swag publishes a property as the Go field's underlying type, so a type
 	@# accepting several JSON types loses the rest. Widen them back; see the
 	@# command's own doc for why no annotation can say this.
