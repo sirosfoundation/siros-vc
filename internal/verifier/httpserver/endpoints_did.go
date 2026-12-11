@@ -13,15 +13,6 @@ import (
 
 // endpointDIDDocument serves the DID Document at /.well-known/did.json
 // per the did:web method specification (https://w3c-ccg.github.io/did-method-web/).
-//
-//	@Summary		did:web DID document
-//	@ID				verifier-did-document
-//	@Description	The verifier's did:web document. Served only where client_id_scheme is `did` and a DID is configured; otherwise 404, which is also what a wallet resolving the DID then sees.
-//	@Tags			discovery
-//	@Produce		json
-//	@Success		200	{object}	map[string]interface{}	"The DID document"
-//	@Failure		404	{object}	nil						"The deployment does not use the did client_id scheme"
-//	@Router			/.well-known/did.json [get]
 func (s *Service) endpointDIDDocument(ctx context.Context, c *gin.Context) (any, error) {
 	if s.cfg.Verifier.ClientIDScheme != "did" || s.cfg.Verifier.DID == "" {
 		c.AbortWithStatus(http.StatusNotFound)

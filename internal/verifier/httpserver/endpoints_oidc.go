@@ -18,14 +18,6 @@ import (
 )
 
 // endpointOIDCDiscovery handles OpenID Provider Configuration requests
-//
-//	@Summary		OpenID Provider configuration
-//	@ID				verifier-openid-configuration
-//	@Description	The OpenID Connect Discovery document for this verifier, naming the authorization, token and userinfo endpoints and the algorithms each accepts.
-//	@Tags			discovery
-//	@Produce		json
-//	@Success		200	{object}	apiv1.DiscoveryMetadata
-//	@Router			/.well-known/openid-configuration [get]
 func (s *Service) endpointOIDCDiscovery(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointOIDCDiscovery")
 	defer span.End()
@@ -42,14 +34,6 @@ func (s *Service) endpointOIDCDiscovery(ctx context.Context, c *gin.Context) (an
 }
 
 // endpointJWKS handles JWKS requests
-//
-//	@Summary		JSON Web Key Set
-//	@ID				verifier-jwks
-//	@Description	The public keys a client uses to verify what this verifier signs, including its ID tokens and its signed request objects.
-//	@Tags			discovery
-//	@Produce		json
-//	@Success		200	{object}	jose.JWKS
-//	@Router			/jwks [get]
 func (s *Service) endpointJWKS(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointJWKS")
 	defer span.End()
@@ -168,21 +152,6 @@ func (s *Service) endpointAuthorize(ctx context.Context, c *gin.Context) (any, e
 }
 
 // endpointToken handles OIDC token requests
-//
-//	@Summary		Token
-//	@ID				verifier-token
-//	@Description	Exchanges the authorization code from /authorize for an ID token and an access token. BEWARE THE STATUS: an error is answered with 200 and a body carrying `error` and `error_description`, not with the 400 or 401 RFC 6749 section 5.2 requires, because the route writes any non-nil result as a success. A client must therefore look for `error` in the body rather than trust the status. Tracked as issue #73; this describes the endpoint as it behaves today.
-//	@Tags			oauth2
-//	@Accept			x-www-form-urlencoded
-//	@Produce		json
-//	@Success		200				{object}	apiv1.TokenResponse	"The tokens - or, today, an `error` body; see the description"
-//	@Param			grant_type		formData	string				true	"`authorization_code`, the only grant accepted"
-//	@Param			code			formData	string				true	"The code /authorize issued"
-//	@Param			redirect_uri	formData	string				true	"The same value sent to /authorize"
-//	@Param			client_id		formData	string				false	"The client this code was issued to"
-//	@Param			client_secret	formData	string				false	"Required for a confidential client; a public client sends none"
-//	@Param			code_verifier	formData	string				false	"The PKCE verifier; required whenever a challenge was sent"
-//	@Router			/token [post]
 func (s *Service) endpointToken(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointToken")
 	defer span.End()
@@ -236,16 +205,6 @@ func (s *Service) tokenError(code string, description string) map[string]string 
 }
 
 // endpointUserInfo handles OIDC UserInfo requests
-//
-//	@Summary		UserInfo
-//	@ID				verifier-userinfo
-//	@Description	The claims the wallet presented for the session an access token stands for. The token is the one /token issued; an invalid or expired one answers 401 with a WWW-Authenticate header.
-//	@Tags			oauth2
-//	@Produce		json
-//	@Success		200				{object}	apiv1.UserInfoResponse
-//	@Failure		401				{object}	oauth2.OAuthError	"Missing, malformed, invalid or expired access token"
-//	@Param			Authorization	header		string				true	"`Bearer <access_token>`"
-//	@Router			/userinfo [get]
 func (s *Service) endpointUserInfo(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointUserInfo")
 	defer span.End()

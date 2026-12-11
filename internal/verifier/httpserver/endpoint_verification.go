@@ -10,16 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// endpointVerificationRequestObject serves the signed request object.
-//
-//	@Summary		Request object
-//	@ID				verifier-verification-request-object
-//	@Description	The signed OpenID4VP authorization request a wallet fetches from the request_uri it scanned, as a compact JWT. RFC 9101 section 10.2 gives it the media type below; it is stated literally rather than as `plain`, which would publish text/plain and send a generated client looking for the wrong thing.
-//	@Tags			openid4vp
-//	@Produce		application/oauth-authz-req+jwt
-//	@Success		200	{string}	string	"The signed request object"
-//	@Param			id	query		string	true	"Identifies the cached request object. Required - this route takes no session_id, unlike the OIDC one"
-//	@Router			/verification/request-object [get]
 func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationRequestObject called")
 
@@ -45,21 +35,6 @@ func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.
 	return nil, nil
 }
 
-// endpointVerificationDirectPost receives the wallet's presentation.
-//
-//	@Summary		Direct post
-//	@ID				verifier-verification-direct-post
-//	@Description	Where the wallet posts its presentation. This endpoint takes the ENCRYPTED response only - VerificationDirectPostRequest has no vp_token member, so a plaintext presentation is not read. A wallet refusing instead sends error with error_description. The verifier checks the presentation and its trust before accepting it, and a same-device flow is recognised from the session cookie.
-//	@Tags			openid4vp
-//	@Accept			x-www-form-urlencoded
-//	@Produce		json
-//	@Success		200					{object}	apiv1.VerificationDirectPostResponse
-//	@Param			response			formData	string	false	"The encrypted response, per OpenID4VP"
-//	@Param			error				formData	string	false	"Set instead of response when the wallet refuses"
-//	@Param			error_description	formData	string	false	"Why it refused"
-//	@Param			state				formData	string	false	"The request's state"
-//	@Param			dc_api				formData	boolean	false	"The response arrived through the Digital Credentials API"
-//	@Router			/verification/direct_post [post]
 func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationDirectPost called")
 
@@ -84,16 +59,6 @@ func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Con
 	return reply, nil
 }
 
-// endpointVerificationCallback returns a finished verification.
-//
-//	@Summary		Verification callback
-//	@ID				verifier-verification-callback
-//	@Description	The browser-facing end of a verification: it always renders the callback page, whatever the caller asks for. A client that wants the claims as data reads /ui/result instead, which answers the same verification as JSON.
-//	@Tags			openid4vp
-//	@Produce		html
-//	@Success		200				{string}	string	"The callback page"
-//	@Param			response_code	query		string	true	"The code the direct post returned"
-//	@Router			/verification/callback [get]
 func (s *Service) endpointVerificationCallback(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationCallback called")
 

@@ -13,17 +13,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// endpointSessionPreference records a choice made on the page.
-//
-//	@Summary		Set a session preference
-//	@ID				verifier-session-preference
-//	@Description	Records a choice the operator made for the session in progress, such as the credential format to ask for, so the request built next reflects it.
-//	@Tags			openid4vp
-//	@Accept			json
-//	@Produce		json
-//	@Success		200		{object}	apiv1.UpdateSessionPreferenceResponse
-//	@Param			request	body		apiv1.UpdateSessionPreferenceRequest	true	"The preference to record"
-//	@Router			/verification/session-preference [post]
+// endpointSessionPreference handles session preference updates
 func (s *Service) endpointSessionPreference(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointSessionPreference")
 	defer span.End()
@@ -82,17 +72,7 @@ func (s *Service) endpointSessionPreference(ctx context.Context, c *gin.Context)
 	return response, nil
 }
 
-// endpointCredentialDisplay shows what the wallet presented.
-//
-//	@Summary		Credential display page
-//	@ID				verifier-credential-display
-//	@Description	The page showing what the wallet presented, for a deployment that asks the user to confirm before the claims are released. Confirmation is posted to /verification/confirm/{session_id}.
-//	@Tags			openid4vp
-//	@Produce		html
-//	@Success		200			{string}	string	"The display page"
-//	@Failure		404			{object}	nil		"Unknown session"
-//	@Param			session_id	path		string	true	"Session id, as returned by /authorize"
-//	@Router			/verification/display/{session_id} [get]
+// endpointCredentialDisplay shows the credential display page
 func (s *Service) endpointCredentialDisplay(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointCredentialDisplay")
 	defer span.End()
@@ -136,19 +116,7 @@ func (s *Service) endpointCredentialDisplay(ctx context.Context, c *gin.Context)
 	return nil, nil
 }
 
-// endpointConfirmCredentialDisplay records the user's answer.
-//
-//	@Summary		Confirm a displayed credential
-//	@ID				verifier-confirm-credential-display
-//	@Description	Records whether the user accepted what the display page showed. Declining ends the session, and the relying party is told it was refused.
-//	@Tags			openid4vp
-//	@Accept			json
-//	@Produce		json
-//	@Success		200			{object}	apiv1.ConfirmCredentialDisplayResponse
-//	@Failure		404			{object}	nil	"Unknown session"
-//	@Param			session_id	path		string	true	"Session id, as returned by /authorize"
-//	@Param			request		body		apiv1.ConfirmCredentialDisplayRequest	true	"The user's answer"
-//	@Router			/verification/confirm/{session_id} [post]
+// endpointConfirmCredentialDisplay handles confirmation from credential display page
 func (s *Service) endpointConfirmCredentialDisplay(ctx context.Context, c *gin.Context) (any, error) {
 	ctx, span := s.tracer.Start(ctx, "httpserver:endpointConfirmCredentialDisplay")
 	defer span.End()
