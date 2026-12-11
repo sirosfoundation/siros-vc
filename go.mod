@@ -1,6 +1,6 @@
 module github.com/SUNET/vc
 
-go 1.27.4
+go 1.27.5
 
 require (
 	filippo.io/edwards25519 v1.2.0
@@ -52,7 +52,7 @@ require (
 	github.com/sirosfoundation/go-cryptoutil v0.9.1
 	github.com/sirosfoundation/go-cryptoutil/ed448 v0.9.1
 	github.com/sirosfoundation/go-spocp v0.1.0
-	github.com/sirosfoundation/go-trust v0.31.0
+	github.com/sirosfoundation/go-trust v0.34.0
 	github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/stretchr/testify v1.12.1
@@ -73,8 +73,8 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
@@ -182,7 +182,7 @@ require (
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/shirou/gopsutil/v4 v4.26.10 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
-	github.com/sirosfoundation/g119612 v0.8.3 // indirect
+	github.com/sirosfoundation/g119612 v0.8.7 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
