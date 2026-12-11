@@ -38,6 +38,30 @@ _HOST_ARCH              := $(shell go env GOHOSTARCH 2>/dev/null)
 
 # Services Configuration
 SERVICES                := verifier registry apigw issuer
+# The service names as an alternation, for excluding what the
+# per-service targets already cover. Derived from SERVICES so the two
+# cannot drift apart.
+SERVICE_RE              := $(shell echo '$(SERVICES)' | tr ' ' '|')
+MODULE                  := $(shell go list -m 2>/dev/null)
+
+# Every package test-SERVICE and test-pkg leave out, as the complement
+# of what they cover rather than a hand-kept list. Shared by test-rest
+# and test-coverage.
+# Discovery is two steps on purpose. A pipeline's exit status is its LAST
+# command, so with `go list` at the head of this filter a package-loading
+# failure - an unresolved import in a new tool, say - was reported by the
+# trailing sed as success, leaving the package list empty. test-rest then
+# said "nothing left uncovered" and exited 0, and test-coverage skipped the
+# profile: the two targets that exist to stop CI claiming more than it
+# measures would have gone quiet in exactly the case they are for.
+GO_LIST_ALL              = go list ./...
+UNCOVERED_FILTER         = sed 's|^$(MODULE)/||;s|^$(MODULE)$$||' \
+	| grep -vE '^pkg/' \
+	| grep -vE '^(cmd|internal)/($(SERVICE_RE))(/|$$)' \
+	| grep -v '^$$' | sed 's|^|$(MODULE)/|'
+# Recipes use: $(call uncovered_pkgs)
+uncovered_pkgs = all=$$($(GO_LIST_ALL)) || { echo "package discovery failed: go list could not load every package (see its error above)" >&2; exit 1; }; \
+	pkgs=$$(printf '%s\n' "$$all" | $(UNCOVERED_FILTER))
 WORKER_SERVICES         := verifier registry apigw issuer
 
 # Docker Configuration
@@ -270,7 +294,7 @@ pki-clean: ## Clean PKI material
 # Testing Targets
 # ==============================================================================
 
-test: $(addprefix test-,$(SERVICES)) test-pkg test-js ## Run all Go tests (services and pkg/) plus the JS unit tests
+test: $(addprefix test-,$(SERVICES)) test-pkg test-rest test-js ## Run every Go package (services, pkg/, and everything else) plus the JS unit tests
 
 # Generate test-SERVICE targets dynamically. bbs-native-lib-staged
 # is a prereq for every service because pkg/openid4vci links pkg/bbs
@@ -290,6 +314,26 @@ $(foreach service,$(SERVICES),$(eval $(call TEST_TEMPLATE,$(service))))
 test-env: ## Set up test environment
 	$(info Setting up test environment)
 	sudo apt-get update && sudo apt-get install -y softhsm2 opensc nodejs npm
+
+# Every package no other test target reaches. `make test` looped
+# ./cmd/<svc>/... ./internal/<svc>/... over the four services and added
+# ./pkg/..., which left 25 packages untested: both extra commands, the
+# developer_tools scripts, the generated API packages, the didcomm
+# interop suite, and the internal packages that are not a service -
+# among them internal/webvendor, whose guards check every embedded page
+# in every service, so 56615598 broke one and no check reported it.
+#
+# Taking the complement of what the other targets cover, rather than
+# naming directories, means a package added tomorrow is tested the day
+# it lands. Packages without tests still get compiled, so this catches
+# build breakage in the commands and scripts too.
+test-rest: bbs-native-lib-staged ## Test every package no other test target reaches
+	$(info Testing everything else)
+	@$(call uncovered_pkgs); \
+	if [ -z "$$pkgs" ]; then echo "nothing left uncovered"; exit 0; fi; \
+	echo "$$pkgs" | sed 's|^$(MODULE)/|  |'; \
+	LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
+		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) $$pkgs
 
 test-pkg: bbs-native-lib-staged ## Test the shared packages under pkg/
 	$(info Testing pkg)
@@ -321,6 +365,13 @@ test-coverage: bbs-native-lib-staged ## Run `make test`'s Go suites with coverag
 			-covermode=atomic -coverprofile=$(COVERAGE_DIR)/$$svc.out \
 			./cmd/$$svc/... ./internal/$$svc/...; \
 	done
+	@echo "Covering everything else"
+	@$(call uncovered_pkgs); \
+	if [ -n "$$pkgs" ]; then \
+		LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
+		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) \
+			-covermode=atomic -coverprofile=$(COVERAGE_DIR)/rest.out $$pkgs; \
+	fi
 	@echo "Covering pkg"
 	@LD_LIBRARY_PATH=$(CURDIR)/$(ZK_CRED_BBS_STAGE)/lib \
 		$(CGO_ENABLED_DYNAMIC) go test -tags $(BBSNATIVE_TAG) \
