@@ -59,6 +59,348 @@
                 },
                 "type": "object"
             },
+            "apiv1.ClientInformationResponse": {
+                "properties": {
+                    "application_type": {
+                        "description": "OpenID Connect specific",
+                        "type": "string"
+                    },
+                    "client_id": {
+                        "type": "string"
+                    },
+                    "client_id_issued_at": {
+                        "type": "integer"
+                    },
+                    "client_name": {
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "type": "string"
+                    },
+                    "client_secret_expires_at": {
+                        "description": "0 = never expires, REQUIRED per RFC 7591",
+                        "type": "integer"
+                    },
+                    "client_uri": {
+                        "type": "string"
+                    },
+                    "code_challenge_method": {
+                        "description": "PKCE",
+                        "type": "string"
+                    },
+                    "contacts": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "default_acr_values": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "default_max_age": {
+                        "type": "integer"
+                    },
+                    "grant_types": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "id_token_signed_response_alg": {
+                        "type": "string"
+                    },
+                    "initiate_login_uri": {
+                        "type": "string"
+                    },
+                    "jwks": {},
+                    "jwks_uri": {
+                        "type": "string"
+                    },
+                    "logo_uri": {
+                        "type": "string"
+                    },
+                    "policy_uri": {
+                        "type": "string"
+                    },
+                    "redirect_uris": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "registration_access_token": {
+                        "type": "string"
+                    },
+                    "registration_client_uri": {
+                        "type": "string"
+                    },
+                    "request_uris": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "require_auth_time": {
+                        "type": "boolean"
+                    },
+                    "response_types": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "scope": {
+                        "type": "string"
+                    },
+                    "sector_identifier_uri": {
+                        "type": "string"
+                    },
+                    "software_id": {
+                        "type": "string"
+                    },
+                    "software_version": {
+                        "type": "string"
+                    },
+                    "subject_type": {
+                        "type": "string"
+                    },
+                    "token_endpoint_auth_method": {
+                        "type": "string"
+                    },
+                    "tos_uri": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.ClientRegistrationResponse": {
+                "properties": {
+                    "application_type": {
+                        "description": "OpenID Connect specific",
+                        "type": "string"
+                    },
+                    "client_id": {
+                        "type": "string"
+                    },
+                    "client_id_issued_at": {
+                        "type": "integer"
+                    },
+                    "client_name": {
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "type": "string"
+                    },
+                    "client_secret_expires_at": {
+                        "description": "0 = never expires, REQUIRED per RFC 7591",
+                        "type": "integer"
+                    },
+                    "client_uri": {
+                        "type": "string"
+                    },
+                    "code_challenge_method": {
+                        "description": "PKCE",
+                        "type": "string"
+                    },
+                    "contacts": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "default_acr_values": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "default_max_age": {
+                        "type": "integer"
+                    },
+                    "grant_types": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "id_token_signed_response_alg": {
+                        "type": "string"
+                    },
+                    "initiate_login_uri": {
+                        "type": "string"
+                    },
+                    "jwks": {},
+                    "jwks_uri": {
+                        "type": "string"
+                    },
+                    "logo_uri": {
+                        "type": "string"
+                    },
+                    "policy_uri": {
+                        "type": "string"
+                    },
+                    "redirect_uris": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "registration_access_token": {
+                        "type": "string"
+                    },
+                    "registration_client_uri": {
+                        "type": "string"
+                    },
+                    "request_uris": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "require_auth_time": {
+                        "type": "boolean"
+                    },
+                    "response_types": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "scope": {
+                        "type": "string"
+                    },
+                    "sector_identifier_uri": {
+                        "type": "string"
+                    },
+                    "software_id": {
+                        "type": "string"
+                    },
+                    "software_version": {
+                        "type": "string"
+                    },
+                    "subject_type": {
+                        "type": "string"
+                    },
+                    "token_endpoint_auth_method": {
+                        "type": "string"
+                    },
+                    "tos_uri": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.ConfirmCredentialDisplayRequest": {
+                "properties": {
+                    "confirmed": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.ConfirmCredentialDisplayResponse": {
+                "properties": {
+                    "redirect_uri": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.DiscoveryMetadata": {
+                "properties": {
+                    "authorization_endpoint": {
+                        "type": "string"
+                    },
+                    "claims_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "code_challenge_methods_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "grant_types_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "id_token_signing_alg_values_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "issuer": {
+                        "type": "string"
+                    },
+                    "jwks_uri": {
+                        "type": "string"
+                    },
+                    "registration_endpoint": {
+                        "description": "RFC 7591",
+                        "type": "string"
+                    },
+                    "response_types_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "scopes_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "subject_types_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "token_endpoint": {
+                        "type": "string"
+                    },
+                    "token_endpoint_auth_methods_supported": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "userinfo_endpoint": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "apiv1.PollSessionResponse": {
                 "properties": {
                     "redirect_uri": {
@@ -66,6 +408,70 @@
                     },
                     "status": {
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.TokenResponse": {
+                "properties": {
+                    "access_token": {
+                        "type": "string"
+                    },
+                    "expires_in": {
+                        "type": "integer"
+                    },
+                    "id_token": {
+                        "type": "string"
+                    },
+                    "refresh_token": {
+                        "type": "string"
+                    },
+                    "scope": {
+                        "type": "string"
+                    },
+                    "token_type": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UICredentialInfo": {
+                "properties": {
+                    "attributes": {
+                        "additionalProperties": {
+                            "additionalProperties": {
+                                "items": {},
+                                "type": "array"
+                            },
+                            "type": "object"
+                        },
+                        "type": "object"
+                    },
+                    "format": {
+                        "type": "string"
+                    },
+                    "type_values": {
+                        "description": "TypeValues is the W3C equivalent: the type alternatives a wallet matches\nan ldp_vc or vc+ld+json credential by, as expanded IRIs.\n\nNot jwt_vc_json: DCQLMetaQuery, constraintFamily and the JS builder all\nrefuse it, because nothing issues it and a compact JWT-VC reads as\nSD-JWT here - so such a scope is dropped and never reaches this struct.\n\nFrom credential_type_values, not credential_types. Empty for other\nformats and for a W3C scope whose configured alternatives narrow\nnothing - see DCQLMetaQuery for why those are refused, not sent.",
+                        "items": {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "vct": {
+                        "description": "VCT is the credential's own type identifier - the value\nBuildCredentialWithSigner embeds as the credential's \"vct\" claim. Kept\nas the single display identifier for the UI's credential picker.",
+                        "type": "string"
+                    },
+                    "vct_values": {
+                        "description": "VCTValues is the credential's canonical vct as a single-element list,\nfor DCQL meta.vct_values. ResolveVCTUrls yields exactly one identifier\nper VCTM -- the file's own vct when present (URN or foreign URL), or\nthe apigw hosting URL when a local file left vct empty -- so the list\ncarries at most one value.\nomitempty: mso_mdoc scopes get no list (they're identified by doctype,\nnot vct), so this drops the field entirely for them rather than\nemitting a meaningless \"vct_values\": null.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -114,6 +520,45 @@
                 ],
                 "type": "object"
             },
+            "apiv1.UIMetadataReply": {
+                "properties": {
+                    "credentials": {
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/apiv1.UICredentialInfo"
+                        },
+                        "type": "object"
+                    },
+                    "dc_api_auto_attempt": {
+                        "description": "DCAPIAutoAttempt mirrors verifier.digital_credentials.auto_attempt -\nsee that field's own doc comment for why this is separate from\nDCAPIEnabled (an OS-level DC API matcher rejection can pre-empt any\napplication code, with no clean fallback to catch).",
+                        "type": "boolean"
+                    },
+                    "dc_api_enabled": {
+                        "description": "DCAPIEnabled mirrors verifier.digital_credentials.enable, so the UI only\nattempts the native W3C Digital Credentials API when an operator has\nopted in, rather than always trying it regardless of server config.",
+                        "type": "boolean"
+                    },
+                    "preset_category_order": {
+                        "description": "PresetCategoryOrder lists every distinct non-empty Category found\nacross Presets, in display order - lowest-Order preset within the\ncategory first, ties broken alphabetically by category name. JSON map\nkeys always serialize alphabetically (encoding/json), so this is the\nonly way an operator's intended category ordering (via\nPresetDefinition.Order) survives onto the wire; the UI groups/orders\npreset buttons by this list rather than alphabetizing category names\nitself. Excludes the empty/uncategorized group, which the UI always\nrenders last under its own generic heading.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "presets": {
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/apiv1.UIPreset"
+                        },
+                        "type": "object"
+                    },
+                    "supported_wallets": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    }
+                },
+                "type": "object"
+            },
             "apiv1.UIPaymentRequest": {
                 "properties": {
                     "amount": {
@@ -159,6 +604,235 @@
                 ],
                 "type": "object"
             },
+            "apiv1.UIPreset": {
+                "properties": {
+                    "category": {
+                        "description": "Category groups this preset with every other preset sharing the same\nstring, for progressive/grouped rendering - empty for an uncategorized\npreset. See model.PresetDefinition.Category.",
+                        "type": "string"
+                    },
+                    "credentials": {
+                        "items": {
+                            "$ref": "#/components/schemas/apiv1.UIPresetCredential"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "featured": {
+                        "description": "Featured presets are shown immediately rather than behind the\nprogressive-disclosure grouping. See model.PresetDefinition.Featured.",
+                        "type": "boolean"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "order": {
+                        "description": "Order is this preset's position within its Category (ascending; ties,\nincluding the default 0, broken alphabetically by Label client-side).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UIPresetClaim": {
+                "properties": {
+                    "path": {
+                        "items": {},
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UIPresetCredential": {
+                "properties": {
+                    "claims": {
+                        "items": {
+                            "$ref": "#/components/schemas/apiv1.UIPresetClaim"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "format": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "meta": {
+                        "$ref": "#/components/schemas/apiv1.UIPresetMeta"
+                    },
+                    "req": {
+                        "description": "Req is the circuit_zk format's requested calculations, from the\npreset's VerificationPresetScope.Req.\n\nIt has to reach the browser. The picker builds the DCQL query here\nand posts it back, so a req that stayed server-side would leave the\nUI sending a circuit_zk query that asks for nothing - and such a\nquery discloses nothing either, so the wallet would have no reason\nto return anything at all.",
+                        "items": {
+                            "$ref": "#/components/schemas/openid4vp.ReqItem"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "validations": {
+                        "items": {
+                            "$ref": "#/components/schemas/openid4vp.ClaimValidation"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UIPresetMeta": {
+                "properties": {
+                    "doctype_value": {
+                        "description": "DoctypeValue is set for mdoc/ZK-mdoc scopes (openid4vp.MetaQuery's\nmdoc-format field) - mirrors UICredentialInfo.VCT's mdoc branch.",
+                        "type": "string"
+                    },
+                    "source_format": {
+                        "description": "SourceFormat is meta.source_format, set for circuit_zk scopes from\nVerificationPresetScope.SourceFormat. It has to reach the browser, which\nposts this meta back as the query's meta.",
+                        "type": "string"
+                    },
+                    "type_values": {
+                        "description": "TypeValues is the W3C formats' constraint, from credential_type_values\n(expanded IRIs) - not the credential_types the issuer metadata uses.",
+                        "items": {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "vct_values": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "zk_system_type": {
+                        "description": "ZKSystemType is set when the preset's VerificationPresetScope\noverrides it - see that type's own doc comment.",
+                        "items": {
+                            "$ref": "#/components/schemas/openid4vp.ZKSystemTypeSpec"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UIResumeReply": {
+                "properties": {
+                    "authorization_request": {
+                        "type": "string"
+                    },
+                    "dc_api_authorization_request": {
+                        "type": "string"
+                    },
+                    "dcql_query": {
+                        "description": "swaggertype:\"object\" for the reason UIInteractionRequest's own\nfields carry it: swag reads the `dive,required` that applies to the\nELEMENTS of credential_sets and claim_sets as marking those fields\nthemselves required, so descending into DCQL here published a\nschema that rejects a perfectly ordinary pending reply - one\nwithout either member. An opaque object says less and nothing\nfalse.",
+                        "type": "object"
+                    },
+                    "error": {
+                        "description": "Declined-only fields.",
+                        "type": "string"
+                    },
+                    "error_description": {
+                        "type": "string"
+                    },
+                    "qr_code": {
+                        "type": "string"
+                    },
+                    "response_code": {
+                        "description": "Complete-only field.",
+                        "type": "string"
+                    },
+                    "session_id": {
+                        "description": "Pending-only fields: same shape as UIInteractionReply so the client\ncan reuse its existing render path.",
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/apiv1.UIResumeStatus"
+                    },
+                    "validations": {
+                        "type": "object"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UIResumeStatus": {
+                "enum": [
+                    "unknown",
+                    "pending",
+                    "complete",
+                    "expired",
+                    "declined"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                    "UIResumeUnknown",
+                    "UIResumePending",
+                    "UIResumeComplete",
+                    "UIResumeExpired",
+                    "UIResumeDeclined"
+                ]
+            },
+            "apiv1.UpdateSessionPreferenceRequest": {
+                "properties": {
+                    "session_id": {
+                        "description": "SessionID is the authorization context this call targets. Callers\nsupply it in the JSON body: the OIDC-OP flow has it from template\nrender time; the standalone verifier UI gets it from the reply of\n/ui/interaction (also persisted in sessionStorage so it survives a\nreload). The HTTP layer falls back to the gin cookie session only\nwhen the body is empty - a legacy / storage-blocked compatibility\npath, not the normal channel.",
+                        "maxLength": 128,
+                        "type": "string"
+                    },
+                    "show_credential_details": {
+                        "type": "boolean"
+                    },
+                    "wallet_follows_redirect": {
+                        "description": "WalletFollowsRedirect is optional. When non-nil it records that the\nuser is continuing in a same-device web wallet that should follow\nredirect_uri from direct_post. Omitted on credential-display saves\nso those POSTs do not clear a previously set flag.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UpdateSessionPreferenceResponse": {
+                "properties": {
+                    "success": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.UserInfoResponse": {
+                "additionalProperties": {},
+                "type": "object"
+            },
+            "apiv1.VerificationCallbackResponse": {
+                "properties": {
+                    "credential_data": {
+                        "items": {
+                            "$ref": "#/components/schemas/sdjwtvc.CredentialCache"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "apiv1.VerificationDirectPostResponse": {
+                "properties": {
+                    "declined": {
+                        "description": "Declined marks a recorded Authorization Error Response, and exists\nfor the Digital Credentials API flow.\n\nThere the browser forwards the wallet's response itself and reads\nthis reply directly - there is no SSE connection, because the page\nnever had to wait for one. An empty 200 is indistinguishable from a\nsuccessful presentation to that caller, so a declined request\nreported \"Presentation verified successfully\". The network flow\ndoes not need the discriminator (the wallet already knows what it\nsent) and ignores an unknown member, per OpenID4VP.\n\nSet ONLY when this call recorded the refusal. A decline arriving\nfor a session that already reached an outcome does not set it:\nfirst outcome wins, so that session is not declined, and saying so\nwould hand the browser the opposite of what /ui/resume reports.",
+                        "type": "boolean"
+                    },
+                    "error": {
+                        "description": "Error and ErrorDescription echo the recorded refusal so the DC API\npage can show the same message the SSE path delivers.",
+                        "type": "string"
+                    },
+                    "error_description": {
+                        "type": "string"
+                    },
+                    "redirect_uri": {
+                        "description": "RedirectURI is present for same-device flows so the wallet can send\nthe browser back to the verifier. Cross-device flows omit it: the\nstill-open verifier tab is nudged over SSE instead.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "apiv1.WalletLink": {
                 "properties": {
                     "name": {
@@ -171,6 +845,349 @@
                     "url": {
                         "type": "string"
                     }
+                },
+                "type": "object"
+            },
+            "jose.JWKS": {
+                "properties": {
+                    "keys": {
+                        "items": {
+                            "$ref": "#/components/schemas/jose.JWKWithMetadata"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "jose.JWKWithMetadata": {
+                "properties": {
+                    "alg": {
+                        "type": "string"
+                    },
+                    "crv": {
+                        "description": "EC key fields",
+                        "type": "string"
+                    },
+                    "e": {
+                        "type": "string"
+                    },
+                    "kid": {
+                        "type": "string"
+                    },
+                    "kty": {
+                        "type": "string"
+                    },
+                    "n": {
+                        "description": "RSA key fields",
+                        "type": "string"
+                    },
+                    "use": {
+                        "type": "string"
+                    },
+                    "x": {
+                        "type": "string"
+                    },
+                    "y": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "oauth2.AuthorizationServerMetadata": {
+                "properties": {
+                    "authorization_challenge_endpoint": {
+                        "description": "AuthorizationChallengeEndpoint OPTIONAL. The endpoint at which a\nwallet begins Interactive Authorization\n(draft-ietf-oauth-first-party-apps §8, profiled by OpenID4VCI 1.1).\n\nIts PRESENCE is the whole signal: a wallet needs nothing else to\nknow the mechanism is available.",
+                        "type": "string"
+                    },
+                    "authorization_endpoint": {
+                        "description": "AuthorizationEndpoint URL of the authorization server's authorization endpoint [RFC6749].  This is REQUIRED unless no grant types are supported that use the authorization endpoint.",
+                        "type": "string"
+                    },
+                    "client_attestation_pop_signing_alg_values_supported": {
+                        "description": "ClientAttestationPoPSigningALGValuesSupported lists the JWS \"alg\" values supported for the Client Attestation PoP JWT signature (draft-ietf-oauth-attestation-based-client-auth-07 §10.1). MUST be present when \"attest_jwt_client_auth\" appears in TokenEndpointAuthMethodsSupported.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "client_attestation_signing_alg_values_supported": {
+                        "description": "ClientAttestationSigningALGValuesSupported lists the JWS \"alg\" values supported for the Client Attestation JWT signature (draft-ietf-oauth-attestation-based-client-auth-07 §10.1). MUST be present when \"attest_jwt_client_auth\" appears in TokenEndpointAuthMethodsSupported.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "code_challenge_methods_supported": {
+                        "description": "CodeChallengeMethodsSupported OPTIONAL. JSON array containing a list of Proof Key for Code Exchange (PKCE) [RFC7636] code challenge methods supported by this authorization server.  Code challenge method values are used in the \"code_challenge_method\" parameter defined in Section 4.3 of [RFC7636].  The valid code challenge method values are those registered in the IANA \"PKCE Code Challenge Methods\" registry [IANA.OAuth.Parameters].  If omitted, the authorization server does not support PKCE.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "dpop_signing_alg_values_supported": {
+                        "description": "DPOPSigningALGValuesSupported from GUNET issuer",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "grant_types_supported": {
+                        "description": "grant_types_supported OPTIONAL.  JSON array containing a list of the OAuth 2.0 grant type values that this authorization server supports.  The array values used are the same as those used with the \"grant_types\" parameter defined by \"OAuth 2.0 Dynamic Client Registration Protocol\" [RFC7591].  If omitted, the default value is \"[\"authorization_code\", \"implicit\"]\".",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "introspection_endpoint": {
+                        "description": "IntrospectionEndpoint OPTIONAL.  URL of the authorization server's OAuth 2.0 introspection endpoint [RFC7662].",
+                        "type": "string"
+                    },
+                    "introspection_endpoint_auth_methods_supported": {
+                        "description": "IntrospectionEndpointAuthMethodsSupported OPTIONAL.  JSON array containing a list of client authentication methods supported by this introspection endpoint.  The valid client authentication method values are those registered in the IANA \"OAuth Token Endpoint Authentication Methods\" registry [IANA.OAuth.Parameters] or those registered in the IANA \"OAuth Access Token Types\" registry [IANA.OAuth.Parameters].  (These values are and will remain distinct, due to Section 7.2.)  If omitted, the set of supported authentication methods MUST be determined by other means.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "introspection_endpoint_auth_signing_alg_values_supported": {
+                        "description": "IntrospectionEndpointAuthSigningALGValuesSupported OPTIONAL.  JSON array containing a list of the JWS signing algorithms (\"alg\" values) supported by the introspection endpoint for the signature on the JWT [JWT] used to authenticate the client at the introspection endpoint for the \"private_key_jwt\" and \"client_secret_jwt\" authentication methods.  This metadata entry MUST be present if either of these authentication methods are specified in the \"introspection_endpoint_auth_methods_supported\" entry.  No default algorithms are implied if this entry is omitted.  The value \"none\" MUST NOT be used.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "issuer": {
+                        "description": "Issuer REQUIRED.  The authorization server's issuer identifier, which is a URL that uses the \"https\" scheme and has no query or fragment components.  Authorization server metadata is published at a location that is \".well-known\" according to RFC 5785 [RFC5785] derived from this issuer identifier, as described in Section 3. The issuer identifier is used to prevent authorization server mix- up attacks, as described in \"OAuth 2.0 Mix-Up Mitigation\".",
+                        "type": "string"
+                    },
+                    "jwks_uri": {
+                        "description": "JWKSURI   OPTIONAL.  URL of the authorization server's JWK Set [JWK] document.  The referenced document contains the signing key(s) the client uses to validate signatures from the authorization server. This URL MUST use the \"https\" scheme.  The JWK Set MAY also contain the server's encryption key or keys, which are used by clients to encrypt requests to the server.  When both signing and encryption keys are made available, a \"use\" (public key use) parameter value is REQUIRED for all keys in the referenced JWK Set to indicate each key's intended usage.",
+                        "type": "string"
+                    },
+                    "op_policy_uri": {
+                        "description": "OPPolicyUri OPTIONAL. URL that the authorization server provides to the person registering the client to read about the authorization server's requirements on how the client can use the data provided by the authorization server.  The registration process SHOULD display this URL to the person registering the client if it is given.  As described in Section 5, despite the identifier \"op_policy_uri\" appearing to be OpenID-specific, its usage in this specification is actually referring to a general OAuth 2.0 feature that is not specific to OpenID Connect.",
+                        "type": "string"
+                    },
+                    "op_tos_uri": {
+                        "description": "OPTOSURI OPTIONAL. URL that the authorization server provides to the person registering the client to read about the authorization server's terms of service. The registration process SHOULD display this URL to the person registering the client if it is given.  As described in Section 5, despite the identifier \"op_tos_uri\", appearing to be OpenID-specific, its usage in this specification is actually referring to a general OAuth 2.0 feature that is not specific to OpenID Connect.",
+                        "type": "string"
+                    },
+                    "pre-authorized_grant_anonymous_access_supported": {
+                        "description": "PreAuthorizedGrantAnonymousAccessSupported OPTIONAL OPTIONAL. A boolean indicating whether the Credential Issuer accepts a Token Request with a Pre-Authorized Code but without a client_id. The default is false.",
+                        "type": "boolean"
+                    },
+                    "pushed_authorization_request_endpoint": {
+                        "description": "PushedAuthorizationRequestEndpoint from GUNET issuer",
+                        "type": "string"
+                    },
+                    "registration_endpoint": {
+                        "description": "RegistrationEndpoint OPTIONAL.  URL of the authorization server's OAuth 2.0 Dynamic Client Registration endpoint [RFC7591].",
+                        "type": "string"
+                    },
+                    "require_interactive_authorization": {
+                        "description": "RequireInteractiveAuthorization OPTIONAL. Whether this server accepts\nONLY Interactive Authorization for credential issuance (OpenID4VCI\n1.1). Default false.\n\nMUST NOT appear without AuthorizationChallengeEndpoint - the\nspecification says so, and a server advertising a requirement for a\nmechanism it does not expose is unusable rather than merely wrong.\n\nEnforced on the STRUCT rather than only where it is built, because\nthis type is also unmarshalled straight from a configured document\nand then signed: a guard in GenerateMetadata does nothing for that\npath, and a signed forbidden document is worse than an unsigned one.",
+                        "type": "boolean"
+                    },
+                    "require_pushed_authorization_requests": {
+                        "description": "require_pushed_authorization_requests from GUNET issuer",
+                        "type": "boolean"
+                    },
+                    "response_modes_supported": {
+                        "description": "response_modes_supported OPTIONAL.  JSON array containing a list of the OAuth 2.0 \"response_mode\" values that this authorization server supports, as specified in \"OAuth 2.0 Multiple Response Type Encoding Practices\" [OAuth.Responses].  If omitted, the default is \"[\"query\",\"fragment\"]\".  The response mode value \"form_post\" is also defined in \"OAuth 2.0 Form Post Response Mode\" [OAuth.Post].",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "response_types_supported": {
+                        "description": "ResponseTypesSupported REQUIRED.  JSON array containing a list of the OAuth 2.0 \"response_type\" values that this authorization server supports. The array values used are the same as those used with the \"response_types\" parameter defined by \"OAuth 2.0 Dynamic Client Registration Protocol\" [RFC7591].",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "revocation_endpoint": {
+                        "description": "revocation_endpoint    OPTIONAL.  URL of the authorization server's OAuth 2.0 revocation endpoint [RFC7009].",
+                        "type": "string"
+                    },
+                    "revocation_endpoint_auth_methods_supported": {
+                        "description": "RevocationEndpointAuthMethodsSupported OPTIONAL.  JSON array containing a list of client authentication methods supported by this revocation endpoint.  The valid client authentication method values are those registered in the IANA \"OAuth Token Endpoint Authentication Methods\" registry [IANA.OAuth.Parameters].  If omitted, the default is \"client_secret_basic\" -- the HTTP Basic Authentication Scheme specified in Section 2.3.1 of OAuth 2.0 [RFC6749].",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "revocation_endpoint_auth_signing_alg_values_supported": {
+                        "description": "RevocationEndpointAuthSigningALGValuesSupported OPTIONAL.  JSON array containing a list of the JWS signing algorithms (\"alg\" values) supported by the revocation endpoint for the signature on the JWT [JWT] used to authenticate the client at the revocation endpoint for the \"private_key_jwt\" and \"client_secret_jwt\" authentication methods.  This metadata entry MUST be present if either of these authentication methods are specified in the \"revocation_endpoint_auth_methods_supported\" entry.  No default algorithms are implied if this entry is omitted.  The value \"none\" MUST NOT be used.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "scopes_supported": {
+                        "description": "ScopesSupported RECOMMENDED.  JSON array containing a list of the OAuth 2.0 [RFC6749] \"scope\" values that this authorization server supports. Servers MAY choose not to advertise some supported scope values even when this parameter is used.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "service_documentation": {
+                        "description": "ServiceDocumentation OPTIONAL.  URL of a page containing human-readable information that developers might want or need to know when using the authorization server.  In particular, if the authorization server does not support Dynamic Client Registration, then information on how to register clients needs to be provided in this documentation.",
+                        "type": "string"
+                    },
+                    "signed_metadata": {
+                        "type": "string"
+                    },
+                    "token_endpoint": {
+                        "description": "TokenEndpoint URL of the authorization server's token endpoint [RFC6749]. This is REQUIRED unless only the implicit grant type is supported.",
+                        "type": "string"
+                    },
+                    "token_endpoint_auth_methods_supported": {
+                        "description": "TokenEndpointAuthMethodsSupported OPTIONAL.  JSON array containing a list of client authentication methods supported by this token endpoint.  Client authentication method values are used in the \"token_endpoint_auth_method\" parameter defined in Section 2 of [RFC7591].  If omitted, the default is \"client_secret_basic\" -- the HTTP Basic Authentication Scheme specified in Section 2.3.1 of OAuth 2.0 [RFC6749].",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "token_endpoint_auth_signing_alg_values_supported": {
+                        "description": "TokenEndpointAuthSigningALGValuesSupported OPTIONAL.  JSON array containing a list of the JWS signing algorithms (\"alg\" values) supported by the token endpoint for the signature on the JWT [JWT] used to authenticate the client at the token endpoint for the \"private_key_jwt\" and \"client_secret_jwt\" authentication methods.  This metadata entry MUST be present if either of these authentication methods are specified in the \"token_endpoint_auth_methods_supported\" entry.  No default algorithms are implied if this entry is omitted.  Servers SHOULD support \"RS256\".  The value \"none\" MUST NOT be used.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "ui_locales_supported": {
+                        "description": "ui_locales_supported    OPTIONAL.  Languages and scripts supported for the user interface, represented as a JSON array of language tag values from BCP 47 [RFC5646].  If omitted, the set of supported languages and scripts is unspecified.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "authorization_endpoint",
+                    "issuer",
+                    "response_types_supported",
+                    "token_endpoint"
+                ],
+                "type": "object"
+            },
+            "oauth2.OAuthError": {
+                "properties": {
+                    "error": {
+                        "description": "ErrorCode is the OAuth 2.0 error code (e.g. \"invalid_client\", \"invalid_grant\").",
+                        "type": "string"
+                    },
+                    "error_description": {
+                        "description": "ErrorDescription is a human-readable description of the error.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "openid4vp.ClaimValidation": {
+                "properties": {
+                    "path": {
+                        "description": "Path is the claims path pointer of the claim to validate, e.g., [\"birthdate\"].",
+                        "items": {},
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "rule": {
+                        "description": "Rule is the validation rule to apply, e.g., \"age_over\".",
+                        "enum": [
+                            "age_over"
+                        ],
+                        "type": "string"
+                    },
+                    "value": {
+                        "description": "Value is the threshold or expected value for the validation."
+                    }
+                },
+                "required": [
+                    "path",
+                    "rule",
+                    "value"
+                ],
+                "type": "object"
+            },
+            "openid4vp.ReqItem": {
+                "properties": {
+                    "fn_id": {
+                        "description": "ID is the function identifier, \"id\" on the wire. Named ID rather\nthan Function to match the wire member, since the wire is what an\noperator configures and reads back.",
+                        "type": "string"
+                    },
+                    "params": {
+                        "additionalProperties": {},
+                        "description": "Params are the function's parameters, passed through unchanged.",
+                        "type": "object"
+                    },
+                    "return": {
+                        "description": "Return is the handle the result is keyed by in the response's\nresults map. The rulebook requires it to be unique within the\ncredential query; nothing here enforces that, because a duplicate\nis a thing a wallet should be tested against.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "openid4vp.ZKSystemTypeSpec": {
+                "properties": {
+                    "id": {
+                        "description": "ID identifies this specific system+circuit combination\n(e.g. \"longfellow-libzk-v1_8_1_4259_2945\"). A presented ZK document's\nown `zkSystemId` (pkg/mdoc.ZkDocumentDataMdoc.ZkSystemID) is expected\nto equal one of a request's ZKSystemType[].ID entries - this is how a\nverifier confirms the wallet actually used a circuit it offered,\nrather than some other one.",
+                        "type": "string"
+                    },
+                    "system": {
+                        "description": "System is the ZK proof system identifier (e.g. \"longfellow-libzk-v1\").\nParams other than \"id\"/\"system\" are format-specific (circuit_hash,\nnum_attributes, block_enc_hash, block_enc_sig for Longfellow).",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "system"
+                ],
+                "type": "object"
+            },
+            "sdjwtvc.CredentialCache": {
+                "properties": {
+                    "claims": {
+                        "items": {
+                            "$ref": "#/components/schemas/sdjwtvc.Discloser"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "credential": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "scope": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "sdjwtvc.Discloser": {
+                "properties": {
+                    "claim_name": {
+                        "description": "Empty for array elements",
+                        "type": "string"
+                    },
+                    "value": {}
                 },
                 "type": "object"
             }
@@ -186,6 +1203,129 @@
     },
     "openapi": "3.1.0",
     "paths": {
+        "/": {
+            "get": {
+                "description": "The HTML page an operator uses to build and send a presentation request. It reads /ui/metadata for the deployment's credentials and preconfigured requests, and posts to /ui/interaction.",
+                "operationId": "verifier-index",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The operator page"
+                    }
+                },
+                "summary": "Verifier operator page",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
+        "/.well-known/did.json": {
+            "get": {
+                "description": "The verifier's did:web document. Served only where client_id_scheme is `did` and a DID is configured; otherwise 404, which is also what a wallet resolving the DID then sees.",
+                "operationId": "verifier-did-document",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {},
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The DID document"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "The deployment does not use the did client_id scheme"
+                    }
+                },
+                "summary": "did:web DID document",
+                "tags": [
+                    "discovery"
+                ]
+            }
+        },
+        "/.well-known/oauth-authorization-server": {
+            "get": {
+                "description": "The RFC 8414 metadata for this verifier acting as an authorization server. registration_endpoint is present only where dynamic client registration is enabled.",
+                "operationId": "verifier-oauth-metadata",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/oauth2.AuthorizationServerMetadata"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "OAuth 2.0 authorization server metadata",
+                "tags": [
+                    "discovery"
+                ]
+            }
+        },
+        "/.well-known/openid-configuration": {
+            "get": {
+                "description": "The OpenID Connect Discovery document for this verifier, naming the authorization, token and userinfo endpoints and the algorithms each accepts.",
+                "operationId": "verifier-openid-configuration",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.DiscoveryMetadata"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "OpenID Provider configuration",
+                "tags": [
+                    "discovery"
+                ]
+            }
+        },
+        "/.well-known/openid-federation": {
+            "get": {
+                "description": "This verifier's entity configuration, as a signed entity statement. Served only where the deployment takes part in a federation; otherwise 404.",
+                "operationId": "verifier-openid-federation",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/entity-statement+jwt": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "A signed entity statement"
+                    },
+                    "404": {
+                        "content": {
+                            "application/entity-statement+jwt": {}
+                        },
+                        "description": "The deployment does not take part in a federation"
+                    }
+                },
+                "summary": "OpenID Federation entity configuration",
+                "tags": [
+                    "discovery"
+                ]
+            }
+        },
         "/authorize": {
             "get": {
                 "description": "OIDC authorization request. Returns the verifier's authorization page, or this response as JSON when the client sends `Accept: application/json`.",
@@ -286,6 +1426,106 @@
                 ]
             }
         },
+        "/health": {
+            "get": {
+                "description": "Liveness and readiness of the verifier and each dependency it needs to answer a request.",
+                "operationId": "verifier-health",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {},
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The status of the verifier and of each dependency"
+                    }
+                },
+                "summary": "Health",
+                "tags": [
+                    "ops"
+                ]
+            }
+        },
+        "/jwks": {
+            "get": {
+                "description": "The public keys a client uses to verify what this verifier signs, including its ID tokens and its signed request objects.",
+                "operationId": "verifier-jwks",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/jose.JWKS"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "JSON Web Key Set",
+                "tags": [
+                    "discovery"
+                ]
+            }
+        },
+        "/op/par": {
+            "post": {
+                "description": "Accepts and discards a pushed authorization request. It answers 201 with an empty body and no request_uri, so it cannot yet be used to start an authorization. Use the query parameters on /authorize instead.",
+                "operationId": "verifier-par",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Empty body; no request_uri is issued"
+                    }
+                },
+                "summary": "Pushed authorization request (not implemented)",
+                "tags": [
+                    "oauth2"
+                ]
+            }
+        },
+        "/payment": {
+            "get": {
+                "description": "The operator page for building an EC TS12 payment request. Served only where verifier.ts12.enable is set, the same setting that admits the `payment` member of /ui/interaction.",
+                "operationId": "verifier-payment-page",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The payment page"
+                    },
+                    "404": {
+                        "content": {
+                            "text/html": {}
+                        },
+                        "description": "TS12 payments are not enabled"
+                    }
+                },
+                "summary": "Payment test page",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
         "/poll/{session_id}": {
             "get": {
                 "description": "Current status of a presentation session. Requires no session cookie. `redirect_uri` is set once an authorization code has been issued.",
@@ -372,6 +1612,385 @@
                 ]
             }
         },
+        "/register": {
+            "post": {
+                "description": "Registers a relying party and returns its credentials, including the registration access token the RFC 7592 endpoints below require. Not served at all where dynamic registration is disabled, which is also when registration_endpoint is absent from discovery. The body is RFC 7591 client metadata: redirect_uris is required; grant_types defaults to [\"authorization_code\"] and response_types to [\"code\"], the only values accepted. Its schema is published as a free-form object - see the note in the Makefile's swagger-verifier target.",
+                "operationId": "verifier-register-client",
+                "parameters": [
+                    {
+                        "description": "An INITIAL access token, required when dynamic_registration_auth is static or jwt. Not the registration access token, which this call returns for use on the operations below",
+                        "in": "header",
+                        "name": "Authorization",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object"
+                            }
+                        },
+                        "text/plain": {
+                            "schema": {
+                                "title": "request",
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "description": "RFC 7591 client metadata; see the description",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.ClientRegistrationResponse"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                }
+                            }
+                        },
+                        "description": "invalid_client_metadata or invalid_request"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The deployment requires an initial access token and none was accepted"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Dynamic registration is disabled"
+                    }
+                },
+                "summary": "Register a client",
+                "tags": [
+                    "client-registration"
+                ]
+            }
+        },
+        "/register/{client_id}": {
+            "delete": {
+                "description": "Removes a registered client. Its credentials and registration access token stop working at once.",
+                "operationId": "verifier-delete-client",
+                "parameters": [
+                    {
+                        "description": "The client id returned at registration",
+                        "in": "path",
+                        "name": "client_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "`Bearer \u003cregistration_access_token\u003e`",
+                        "in": "header",
+                        "name": "Authorization",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Deleted; no body"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Missing or wrong registration access token, and what an unknown client_id answers too. The framework's nested envelope, not a bare OAuth error object"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Dynamic registration is disabled, so the route is not served"
+                    }
+                },
+                "summary": "Delete a client registration",
+                "tags": [
+                    "client-registration"
+                ]
+            },
+            "get": {
+                "description": "The current metadata of a registered client, for the holder of its registration access token.",
+                "operationId": "verifier-get-client",
+                "parameters": [
+                    {
+                        "description": "The client id returned at registration",
+                        "in": "path",
+                        "name": "client_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "`Bearer \u003cregistration_access_token\u003e`",
+                        "in": "header",
+                        "name": "Authorization",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.ClientInformationResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Missing or wrong registration access token - and ALSO what an unknown client_id answers, because the token cannot match one that does not exist. The body is the framework's nested envelope, not a bare OAuth error object"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Dynamic registration is disabled, so the route is not served"
+                    }
+                },
+                "summary": "Read a client registration",
+                "tags": [
+                    "client-registration"
+                ]
+            },
+            "put": {
+                "description": "Updates a registered client's metadata, in the same RFC 7591 shape POST /register takes. An omitted or empty member - client_name, scope, jwks_uri - leaves the stored value alone rather than clearing it, so this does not remove metadata by omission. Published as a free-form object for the reason POST /register gives.",
+                "operationId": "verifier-update-client",
+                "parameters": [
+                    {
+                        "description": "The client id returned at registration",
+                        "in": "path",
+                        "name": "client_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "`Bearer \u003cregistration_access_token\u003e`",
+                        "in": "header",
+                        "name": "Authorization",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object"
+                            }
+                        },
+                        "text/plain": {
+                            "schema": {
+                                "title": "request",
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "description": "The members to change, in the same shape",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.ClientRegistrationResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                }
+                            }
+                        },
+                        "description": "invalid_client_metadata or invalid_request"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Missing or wrong registration access token, and what an unknown client_id answers too. The framework's nested envelope, not a bare OAuth error object"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Dynamic registration is disabled, so the route is not served"
+                    }
+                },
+                "summary": "Update a client registration",
+                "tags": [
+                    "client-registration"
+                ]
+            }
+        },
+        "/token": {
+            "post": {
+                "description": "Exchanges the authorization code from /authorize for an ID token and an access token. BEWARE THE STATUS: an error is answered with 200 and a body carrying `error` and `error_description`, not with the 400 or 401 RFC 6749 section 5.2 requires, because the route writes any non-nil result as a success. A client must therefore look for `error` in the body rather than trust the status. Tracked as issue #73; this describes the endpoint as it behaves today.",
+                "operationId": "verifier-token",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "properties": {
+                                    "client_id": {
+                                        "description": "The client this code was issued to",
+                                        "type": "string"
+                                    },
+                                    "client_secret": {
+                                        "description": "Required for a confidential client; a public client sends none",
+                                        "type": "string"
+                                    },
+                                    "code": {
+                                        "description": "The code /authorize issued",
+                                        "type": "string"
+                                    },
+                                    "code_verifier": {
+                                        "description": "The PKCE verifier; required whenever a challenge was sent",
+                                        "type": "string"
+                                    },
+                                    "grant_type": {
+                                        "description": "`authorization_code`, the only grant accepted",
+                                        "type": "string"
+                                    },
+                                    "redirect_uri": {
+                                        "description": "The same value sent to /authorize",
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "grant_type",
+                                    "code",
+                                    "redirect_uri"
+                                ],
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "description": "`authorization_code`, the only grant accepted"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.TokenResponse"
+                                }
+                            }
+                        },
+                        "description": "The tokens - or, today, an `error` body; see the description"
+                    }
+                },
+                "summary": "Token",
+                "tags": [
+                    "oauth2"
+                ]
+            }
+        },
+        "/ui/completion": {
+            "get": {
+                "description": "Whether the wallet has answered, for a page that reloaded and missed the one-shot notification. `status` is `pending`, `complete` with a response_code for /ui/result, or `declined` with the reason the user gave. The session id comes from the query or, failing that, the session cookie.",
+                "operationId": "verifier-ui-completion",
+                "parameters": [
+                    {
+                        "description": "Falls back to the session cookie",
+                        "in": "query",
+                        "name": "session_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`status`, plus `response_code` when complete or `error` when declined"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "No session id in the query or the cookie"
+                    }
+                },
+                "summary": "Session completion state",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
         "/ui/interaction": {
             "post": {
                 "description": "Starts a presentation from a caller-supplied DCQL query and returns the authorization request, a QR code, and the session id. The reply is data, so the caller renders the request on its own page. Note that this endpoint authenticates no client.",
@@ -404,6 +2023,635 @@
                 "summary": "UI interaction",
                 "tags": [
                     "verifier"
+                ]
+            }
+        },
+        "/ui/metadata": {
+            "get": {
+                "description": "Everything the operator page renders from: the credentials this deployment can request, the preconfigured requests it offers (from verifier.presets and from presentation_requests_dir alike), the wallets it links to, and whether the Digital Credentials API is in use.",
+                "operationId": "verifier-ui-metadata",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.UIMetadataReply"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "Verifier UI metadata",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
+        "/ui/notify": {
+            "get": {
+                "description": "A Server-Sent Events stream carrying this session's progress, so the page need not poll. An id the verifier does not hold is refused rather than opened, and a lookup that FAILS answers 503 rather than 404, so the browser keeps reconnecting instead of giving up on a session that exists. The operation is published as text/event-stream, which is what the stream itself is and the one thing a client must get right; every refusal below is in fact application/json, which swag has no way to state per status here.",
+                "operationId": "verifier-ui-notify",
+                "parameters": [
+                    {
+                        "description": "Falls back to the session cookie",
+                        "in": "query",
+                        "name": "session_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The event stream"
+                    },
+                    "400": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "No session id in the query or the cookie; application/json"
+                    },
+                    "404": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The verifier holds no such session; application/json"
+                    },
+                    "503": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The session could not be looked up; retry. application/json"
+                    }
+                },
+                "summary": "Session event stream",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
+        "/ui/result": {
+            "get": {
+                "description": "The verified claims for a response_code, so the page can render them without navigating away. The claims are sensitive and the answer is never cached. A spent or expired code answers 404; a backend fault answers 5xx, so the caller keeps the code and can retry.",
+                "operationId": "verifier-ui-result",
+                "parameters": [
+                    {
+                        "description": "The code /ui/completion or the callback returned",
+                        "in": "query",
+                        "name": "response_code",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.VerificationCallbackResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The result is no longer held"
+                    }
+                },
+                "summary": "Verification result",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
+        "/ui/resume": {
+            "get": {
+                "description": "Enough to put a reloaded page back where it was: the pending request and its QR while the wallet has not answered, or the response_code once it has. The session id comes from the query or, failing that, the session cookie.",
+                "operationId": "verifier-ui-resume",
+                "parameters": [
+                    {
+                        "description": "Falls back to the session cookie",
+                        "in": "query",
+                        "name": "session_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.UIResumeReply"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "No session id in the query or the cookie"
+                    }
+                },
+                "summary": "Resume a reloaded session",
+                "tags": [
+                    "ui"
+                ]
+            }
+        },
+        "/userinfo": {
+            "get": {
+                "description": "The claims the wallet presented for the session an access token stands for. The token is the one /token issued; an invalid or expired one answers 401 with a WWW-Authenticate header.",
+                "operationId": "verifier-userinfo",
+                "parameters": [
+                    {
+                        "description": "`Bearer \u003caccess_token\u003e`",
+                        "in": "header",
+                        "name": "Authorization",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.UserInfoResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/oauth2.OAuthError"
+                                }
+                            }
+                        },
+                        "description": "Missing, malformed, invalid or expired access token"
+                    }
+                },
+                "summary": "UserInfo",
+                "tags": [
+                    "oauth2"
+                ]
+            }
+        },
+        "/verification/callback": {
+            "get": {
+                "description": "The browser-facing end of a verification: it always renders the callback page, whatever the caller asks for. A client that wants the claims as data reads /ui/result instead, which answers the same verification as JSON.",
+                "operationId": "verifier-verification-callback",
+                "parameters": [
+                    {
+                        "description": "The code the direct post returned",
+                        "in": "query",
+                        "name": "response_code",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The callback page"
+                    }
+                },
+                "summary": "Verification callback",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/confirm/{session_id}": {
+            "post": {
+                "description": "Records whether the user accepted what the display page showed. Declining ends the session, and the relying party is told it was refused.",
+                "operationId": "verifier-confirm-credential-display",
+                "parameters": [
+                    {
+                        "description": "Session id, as returned by /authorize",
+                        "in": "path",
+                        "name": "session_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiv1.ConfirmCredentialDisplayRequest",
+                                "description": "The user's answer",
+                                "summary": "request"
+                            }
+                        }
+                    },
+                    "description": "The user's answer",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.ConfirmCredentialDisplayResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "Unknown session"
+                    }
+                },
+                "summary": "Confirm a displayed credential",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/direct_post": {
+            "post": {
+                "description": "Where the wallet posts its presentation. This endpoint takes the ENCRYPTED response only - VerificationDirectPostRequest has no vp_token member, so a plaintext presentation is not read. A wallet refusing instead sends error with error_description. The verifier checks the presentation and its trust before accepting it, and a same-device flow is recognised from the session cookie.",
+                "operationId": "verifier-verification-direct-post",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "properties": {
+                                    "dc_api": {
+                                        "description": "The response arrived through the Digital Credentials API",
+                                        "type": "boolean"
+                                    },
+                                    "error": {
+                                        "description": "Set instead of response when the wallet refuses",
+                                        "type": "string"
+                                    },
+                                    "error_description": {
+                                        "description": "Why it refused",
+                                        "type": "string"
+                                    },
+                                    "response": {
+                                        "description": "The encrypted response, per OpenID4VP",
+                                        "type": "string"
+                                    },
+                                    "state": {
+                                        "description": "The request's state",
+                                        "type": "string"
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "description": "The encrypted response, per OpenID4VP"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.VerificationDirectPostResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "Direct post",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/display/{session_id}": {
+            "get": {
+                "description": "The page showing what the wallet presented, for a deployment that asks the user to confirm before the claims are released. Confirmation is posted to /verification/confirm/{session_id}.",
+                "operationId": "verifier-credential-display",
+                "parameters": [
+                    {
+                        "description": "Session id, as returned by /authorize",
+                        "in": "path",
+                        "name": "session_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The display page"
+                    },
+                    "404": {
+                        "content": {
+                            "text/html": {}
+                        },
+                        "description": "Unknown session"
+                    }
+                },
+                "summary": "Credential display page",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/oidc-callback": {
+            "get": {
+                "description": "Sends the browser on to the relying party once the wallet has answered, carrying through whichever of code or error it was given. Answers 200 with no body where the session names no redirect_uri.",
+                "operationId": "verifier-oidc-callback",
+                "parameters": [
+                    {
+                        "description": "The request's state; required",
+                        "in": "query",
+                        "name": "state",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The authorization code to carry to the relying party",
+                        "in": "query",
+                        "name": "code",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Carried instead of code when the flow failed",
+                        "in": "query",
+                        "name": "error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {}
+                        },
+                        "description": "The session has no redirect_uri"
+                    },
+                    "302": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "Redirect to the relying party"
+                    }
+                },
+                "summary": "Callback for an OIDC session",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/oidc-direct_post": {
+            "post": {
+                "description": "Where the wallet posts its presentation for a session started through /authorize. Always 200 with a JSON body, as OpenID4VP section 7.2 requires: a redirect would make the wallet's HTTP client follow it and spend the authorization code. A same-device web wallet gets redirect_uri in that body; a cross-device flow gets an empty object, and the tab that opened /authorize polls instead.",
+                "operationId": "verifier-oidc-direct-post",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "properties": {
+                                    "response": {
+                                        "description": "The encrypted response, where the request asked for one",
+                                        "type": "string"
+                                    },
+                                    "state": {
+                                        "description": "The request's state",
+                                        "type": "string"
+                                    },
+                                    "vp_token": {
+                                        "description": "The presentation, per OpenID4VP",
+                                        "type": "string"
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "description": "The presentation, per OpenID4VP"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`redirect_uri` for a same-device flow, otherwise empty"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`error` and `error_description`"
+                    }
+                },
+                "summary": "Direct post for an OIDC session",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/request-object": {
+            "get": {
+                "description": "The signed OpenID4VP authorization request a wallet fetches from the request_uri it scanned, as a compact JWT. RFC 9101 section 10.2 gives it the media type below; it is stated literally rather than as `plain`, which would publish text/plain and send a generated client looking for the wrong thing.",
+                "operationId": "verifier-verification-request-object",
+                "parameters": [
+                    {
+                        "description": "Identifies the cached request object. Required - this route takes no session_id, unlike the OIDC one",
+                        "in": "query",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/oauth-authz-req+jwt": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The signed request object"
+                    }
+                },
+                "summary": "Request object",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/request-object/{session_id}": {
+            "get": {
+                "description": "The signed OpenID4VP request for a session started through /authorize, as a compact JWT. RFC 9101 section 10.2 gives it the media type below. This is what the QR code and the deep link point at.",
+                "operationId": "verifier-oidc-request-object",
+                "parameters": [
+                    {
+                        "description": "Session id, as returned by /authorize",
+                        "in": "path",
+                        "name": "session_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/oauth-authz-req+jwt": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "The signed request object"
+                    },
+                    "404": {
+                        "content": {
+                            "application/oauth-authz-req+jwt": {}
+                        },
+                        "description": "Unknown session"
+                    }
+                },
+                "summary": "Request object for an OIDC session",
+                "tags": [
+                    "openid4vp"
+                ]
+            }
+        },
+        "/verification/session-preference": {
+            "post": {
+                "description": "Records a choice the operator made for the session in progress, such as the credential format to ask for, so the request built next reflects it.",
+                "operationId": "verifier-session-preference",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiv1.UpdateSessionPreferenceRequest",
+                                "description": "The preference to record",
+                                "summary": "request"
+                            }
+                        }
+                    },
+                    "description": "The preference to record",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiv1.UpdateSessionPreferenceResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    }
+                },
+                "summary": "Set a session preference",
+                "tags": [
+                    "openid4vp"
                 ]
             }
         }
