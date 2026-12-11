@@ -1265,12 +1265,19 @@ type UIResumeReply struct {
 
 	// Pending-only fields: same shape as UIInteractionReply so the client
 	// can reuse its existing render path.
-	SessionID                 string                                 `json:"session_id,omitempty"`
-	AuthorizationRequest      string                                 `json:"authorization_request,omitempty"`
-	QRCode                    string                                 `json:"qr_code,omitempty"`
-	DCAPIAuthorizationRequest string                                 `json:"dc_api_authorization_request,omitempty"`
-	DCQLQuery                 *openid4vp.DCQL                        `json:"dcql_query,omitempty"`
-	Validations               map[string][]openid4vp.ClaimValidation `json:"validations,omitempty"`
+	SessionID                 string `json:"session_id,omitempty"`
+	AuthorizationRequest      string `json:"authorization_request,omitempty"`
+	QRCode                    string `json:"qr_code,omitempty"`
+	DCAPIAuthorizationRequest string `json:"dc_api_authorization_request,omitempty"`
+	// swaggertype:"object" for the reason UIInteractionRequest's own
+	// fields carry it: swag reads the `dive,required` that applies to the
+	// ELEMENTS of credential_sets and claim_sets as marking those fields
+	// themselves required, so descending into DCQL here published a
+	// schema that rejects a perfectly ordinary pending reply - one
+	// without either member. An opaque object says less and nothing
+	// false.
+	DCQLQuery   *openid4vp.DCQL                        `json:"dcql_query,omitempty" swaggertype:"object"`
+	Validations map[string][]openid4vp.ClaimValidation `json:"validations,omitempty" swaggertype:"object"`
 
 	// Complete-only field.
 	ResponseCode string `json:"response_code,omitempty"`
