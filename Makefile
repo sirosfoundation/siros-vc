@@ -1153,6 +1153,11 @@ swagger-registry: ## Generate registry Swagger docs
 
 swagger-verifier: ## Generate verifier Swagger docs
 	swag init -d internal/verifier/apiv1/ -g client.go --output docs/verifier $(SWAGGER_OPTS)
+	@# swag publishes a property as the Go field's underlying type, so a type
+	@# accepting several JSON types loses the rest. Widen them back; see the
+	@# command's own doc for why no annotation can say this.
+	$(info Widening union-typed schema properties)
+	@go run ./developer_tools/scripts/swagger_union_types/
 
 swagger-apigw: ## Generate apigw Swagger docs
 	swag init -d internal/apigw/apiv1/,pkg/helpers,pkg/model,pkg/cache,pkg/vcclient,pkg/openid4vci,pkg/openid4vp,pkg/oauth2,internal/gen/issuer/apiv1_issuer -g client.go --output docs/apigw $(SWAGGER_OPTS)

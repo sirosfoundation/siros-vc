@@ -118,7 +118,10 @@
                 "properties": {
                     "amount": {
                         "description": "Amount is the payment amount in major currency units, as a JSON number or a numeric string (\"49.99\"). Must be greater than zero.",
-                        "type": "string"
+                        "type": [
+                            "string",
+                            "number"
+                        ]
                     },
                     "credential_id": {
                         "description": "CredentialID is the DCQL credential query id of the SCA attestation that authorizes the payment. Required when the DCQL query has more than one credential query.",
@@ -173,14 +176,15 @@
             }
         }
     },
-    "info": {
-        "title": "",
-        "version": ""
-    },
     "externalDocs": {
         "description": "",
         "url": ""
     },
+    "info": {
+        "title": "",
+        "version": ""
+    },
+    "openapi": "3.1.0",
     "paths": {
         "/authorize": {
             "get": {
@@ -377,8 +381,8 @@
                         "application/json": {
                             "schema": {
                                 "$ref": "#/components/schemas/apiv1.UIInteractionRequest",
-                                "summary": "req",
-                                "description": " "
+                                "description": " ",
+                                "summary": "req"
                             }
                         }
                     },
@@ -403,6 +407,5 @@
                 ]
             }
         }
-    },
-    "openapi": "3.1.0"
+    }
 }
