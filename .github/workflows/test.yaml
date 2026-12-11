@@ -120,6 +120,33 @@ jobs:
             exit 1
           fi
 
+      # The images build with GOTOOLCHAIN=local against the toolchain baked
+      # into golang:<tag>-bookworm, so a go directive newer than that tag
+      # fails `go mod download` inside the image. Nothing else catches it:
+      # every job here takes its toolchain from go.mod through
+      # go-version-file and so always has a new enough one, and the image
+      # build runs in a separate workflow that only fires on a release.
+      # That gap let 1.0.0-pre.1 fail all eight builds.
+      - name: Check the image Go pins match go.mod
+        run: |
+          want=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          if [ -z "$want" ]; then
+            echo "::error::no go directive found in go.mod"
+            exit 1
+          fi
+          status=0
+          for f in dockerfiles/worker dockerfiles/gobuild; do
+            got=$(grep -oE 'golang:[0-9]+\.[0-9]+\.[0-9]+' "$f" | head -1 | cut -d: -f2)
+            if [ -z "$got" ]; then
+              echo "::error::$f: no golang:<version> pin found, so this guard could not run"
+              status=1
+            elif [ "$got" != "$want" ]; then
+              echo "::error::$f pins golang:$got but go.mod requires go $want"
+              status=1
+            fi
+          done
+          exit $status
+
   config-docs:
     runs-on: ubuntu-latest
     steps:
