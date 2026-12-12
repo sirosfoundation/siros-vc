@@ -18,7 +18,7 @@ jobs:
   govulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The action's default, v1.1.4, builds SSA with x/tools v0.29.0 and
       # panics ("unexpected expr: *ast.KeyValueExpr") on this tree under the
       # Go 1.27 toolchain, so it reports nothing at all rather than a clean
@@ -34,7 +34,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dependency Review
         uses: actions/dependency-review-action@v4
         with:
