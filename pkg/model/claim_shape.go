@@ -3,8 +3,8 @@ package model
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // PresentedShape returns how the verified claims of a presented credential

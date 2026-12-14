@@ -6,12 +6,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

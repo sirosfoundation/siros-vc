@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/internal/wallet/config"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/config"
 
 	"github.com/google/uuid"
 )

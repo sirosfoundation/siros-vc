@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 )
 
 // RegistrationRequest represents RFC 7591 client registration request

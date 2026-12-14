@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
-	"github.com/SUNET/vc/pkg/vcclient"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/vcclient"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"

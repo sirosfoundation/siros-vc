@@ -8,8 +8,8 @@ import (
 	"crypto/sha256"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 	"github.com/stretchr/testify/require"
 )
 

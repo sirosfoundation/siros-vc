@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 const baseMetadata = `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sp.example.com/samlsp/metadata">

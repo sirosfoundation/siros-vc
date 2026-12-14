@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 )
 
 func ExampleNewAllowAllEvaluator() {

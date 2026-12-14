@@ -13,7 +13,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 
 	"github.com/gin-gonic/gin"
 	files "github.com/swaggo/files/v2"

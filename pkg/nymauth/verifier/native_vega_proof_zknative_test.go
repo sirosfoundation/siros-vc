@@ -5,7 +5,7 @@ package verifier
 import (
 	"encoding/hex"
 	"encoding/json"
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 	"os"
 	"path/filepath"
 	"testing"

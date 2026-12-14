@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/keyresolver"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/keyresolver"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 )
 
 // verifyVC20ForOIDC verifies every W3C VC 2.0 document a direct-post

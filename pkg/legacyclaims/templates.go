@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/goccy/go-yaml/ast"
 	"gopkg.in/yaml.v2"

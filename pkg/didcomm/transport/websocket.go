@@ -34,7 +34,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/SUNET/vc/pkg/didcomm"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm"
 )
 
 const (

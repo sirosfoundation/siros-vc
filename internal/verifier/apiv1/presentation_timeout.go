@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
 )
 
 // sessionExpired reports whether this authorization context is past its

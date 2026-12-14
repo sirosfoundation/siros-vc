@@ -3,7 +3,7 @@ package model
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/pubsub"
+	"github.com/sirosfoundation/siros-vc/pkg/pubsub"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

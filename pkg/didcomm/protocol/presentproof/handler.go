@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/didcomm/message"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/message"
 )
 
 // CredentialFinder provides access to stored credentials for presentation.

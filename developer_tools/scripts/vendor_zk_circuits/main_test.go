@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 // catalogServer serves a manifest, descriptors and artifacts the way the

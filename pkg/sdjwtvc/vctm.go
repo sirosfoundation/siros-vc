@@ -3,7 +3,7 @@ package sdjwtvc
 import (
 	"encoding/json"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // VCTM is the Verifiable Credential Type Metadata per SD-JWT VC draft-13 section 6.

@@ -3,7 +3,7 @@ package grpcserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/issuer/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/apiv1"
 )
 
 // Apiv1VC20 extends the Apiv1 interface with W3C VC 2.0 support

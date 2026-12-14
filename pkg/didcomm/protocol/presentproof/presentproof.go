@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/didcomm/message"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/message"
 )
 
 const (

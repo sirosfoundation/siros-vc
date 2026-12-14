@@ -14,11 +14,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/internal/apigw/db"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/vcclient"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/vcclient"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )

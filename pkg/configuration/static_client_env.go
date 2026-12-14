@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // staticClientsPath is the configuration path every message below names, so

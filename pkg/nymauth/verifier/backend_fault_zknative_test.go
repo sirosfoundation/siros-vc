@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative"
-	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative_vega"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier/zknative"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier/zknative_vega"
 )
 
 // Both ABIs share one status enum between the prover and the verifier,

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/spocputil"
+	"github.com/sirosfoundation/siros-vc/pkg/spocputil"
 
 	"github.com/sirosfoundation/go-spocp/pkg/compare"
 	"github.com/sirosfoundation/go-spocp/pkg/sexp"

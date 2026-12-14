@@ -3,7 +3,7 @@ package httphelpers
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/spocputil"
+	"github.com/sirosfoundation/siros-vc/pkg/spocputil"
 )
 
 // FuzzParseAdvancedSExp fuzzes the SPOCP S-expression parser.

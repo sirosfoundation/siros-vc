@@ -11,7 +11,7 @@ import (
 
 	"github.com/multiformats/go-multibase"
 
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 )
 
 // The fixture is a derived ecdsa-sd-2023 credential produced by a second implementation (pyld URDNA2015,

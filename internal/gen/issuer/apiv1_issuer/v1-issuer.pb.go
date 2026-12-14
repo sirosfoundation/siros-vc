@@ -7,13 +7,12 @@
 package apiv1_issuer
 
 import (
+	apiv1_status "github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
+	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
-
-	apiv1_status "github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
-	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 )
 
 const (
@@ -1247,7 +1246,7 @@ const file_v1_issuer_proto_rawDesc = "" +
 	"\x04JWKS\x12\x10.v1.issuer.Empty\x1a\x14.v1.issuer.JwksReply\"\x00\x12N\n" +
 	"\fSignMetadata\x12\x1e.v1.issuer.SignMetadataRequest\x1a\x1c.v1.issuer.SignMetadataReply\"\x00\x128\n" +
 	"\bGetIACAs\x12\x10.v1.issuer.Empty\x1a\x18.v1.issuer.GetIACAsReply\"\x00\x12<\n" +
-	"\x06Status\x12\x18.v1.status.StatusRequest\x1a\x16.v1.status.StatusReply\"\x00B6Z4github.com/SUNET/vc/internal/gen/issuer/apiv1_issuerb\x06proto3"
+	"\x06Status\x12\x18.v1.status.StatusRequest\x1a\x16.v1.status.StatusReply\"\x00BFZDgithub.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuerb\x06proto3"
 
 var (
 	file_v1_issuer_proto_rawDescOnce sync.Once

@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"

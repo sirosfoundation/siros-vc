@@ -8,10 +8,10 @@ import (
 	"crypto/x509"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/testsupport/jwktest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/sirosfoundation/go-trust/pkg/trustapi"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/jwktest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

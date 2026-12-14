@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 )
 
 func ExampleCredentialOfferParameters_Marshal() {

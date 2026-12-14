@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"

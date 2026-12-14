@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // LowerCase returns strings.ToLower(s).

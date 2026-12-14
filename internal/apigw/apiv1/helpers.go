@@ -5,9 +5,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // deriveVPFormatsFromMetadata derives VP formats configuration from issuer metadata.

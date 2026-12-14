@@ -7,14 +7,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/credential"
-	"github.com/SUNET/vc/pkg/credential/primitives"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/credential/primitives"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // finalisePresentationVerification stores the required claims from a

@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	"go.opentelemetry.io/otel/codes"
 

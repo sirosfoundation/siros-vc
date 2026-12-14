@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // carrierTestService builds the part of the issuer the token generators

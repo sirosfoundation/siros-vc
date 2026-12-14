@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 // maxTemplateIndex is the largest array index a claim template renders.

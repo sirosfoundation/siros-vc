@@ -1,9 +1,9 @@
 package samlsp
 
 import (
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/credential"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // AttributeMapper transforms SAML attributes into credential claims.

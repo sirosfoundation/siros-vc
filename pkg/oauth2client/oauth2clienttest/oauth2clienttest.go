@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/oauth2client"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2client"
 )
 
 // RegisterTokenHandler registers a static OAuth2 CCG token endpoint at path on mux.

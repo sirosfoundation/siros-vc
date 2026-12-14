@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 
 	"github.com/golang-jwt/jwt/v5"
 )

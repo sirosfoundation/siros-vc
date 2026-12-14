@@ -4,16 +4,16 @@ package apiv1
 
 import (
 	"errors"
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/nymauth/circuits"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/circuits"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/nymauth/verifier"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // stubBackend stands in for a loaded circuit handle, so a test can

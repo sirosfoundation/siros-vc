@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"

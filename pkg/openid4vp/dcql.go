@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 )
 
 type DCQL struct {

@@ -3,7 +3,7 @@ package httpserver
 import (
 	"net/http"
 
-	"github.com/SUNET/vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
 
 	"github.com/gin-gonic/gin"
 )

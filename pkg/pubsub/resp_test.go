@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"

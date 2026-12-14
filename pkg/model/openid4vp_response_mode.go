@@ -3,7 +3,7 @@ package model
 import (
 	"strings"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // The two response modes a wallet reached by QR code or same-device link can

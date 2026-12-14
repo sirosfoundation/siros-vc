@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/pkg/base64url"
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/base64url"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // HashCommitmentArgs fulfils the hash_commitment entry at Path.

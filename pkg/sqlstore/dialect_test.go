@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/sqlstore"
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
 
 	"github.com/stretchr/testify/require"
 )

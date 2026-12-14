@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/SUNET/vc/pkg/didcomm"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm"
 )
 
 // HTTPClient sends DIDComm messages over HTTP.

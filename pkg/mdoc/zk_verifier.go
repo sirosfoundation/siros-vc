@@ -37,9 +37,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkvegaworker"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkvegaworker"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 )
 
 // PseudonymClaimIdentifier is the element identifier a Longfellow V8 PPID

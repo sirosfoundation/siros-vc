@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/sirosfoundation/go-cryptoutil"

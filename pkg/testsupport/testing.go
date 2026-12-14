@@ -3,7 +3,7 @@ package testsupport
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 
 	"github.com/stretchr/testify/require"
 )

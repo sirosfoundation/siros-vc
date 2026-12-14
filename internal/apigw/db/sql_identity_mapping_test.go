@@ -3,11 +3,11 @@ package db
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/resourcereach"
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

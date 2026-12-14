@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/apigw/staticembed"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/staticembed"
 
 	"github.com/stretchr/testify/require"
 )

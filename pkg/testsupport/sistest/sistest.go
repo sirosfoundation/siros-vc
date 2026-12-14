@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/testsupport"
-	"github.com/SUNET/vc/pkg/testsupport/jwktest"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/jwktest"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/testcontainers/testcontainers-go"

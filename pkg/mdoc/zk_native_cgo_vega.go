@@ -25,8 +25,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
-	"github.com/SUNET/vc/pkg/mdoc/zkvegaworker"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkvegaworker"
 )
 
 // DefaultZkVegaWorkerPath is used when ZkVerifierConfig.VegaWorkerPath is

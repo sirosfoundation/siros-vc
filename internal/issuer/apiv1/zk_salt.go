@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 // newZkCircuitResolver builds the catalog resolver used to size

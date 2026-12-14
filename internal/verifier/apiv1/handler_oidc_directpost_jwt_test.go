@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 
 	"github.com/gin-gonic/gin"
 

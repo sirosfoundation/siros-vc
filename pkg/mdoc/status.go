@@ -7,7 +7,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/SUNET/vc/pkg/tokenstatuslist"
+	"github.com/sirosfoundation/siros-vc/pkg/tokenstatuslist"
 )
 
 // CredentialStatus represents the status of a credential.

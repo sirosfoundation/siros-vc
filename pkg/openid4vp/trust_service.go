@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 
 	"github.com/sirosfoundation/go-cryptoutil"
 )

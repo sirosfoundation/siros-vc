@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
 
 	"go.opentelemetry.io/otel/codes"
 

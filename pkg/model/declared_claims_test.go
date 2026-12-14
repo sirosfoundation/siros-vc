@@ -3,9 +3,9 @@ package model
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

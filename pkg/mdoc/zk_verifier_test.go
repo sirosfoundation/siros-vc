@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 const testZkSystemID = "longfellow-libzk-v1_8_1_4259_2945"

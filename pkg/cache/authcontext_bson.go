@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/plainbson"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/plainbson"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 

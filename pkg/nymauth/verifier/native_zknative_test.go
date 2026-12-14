@@ -4,10 +4,10 @@ package verifier
 
 import (
 	"encoding/hex"
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier/zknative"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

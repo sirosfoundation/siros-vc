@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	"github.com/stretchr/testify/require"
 )

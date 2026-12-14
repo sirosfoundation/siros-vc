@@ -11,7 +11,7 @@ import (
 
 	"github.com/multiformats/go-multibase"
 
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 )
 
 // Both fixtures were signed by a second implementation (pyld URDNA2015 + PyNaCl), not by

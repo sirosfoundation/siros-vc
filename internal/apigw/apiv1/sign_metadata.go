@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
 )
 
 const (

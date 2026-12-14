@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

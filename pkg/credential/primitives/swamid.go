@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // swamidAssuranceRank orders recognised SWAMID Assurance Framework URIs;

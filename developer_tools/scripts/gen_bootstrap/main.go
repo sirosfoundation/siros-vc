@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/vcclient"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/vcclient"
 
 	"gopkg.in/yaml.v2"
 )

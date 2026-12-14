@@ -3,8 +3,8 @@ package db
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/sqlstore"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
 
 	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/codes"

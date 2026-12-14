@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 type VPResponse struct {

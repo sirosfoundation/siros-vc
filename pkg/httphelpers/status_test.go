@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	"github.com/stretchr/testify/assert"
 )

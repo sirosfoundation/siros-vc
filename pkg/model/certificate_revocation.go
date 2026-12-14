@@ -3,8 +3,8 @@ package model
 import (
 	"time"
 
-	"github.com/SUNET/vc/pkg/revocation"
 	"github.com/sirosfoundation/go-trust/pkg/registry/rpcert"
+	"github.com/sirosfoundation/siros-vc/pkg/revocation"
 )
 
 // RevocationCheck configures whether vc checks one of its own certificates for revocation, and what to do about the answer.

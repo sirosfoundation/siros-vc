@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/db"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

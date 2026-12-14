@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 // warmMirror writes a vendored file:// catalog mirror holding, for each

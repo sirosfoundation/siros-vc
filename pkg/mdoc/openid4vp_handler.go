@@ -9,7 +9,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 )
 
 // MDocHandler handles mdoc format credentials in OpenID4VP flows.

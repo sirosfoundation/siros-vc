@@ -3,7 +3,7 @@ package helpers_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
 )
 
 func ExampleNewError() {

@@ -3,7 +3,7 @@ package httpserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"

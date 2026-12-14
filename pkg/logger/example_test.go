@@ -3,7 +3,7 @@ package logger_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 )
 
 func ExampleNewSimple() {

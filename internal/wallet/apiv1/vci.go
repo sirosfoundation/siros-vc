@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/internal/wallet/config"
-	"github.com/SUNET/vc/internal/wallet/credential"
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/oauth2/wellknown"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/config"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2/wellknown"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"

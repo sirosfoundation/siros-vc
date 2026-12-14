@@ -3,8 +3,8 @@ package credential_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 )
 
 func ExampleContextV2() {

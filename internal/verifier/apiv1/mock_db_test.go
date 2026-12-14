@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/internal/verifier/db"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
-	"github.com/SUNET/vc/pkg/trace"
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )

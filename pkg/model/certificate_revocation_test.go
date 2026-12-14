@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/revocation"
 	"github.com/sirosfoundation/go-trust/pkg/registry/rpcert"
+	"github.com/sirosfoundation/siros-vc/pkg/revocation"
 	"github.com/stretchr/testify/assert"
 )
 

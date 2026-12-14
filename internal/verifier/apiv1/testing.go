@@ -1,9 +1,9 @@
 package apiv1
 
 import (
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // SetSigningKeyForTesting sets the OIDC signing key for testing purposes.

@@ -6,8 +6,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/SUNET/vc/pkg/pki"
-	"github.com/SUNET/vc/pkg/tokenstatuslist"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/tokenstatuslist"
 )
 
 // TokenConfig embeds tokenstatuslist.TokenConfig and adds signing method configuration.

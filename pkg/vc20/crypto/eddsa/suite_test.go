@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 )
 
 func TestNewSuite(t *testing.T) {

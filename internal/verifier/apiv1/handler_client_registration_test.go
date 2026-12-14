@@ -5,9 +5,9 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/db"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/creasty/defaults"
 	"github.com/stretchr/testify/assert"

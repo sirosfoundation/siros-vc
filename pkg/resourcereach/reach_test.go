@@ -3,9 +3,9 @@ package resourcereach_test
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

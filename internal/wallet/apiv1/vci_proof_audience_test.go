@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/wallet/config"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/config"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

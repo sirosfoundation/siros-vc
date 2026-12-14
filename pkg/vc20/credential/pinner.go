@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 )
 
 // PinPolicy says what happens when a configured JSON-LD context cannot be

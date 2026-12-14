@@ -3,7 +3,7 @@ package db
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
 
 	"github.com/stretchr/testify/require"
 )

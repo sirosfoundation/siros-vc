@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	"github.com/stretchr/testify/require"
 )

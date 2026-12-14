@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/pkg/crypto"
-	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/crypto"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"

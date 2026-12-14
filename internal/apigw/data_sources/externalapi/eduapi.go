@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"sync"
 
-	pkgcache "github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/eduapi"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	pkgcache "github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/eduapi"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // EduAPI is the 1EdTech Edu-API data source: it fetches student data from an

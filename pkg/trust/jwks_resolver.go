@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/oauth2/wellknown"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2/wellknown"
 
 	"github.com/jellydator/ttlcache/v3"
 )

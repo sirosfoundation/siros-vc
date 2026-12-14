@@ -3,7 +3,7 @@ package apiv1
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/openidfederation"
+	"github.com/sirosfoundation/siros-vc/pkg/openidfederation"
 )
 
 // OpenIDFederationEntityConfigReply carries the signed OpenID Federation entity

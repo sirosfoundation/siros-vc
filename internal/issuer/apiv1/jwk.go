@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
 	"github.com/go-jose/go-jose/v4"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
 )
 
 // createJWK builds the public JWK from the signer's key material and populates

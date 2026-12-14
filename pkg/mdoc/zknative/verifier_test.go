@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 // This test is a REAL end-to-end exercise of the cgo boundary: it fetches

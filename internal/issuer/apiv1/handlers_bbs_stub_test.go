@@ -8,9 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/bbs"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/bbs"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 func TestInitBBSKeysWithoutNativeBackend(t *testing.T) {

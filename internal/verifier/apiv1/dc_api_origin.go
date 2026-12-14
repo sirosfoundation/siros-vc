@@ -3,8 +3,8 @@ package apiv1
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // dcAPIOrigin returns the web origin a Digital Credentials API presentation

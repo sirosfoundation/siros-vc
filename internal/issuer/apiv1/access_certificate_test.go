@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/sirosfoundation/go-trust/pkg/registry/rpcert"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

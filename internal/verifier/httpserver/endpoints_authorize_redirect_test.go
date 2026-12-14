@@ -8,11 +8,11 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/apiv1"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"

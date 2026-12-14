@@ -3,7 +3,7 @@ package openid4vci
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // MetadataConfig holds the configuration parameters needed to generate and sign issuer metadata

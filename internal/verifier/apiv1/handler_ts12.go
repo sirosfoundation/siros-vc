@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/oauth2"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/google/uuid"
 )

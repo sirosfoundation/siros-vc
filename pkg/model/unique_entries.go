@@ -3,8 +3,8 @@ package model
 import (
 	"slices"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/credential/primitives"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/credential/primitives"
 )
 
 // UniqueEntry is an auxiliary_data entry whose commitment is unique per

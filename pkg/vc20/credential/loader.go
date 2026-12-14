@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/vc20/contextstore"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/contextstore"
 
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/piprate/json-gold/ld"

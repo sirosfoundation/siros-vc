@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 var version = "n/a"

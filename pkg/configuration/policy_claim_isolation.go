@@ -10,7 +10,7 @@ import (
 	"text/template"
 	"text/template/parse"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // checkPolicyClaimsAreNotCallerTemplated refuses a scope whose issuance

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 
 	"github.com/jmoiron/sqlx"
 	"google.golang.org/protobuf/types/known/timestamppb"

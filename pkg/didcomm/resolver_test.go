@@ -10,7 +10,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/keyresolver"
+	"github.com/sirosfoundation/siros-vc/pkg/keyresolver"
 
 	"filippo.io/edwards25519"
 	"golang.org/x/crypto/curve25519"

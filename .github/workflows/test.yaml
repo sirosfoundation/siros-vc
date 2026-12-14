@@ -381,8 +381,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/consumer" && cd "$RUNNER_TEMP/consumer"
           go mod init example.com/consumer
-          printf 'package main\n\nimport _ "github.com/SUNET/vc/pkg/openid4vp"\n\nfunc main() {}\n' > main.go
-          go mod edit -require github.com/SUNET/vc@v0.0.0 -replace github.com/SUNET/vc="$GITHUB_WORKSPACE"
+          printf 'package main\n\nimport _ "github.com/sirosfoundation/siros-vc/pkg/openid4vp"\n\nfunc main() {}\n' > main.go
+          go mod edit -require github.com/sirosfoundation/siros-vc@v0.0.0 -replace github.com/sirosfoundation/siros-vc="$GITHUB_WORKSPACE"
           go mod tidy
           go build ./...
 

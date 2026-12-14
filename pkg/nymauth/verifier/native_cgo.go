@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier/zknative"
 )
 
 // NativeVerifier checks nym_auth proofs through zk-cred-longfellow's C

@@ -3,10 +3,10 @@ package db
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/testsupport"
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
-	"github.com/SUNET/vc/pkg/testsupport/tracertest"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/tracertest"
 
 	"github.com/creasty/defaults"
 	"github.com/stretchr/testify/assert"

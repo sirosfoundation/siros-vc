@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/SUNET/vc/internal/apigw/db"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
 
 	"github.com/google/uuid"
 )

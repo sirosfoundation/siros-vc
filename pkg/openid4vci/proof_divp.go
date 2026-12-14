@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
 )
 
 // ProofDIVP represents a W3C Verifiable Presentation with Data Integrity Proof

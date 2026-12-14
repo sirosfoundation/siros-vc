@@ -13,7 +13,7 @@ import (
 
 	yamlv2 "gopkg.in/yaml.v2"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	"github.com/SUNET/vc/pkg/credential"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"

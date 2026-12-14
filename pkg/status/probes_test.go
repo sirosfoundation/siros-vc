@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 	"github.com/stretchr/testify/assert"
 )
 

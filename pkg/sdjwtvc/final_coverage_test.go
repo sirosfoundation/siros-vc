@@ -7,7 +7,7 @@ import (
 	"hash"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // TestHashAlgorithmComparison tests all hash comparison functions thoroughly

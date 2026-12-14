@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/crypto"
+	"github.com/sirosfoundation/siros-vc/pkg/crypto"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

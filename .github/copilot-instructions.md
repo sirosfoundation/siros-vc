@@ -62,9 +62,13 @@ asked or when the change is cross-cutting.
 
 - Proto sources live in `proto/`. Regenerate with `make proto` after edits.
 - The `go_package` option must use the full module path
-  `github.com/SUNET/vc/internal/gen/...`, and the Makefile passes
-  `module=github.com/SUNET/vc` to `protoc-gen-go`. Do not revert this to
+  `github.com/sirosfoundation/siros-vc/internal/gen/...`, and the Makefile passes
+  `module=github.com/sirosfoundation/siros-vc` to `protoc-gen-go`. Do not revert this to
   `module=vc` — it breaks cross-package imports in generated code.
+- Never rewrite a generated `.pb.go` by hand or with sed: the module path is
+  embedded in the serialized descriptor with a length prefix, so a text
+  substitution corrupts it and every package panics at init. Change the
+  `.proto` and regenerate.
 - gRPC service protos import the shared status types via
   `import "v1-status-model.proto";` (path relative to `proto/`).
 
@@ -78,7 +82,7 @@ asked or when the change is cross-cutting.
 
 ### Build-time variables
 
-- Populated via `-ldflags "-X github.com/SUNET/vc/pkg/status.<Name>=<value>"`.
+- Populated via `-ldflags "-X github.com/sirosfoundation/siros-vc/pkg/status.<Name>=<value>"`.
   The canonical list is in `dockerfiles/worker`. Any new build variable
   belongs in `pkg/status` too.
 

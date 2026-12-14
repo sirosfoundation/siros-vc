@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 )
 
 // Health returns the aggregated readiness of apigw and its downstream

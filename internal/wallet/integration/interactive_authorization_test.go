@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/wallet/config"
-	"github.com/SUNET/vc/internal/wallet/credential"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/config"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/v3/jwa"

@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/apigw/auth_providers/oidcrp"
-	"github.com/SUNET/vc/internal/apigw/cache"
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/auth_providers/oidcrp"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

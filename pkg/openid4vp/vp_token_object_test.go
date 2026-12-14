@@ -62,7 +62,7 @@ func TestVPResponse_PresentationAsJSONObject(t *testing.T) {
 		// an order check and not merely a round-trip check.
 		//
 		// W3C-shaped on purpose, although nothing on THIS branch requires
-		// it. The circuit_zk work in https://github.com/SUNET/vc/pull/829
+		// it. The circuit_zk work in https://github.com/sirosfoundation/siros-vc/pull/829
 		// routes an array of objects that is not a W3C document into
 		// VPTokenRaw only, because that shape is a zkp_req presentation
 		// and must never reach VPToken. Probing member order with

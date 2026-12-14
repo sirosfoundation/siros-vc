@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
 )
 
 // displayForLocales returns the index of the display entry to show to a holder

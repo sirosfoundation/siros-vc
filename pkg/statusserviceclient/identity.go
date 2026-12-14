@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/pki"
 	josev4 "github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // buildAssertion builds a fresh RFC 7523 client assertion for one token

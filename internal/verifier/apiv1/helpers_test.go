@@ -7,9 +7,9 @@ import (
 	"crypto/rsa"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"

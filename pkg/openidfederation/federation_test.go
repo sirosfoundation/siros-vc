@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/go-playground/validator/v10"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 func TestBuildEntityConfiguration(t *testing.T) {

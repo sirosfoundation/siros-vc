@@ -25,7 +25,7 @@ The platform implements the OpenID4VCI and OpenID4VP protocols to issue and veri
 
 Changes merged upstream are reviewed for this repository rather than merged automatically, and arrive here as pull requests or issues.
 
-**Status.** The Go module path becomes `github.com/sirosfoundation/siros-vc`, and the first release is tagged v1.0.0, once the outstanding pull requests have landed. Until then the module path remains `github.com/SUNET/vc`.
+**Status.** The Go module path is `github.com/sirosfoundation/siros-vc`, renamed from `github.com/SUNET/vc` as the v1.0.0 line was cut.
 
 ### How this line differs from SUNET/vc
 

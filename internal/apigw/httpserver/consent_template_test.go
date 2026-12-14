@@ -6,7 +6,7 @@ import (
 	"html/template"
 	"testing"
 
-	"github.com/SUNET/vc/internal/apigw/staticembed"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/staticembed"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"

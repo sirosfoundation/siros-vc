@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/legacyclaims"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/legacyclaims"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/creasty/defaults"
 	ts11client "github.com/sirosfoundation/go-ts11client"

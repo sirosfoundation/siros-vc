@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/internal/verifier/db"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

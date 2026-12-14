@@ -3,7 +3,7 @@ package trace_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 )
 
 func ExampleSafeAttr_string() {

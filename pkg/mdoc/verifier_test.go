@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 
 	"github.com/sirosfoundation/go-trust/pkg/trustapi"
 )

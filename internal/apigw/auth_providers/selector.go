@@ -3,7 +3,7 @@ package authproviders
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // Selector picks the best auth provider for a credential based on what is

@@ -47,9 +47,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/testsupport/walletflow"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/walletflow"
 )
 
 // Stack service addresses (Docker bridge IPs on vc-dev-net)

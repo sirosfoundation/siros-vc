@@ -24,10 +24,10 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/revocation"
-	"github.com/SUNET/vc/pkg/tokenstatuslist"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/revocation"
+	"github.com/sirosfoundation/siros-vc/pkg/tokenstatuslist"
 )
 
 var version = "dev"

@@ -4,9 +4,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/openidfederation"
 	"github.com/gin-gonic/gin"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openidfederation"
 )
 
 // endpointOpenIDFederationEntityConfig serves the entity configuration.

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -25,7 +25,7 @@ const (
 // mutation contract.
 type Probes []*apiv1_status.StatusProbe
 
-// Build-time variables populated via `-ldflags "-X 'github.com/SUNET/vc/pkg/status.<Name>=<value>'"`
+// Build-time variables populated via `-ldflags "-X 'github.com/sirosfoundation/siros-vc/pkg/status.<Name>=<value>'"`
 // and exposed in every StatusReply for operator visibility.
 var (
 	BuildVariableGitCommit string = "undef"

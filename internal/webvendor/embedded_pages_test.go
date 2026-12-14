@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	apigwembed "github.com/SUNET/vc/internal/apigw/staticembed"
-	verifierembed "github.com/SUNET/vc/internal/verifier/staticembed"
+	apigwembed "github.com/sirosfoundation/siros-vc/internal/apigw/staticembed"
+	verifierembed "github.com/sirosfoundation/siros-vc/internal/verifier/staticembed"
 
 	"github.com/stretchr/testify/require"
 )

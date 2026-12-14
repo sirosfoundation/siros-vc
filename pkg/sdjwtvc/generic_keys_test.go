@@ -10,7 +10,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

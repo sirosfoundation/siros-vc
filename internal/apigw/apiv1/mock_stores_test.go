@@ -6,9 +6,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/SUNET/vc/internal/apigw/db"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // memoryDatastoreStore is an in-memory implementation of db.DatastoreStore for testing.

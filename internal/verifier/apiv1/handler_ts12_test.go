@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/oauth2"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

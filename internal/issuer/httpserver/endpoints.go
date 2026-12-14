@@ -3,7 +3,7 @@ package httpserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 
 	"go.opentelemetry.io/otel/codes"
 

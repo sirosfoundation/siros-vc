@@ -47,8 +47,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/legacyclaims"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/legacyclaims"
 )
 
 func main() {

@@ -3,7 +3,7 @@ package statusserviceclient
 import (
 	"testing"
 
-	"github.com/SUNET/vc/internal/docguard"
+	"github.com/sirosfoundation/siros-vc/internal/docguard"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

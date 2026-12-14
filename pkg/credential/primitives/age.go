@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // AgeOverThresholdsArgs configures the age_over_thresholds primitive.

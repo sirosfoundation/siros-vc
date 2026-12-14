@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/credential/primitives"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/credential/primitives"
 )
 
 // CheckClaimPaths checks each claim of the apigw configuration against the

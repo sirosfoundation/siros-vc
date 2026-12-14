@@ -4,7 +4,7 @@ package v1.status;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/SUNET/vc/internal/gen/status/apiv1_status";
+option go_package = "github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status";
 
 
 message StatusRequest {}

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	apigwcache "github.com/SUNET/vc/internal/apigw/cache"
-	datasources "github.com/SUNET/vc/internal/apigw/data_sources"
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	apigwcache "github.com/sirosfoundation/siros-vc/internal/apigw/cache"
+	datasources "github.com/sirosfoundation/siros-vc/internal/apigw/data_sources"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

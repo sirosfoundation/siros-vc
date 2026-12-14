@@ -3,8 +3,8 @@ package grpcserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
-	"github.com/SUNET/vc/internal/issuer/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/apiv1"
 )
 
 // MakeVC20 creates a W3C VC 2.0 Data Integrity credential

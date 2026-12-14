@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
 )
 
 // testKeySetup generates an ECDSA key pair and serves the public key as a JWKS endpoint.

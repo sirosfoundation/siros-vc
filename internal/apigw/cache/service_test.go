@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/apigw/db"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/testsupport"
-	"github.com/SUNET/vc/pkg/testsupport/cachetest"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/cachetest"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"

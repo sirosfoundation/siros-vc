@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/SUNET/vc/internal/registry/httpserver/staticembed"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/internal/registry/httpserver/staticembed"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"

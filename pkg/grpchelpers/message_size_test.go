@@ -12,8 +12,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	apiv1_issuer "github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
-	"github.com/SUNET/vc/pkg/model"
+	apiv1_issuer "github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // echoIssuer answers MakeSDJWT with a payload the size of the one it received,

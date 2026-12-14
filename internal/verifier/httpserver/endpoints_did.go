@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/gin-gonic/gin"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // endpointDIDDocument serves the DID Document at /.well-known/did.json

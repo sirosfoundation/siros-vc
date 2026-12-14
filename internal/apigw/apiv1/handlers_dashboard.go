@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // DashboardReply is the view model rendered by GET /dashboard.

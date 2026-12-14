@@ -7,13 +7,12 @@
 package apiv1_registry
 
 import (
+	apiv1_status "github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
+	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
-
-	apiv1_status "github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
-	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 )
 
 const (
@@ -348,7 +347,7 @@ const file_v1_registry_proto_rawDesc = "" +
 	"\x18TokenStatusListAddStatus\x12,.v1.registry.TokenStatusListAddStatusRequest\x1a*.v1.registry.TokenStatusListAddStatusReply\"\x00\x12\x7f\n" +
 	"\x1bTokenStatusListUpdateStatus\x12/.v1.registry.TokenStatusListUpdateStatusRequest\x1a-.v1.registry.TokenStatusListUpdateStatusReply\"\x00\x12m\n" +
 	"\x15SaveCredentialSubject\x12).v1.registry.SaveCredentialSubjectRequest\x1a'.v1.registry.SaveCredentialSubjectReply\"\x00\x12<\n" +
-	"\x06Status\x12\x18.v1.status.StatusRequest\x1a\x16.v1.status.StatusReply\"\x00B:Z8github.com/SUNET/vc/internal/gen/registry/apiv1_registryb\x06proto3"
+	"\x06Status\x12\x18.v1.status.StatusRequest\x1a\x16.v1.status.StatusReply\"\x00BJZHgithub.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registryb\x06proto3"
 
 var (
 	file_v1_registry_proto_rawDescOnce sync.Once

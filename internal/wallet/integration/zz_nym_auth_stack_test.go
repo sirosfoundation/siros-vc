@@ -20,12 +20,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/testsupport/jwktest"
-	"github.com/SUNET/vc/pkg/testsupport/walletflow"
-	"github.com/SUNET/vc/pkg/trust"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/jwktest"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/walletflow"
+	"github.com/sirosfoundation/siros-vc/pkg/trust"
 
 	"github.com/fxamacker/cbor/v2"
 	jwtv5 "github.com/golang-jwt/jwt/v5"

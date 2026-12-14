@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/pkg/status"
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

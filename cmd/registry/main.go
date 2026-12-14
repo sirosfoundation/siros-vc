@@ -6,17 +6,17 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/SUNET/vc/internal/registry/apiv1"
-	"github.com/SUNET/vc/internal/registry/cache"
-	"github.com/SUNET/vc/internal/registry/db"
-	"github.com/SUNET/vc/internal/registry/grpcserver"
-	"github.com/SUNET/vc/internal/registry/httpserver"
-	"github.com/SUNET/vc/internal/registry/tokenstatuslistissuer"
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/legacyclaims"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/internal/registry/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/registry/cache"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/internal/registry/grpcserver"
+	"github.com/sirosfoundation/siros-vc/internal/registry/httpserver"
+	"github.com/sirosfoundation/siros-vc/internal/registry/tokenstatuslistissuer"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/legacyclaims"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 )
 
 type service interface {

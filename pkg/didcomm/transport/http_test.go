@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/didcomm"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm"
 )
 
 func TestHTTPClient_Send(t *testing.T) {

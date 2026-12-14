@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )

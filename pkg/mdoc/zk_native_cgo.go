@@ -19,8 +19,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
-	"github.com/SUNET/vc/pkg/mdoc/zknative"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zknative"
 )
 
 // nativeVerifyZkProof is the non-PPID native ZK verify call site. It

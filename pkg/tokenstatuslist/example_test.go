@@ -3,7 +3,7 @@ package tokenstatuslist_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/tokenstatuslist"
+	"github.com/sirosfoundation/siros-vc/pkg/tokenstatuslist"
 )
 
 func ExampleNew() {

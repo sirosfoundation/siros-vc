@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/sirosfoundation/go-trust/pkg/registry"
 	"github.com/sirosfoundation/go-trust/pkg/registry/rpcert"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // AccessCertificate configures validation of the verifier's own wallet-facing certificate as an EUDI Relying Party access certificate (WRPAC, ETSI TS 119 411-8).

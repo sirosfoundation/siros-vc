@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // Adding a primitive: add an Args struct + Apply method in a file in this

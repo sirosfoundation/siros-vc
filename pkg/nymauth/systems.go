@@ -14,7 +14,7 @@ import "fmt"
 //
 // The SD-JWT entries carry no alias yet, so there is nothing to name
 // here for them - see
-// https://github.com/SUNET/vc/issues/852.
+// https://github.com/sirosfoundation/siros-vc/issues/852.
 const (
 	SystemLongfellowNymAuth = "urn:circuits:longfellow:nym_auth:v1"
 	SystemVegaNymAuth       = "urn:circuits:vega:nym_auth:v1"

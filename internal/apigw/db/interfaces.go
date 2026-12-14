@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // CredentialOfferStore defines the interface for credential offer operations

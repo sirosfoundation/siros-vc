@@ -37,7 +37,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkvegaworker"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkvegaworker"
 )
 
 // MaxClaims/MaxClaimBytes/TimestampLen mirror the crate's own

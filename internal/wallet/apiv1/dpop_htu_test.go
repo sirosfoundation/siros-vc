@@ -3,7 +3,7 @@ package apiv1
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

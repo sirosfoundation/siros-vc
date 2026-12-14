@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/credential"
-	"github.com/SUNET/vc/pkg/credential/primitives"
-	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/credential/primitives"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"

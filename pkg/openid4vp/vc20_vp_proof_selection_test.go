@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/vc20/credential"
-	ecdsaSuite "github.com/SUNET/vc/pkg/vc20/crypto/ecdsa"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
+	ecdsaSuite "github.com/sirosfoundation/siros-vc/pkg/vc20/crypto/ecdsa"
 
 	"github.com/piprate/json-gold/ld"
 	"github.com/stretchr/testify/require"

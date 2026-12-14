@@ -3,7 +3,7 @@ package cache
 import (
 	"time"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // IssuerStateResume is the exchange that replaces a one-shot issuer_state

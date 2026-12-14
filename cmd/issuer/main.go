@@ -7,15 +7,15 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/SUNET/vc/internal/issuer/apiv1"
-	"github.com/SUNET/vc/internal/issuer/auditlog"
-	"github.com/SUNET/vc/internal/issuer/grpcserver"
-	"github.com/SUNET/vc/internal/issuer/httpserver"
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/legacyclaims"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/auditlog"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/grpcserver"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/httpserver"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/legacyclaims"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 )
 
 type service interface {

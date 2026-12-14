@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/spocputil"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/spocputil"
 
 	"github.com/sirosfoundation/go-spocp/pkg/sexp"
 )

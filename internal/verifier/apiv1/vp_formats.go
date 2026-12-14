@@ -1,6 +1,6 @@
 package apiv1
 
-import "github.com/SUNET/vc/pkg/openid4vp"
+import "github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 // vpFormatsOrDefault returns the operator's configured vp_formats_supported,
 // or a default naming the formats this verifier can actually verify.

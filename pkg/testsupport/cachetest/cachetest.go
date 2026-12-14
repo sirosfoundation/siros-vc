@@ -10,11 +10,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/testsupport"
-	"github.com/SUNET/vc/pkg/testsupport/tracertest"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/tracertest"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 )
 
 // New builds the test logger and tracer, then calls newFn with them,

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	authproviders "github.com/SUNET/vc/internal/apigw/auth_providers"
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/model"
+	authproviders "github.com/sirosfoundation/siros-vc/internal/apigw/auth_providers"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

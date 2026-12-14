@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	"github.com/go-playground/validator/v10"
 	ts11client "github.com/sirosfoundation/go-ts11client"

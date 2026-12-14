@@ -3,7 +3,7 @@ package apiv1
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/stretchr/testify/require"
 )

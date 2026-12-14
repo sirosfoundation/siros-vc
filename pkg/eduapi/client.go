@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/SUNET/vc/pkg/oauth2client"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2client"
 )
 
 // Client is an HTTP client for 1EdTech Edu-API v1.0 endpoints, backed by a

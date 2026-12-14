@@ -26,8 +26,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/SUNET/vc/pkg/mdoc/zknative_vega"
-	"github.com/SUNET/vc/pkg/mdoc/zkvegaworker"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zknative_vega"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkvegaworker"
 )
 
 func main() {

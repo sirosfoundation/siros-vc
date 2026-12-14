@@ -17,7 +17,7 @@ package mdoc
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkvegaworker"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkvegaworker"
 )
 
 // nativeVerifyZkProof is the (stubbed) call site for a non-PPID native ZK

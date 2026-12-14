@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 // IsVCTM reports whether src is a type metadata document: a JSON object

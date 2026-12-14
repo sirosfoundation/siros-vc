@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 )
 
 // Health checks the health of the Verifier service

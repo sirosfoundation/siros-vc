@@ -5,8 +5,8 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/sqlstore"
-	"github.com/SUNET/vc/pkg/testsupport/sqltest"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/sqltest"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/mysql"

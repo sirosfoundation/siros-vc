@@ -1,9 +1,12 @@
 # Working on siros-vc
 
-Module: `github.com/SUNET/vc` — not a typo. This repository is the SIROS line, split from
-[SUNET/vc](https://github.com/SUNET/vc); the module path is renamed to
-`github.com/sirosfoundation/siros-vc` when v1.0.0 is cut. Until then, import paths in this tree still
-say `SUNET/vc`, and a port from upstream does not conflict on them.
+Module: `github.com/sirosfoundation/siros-vc`. This repository is the SIROS line, split from
+[SUNET/vc](https://github.com/SUNET/vc). The module path was renamed from `github.com/SUNET/vc` when
+the v1.0.0 line was cut.
+
+That means a port from upstream now **conflicts on every import path**. Rewrite
+`github.com/SUNET/vc/...` to `github.com/sirosfoundation/siros-vc/...` when porting; the conflict is
+mechanical, and resolving it in favour of either side wholesale is wrong.
 
 Use gopls (MCP) for definitions, references and callers instead of reading whole files.
 

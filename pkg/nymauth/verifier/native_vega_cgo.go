@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/nymauth/verifier/zknative_vega"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier/zknative_vega"
 )
 
 // VegaVerifier checks nym_auth proofs through zk-cred-vega's C ABI.

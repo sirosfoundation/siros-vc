@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // Example_combinedPresentation_universityAdmission demonstrates a university

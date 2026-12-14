@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
 )
 
 func bigHeader(ranges int, shape string) string {

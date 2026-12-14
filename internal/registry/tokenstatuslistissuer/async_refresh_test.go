@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/internal/registry/cache"
-	"github.com/SUNET/vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/internal/registry/cache"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
 )
 
 // fakeTokenStatusListStore is a minimal db.TokenStatusListStore whose

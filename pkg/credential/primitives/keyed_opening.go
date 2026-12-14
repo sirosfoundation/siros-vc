@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/base64url"
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/base64url"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // KeyedOpeningArgs derives the opening with the keyed function F from a

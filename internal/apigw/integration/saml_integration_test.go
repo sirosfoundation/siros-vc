@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/apigw/auth_providers/samlsp"
-	pkgcache "github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/auth_providers/samlsp"
+	pkgcache "github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/beevik/etree"
 	samltypes "github.com/crewjam/saml"

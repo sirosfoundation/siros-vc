@@ -12,8 +12,8 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/jose"
 	mb "github.com/multiformats/go-multibase"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 )
 
 // ecdsaToJWK converts an ECDSA public key to JWK format.

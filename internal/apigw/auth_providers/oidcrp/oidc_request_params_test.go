@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"golang.org/x/oauth2"
 )

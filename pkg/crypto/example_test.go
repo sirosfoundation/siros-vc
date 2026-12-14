@@ -3,7 +3,7 @@ package crypto_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/crypto"
+	"github.com/sirosfoundation/siros-vc/pkg/crypto"
 )
 
 func ExampleGenerateSecureToken_defaultSize() {

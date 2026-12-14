@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/legacyclaims"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/legacyclaims"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/goccy/go-yaml/lexer"
 	"github.com/goccy/go-yaml/token"

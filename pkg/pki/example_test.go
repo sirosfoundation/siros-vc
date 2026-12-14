@@ -3,7 +3,7 @@ package pki_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 func ExampleNewKeyLoader() {

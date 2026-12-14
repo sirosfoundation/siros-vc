@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"

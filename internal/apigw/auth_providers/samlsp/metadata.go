@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/model"
 	"github.com/beevik/etree"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 const mduiNamespace = "urn:oasis:names:tc:SAML:metadata:ui"

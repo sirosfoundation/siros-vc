@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // passThrough is the claim_mappings value, and the entry of the earlier

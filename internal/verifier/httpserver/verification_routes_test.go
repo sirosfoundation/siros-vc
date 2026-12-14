@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/staticembed"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/staticembed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

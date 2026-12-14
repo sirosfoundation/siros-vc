@@ -1,9 +1,9 @@
 package vcclient
 
 import (
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 type userHandler struct {

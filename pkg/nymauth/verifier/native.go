@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 )
 
 // ErrNativeNotBuilt is what every native entry point returns in a build

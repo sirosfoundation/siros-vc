@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
 )
 
 func ExampleNewMemoryCache() {

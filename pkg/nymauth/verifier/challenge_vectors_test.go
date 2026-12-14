@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 	"os"
 	"testing"
 

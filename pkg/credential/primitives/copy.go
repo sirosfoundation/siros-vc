@@ -3,7 +3,7 @@ package primitives
 import (
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // CopyArgs configures the copy primitive.

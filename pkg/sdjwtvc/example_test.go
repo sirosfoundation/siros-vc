@@ -3,8 +3,8 @@ package sdjwtvc_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 func ExampleNew() {

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 func testKey(t *testing.T) *ecdsa.PrivateKey {

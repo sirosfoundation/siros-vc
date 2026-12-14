@@ -3,9 +3,9 @@ package httpserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/internal/registry/apiv1"
-	"github.com/SUNET/vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/registry/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 )
 
 // Apiv1 interface

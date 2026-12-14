@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/oauth2client"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2client"
 )
 
 // Client is an HTTP client for Open Education API (OEAPI) v6.0 endpoints,

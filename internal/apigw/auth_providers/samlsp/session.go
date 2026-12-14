@@ -3,7 +3,7 @@ package samlsp
 import (
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
 )
 
 // Session represents an active SAML authentication session

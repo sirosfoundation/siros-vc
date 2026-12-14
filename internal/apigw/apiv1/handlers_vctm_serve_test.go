@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/model"
 	ts11client "github.com/sirosfoundation/go-ts11client"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // pidVCTM is a minimal type metadata document. Its exact bytes are what

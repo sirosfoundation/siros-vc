@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 
 	//"github.com/fxamacker/cbor/v2"
 	"math/big"

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 )
 
 // makeTestJWT constructs a compact JWT from header and payload maps with a fake signature.

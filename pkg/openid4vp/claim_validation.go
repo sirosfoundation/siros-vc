@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // nowFunc is the clock used by validation logic. Override in tests to avoid flakiness.

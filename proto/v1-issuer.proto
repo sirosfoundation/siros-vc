@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package v1.issuer;
 
-option go_package = "github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer";
+option go_package = "github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer";
 
 import "v1-status-model.proto";
 

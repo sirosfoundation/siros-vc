@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/mdoc/zkcircuit"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc/zkcircuit"
 )
 
 // WarmVegaVerifierKeys downloads every currently-active Vega circuit's

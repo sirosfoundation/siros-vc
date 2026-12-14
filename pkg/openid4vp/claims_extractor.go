@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/piprate/json-gold/ld"

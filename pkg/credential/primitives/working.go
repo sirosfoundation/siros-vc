@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // Shapes are how a derivation list's claims are held: the source claims

@@ -10,12 +10,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/SUNET/vc/internal/registry/cache"
-	"github.com/SUNET/vc/internal/registry/db"
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/internal/registry/cache"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // Service is the token status list issuer service

@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/internal/apigw/db"
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/crypto"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/resourcereach"
-	"github.com/SUNET/vc/pkg/vcclient"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/crypto"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/resourcereach"
+	"github.com/sirosfoundation/siros-vc/pkg/vcclient"
 
 	"github.com/google/uuid"
 )

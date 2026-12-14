@@ -5,7 +5,7 @@ package apiv1
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // This file is what every default build of this repo gets: no cgo, no

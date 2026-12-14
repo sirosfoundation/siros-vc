@@ -3,8 +3,8 @@ package legacyclaims
 import (
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // Presented returns the reading of main's dotted names of the claims of a

@@ -18,8 +18,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 
 	"github.com/fxamacker/cbor/v2"
 )

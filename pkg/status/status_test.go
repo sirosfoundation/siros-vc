@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

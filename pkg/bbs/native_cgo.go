@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/bbs/bbsnative"
+	"github.com/sirosfoundation/siros-vc/pkg/bbs/bbsnative"
 )
 
 // native adapts the cgo backend to this package's interfaces, keeping the

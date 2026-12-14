@@ -3,7 +3,7 @@ package apiv1
 import (
 	"context"
 
-	"github.com/SUNET/vc/pkg/vcclient"
+	"github.com/sirosfoundation/siros-vc/pkg/vcclient"
 )
 
 type EventPublisher interface {

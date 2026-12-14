@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 
 	jwt "github.com/golang-jwt/jwt/v5"
 )

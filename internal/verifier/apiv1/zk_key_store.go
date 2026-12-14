@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/SUNET/vc/pkg/mdoc"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // zkPrewarmTimeout bounds the background warm-up. Several ~100MB artifacts

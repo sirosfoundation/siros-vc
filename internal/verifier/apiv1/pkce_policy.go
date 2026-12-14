@@ -1,9 +1,9 @@
 package apiv1
 
 import (
-	"github.com/SUNET/vc/internal/verifier/db"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 )
 
 // tokenEndpointAuthNone is the token_endpoint_auth_method of a public

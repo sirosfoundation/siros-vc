@@ -10,11 +10,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/sdjwtvc"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
 )
 
 // verifyCircuitZkScope verifies one scope answered in the circuit_zk

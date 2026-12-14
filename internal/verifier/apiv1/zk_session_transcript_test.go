@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
 )
 
 // The values below stand in for one session answered through either channel:

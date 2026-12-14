@@ -3,11 +3,11 @@ package apiv1
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/registry/db"
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/status"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 )
 
 // TokenStatusListIssuer defines the interface for the Token Status List issuer service

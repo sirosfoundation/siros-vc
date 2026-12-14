@@ -1114,7 +1114,7 @@ check-protoc: ## Check if protoc is installed
 
 proto: proto-status proto-registry proto-issuer ## Generate all protobuf files
 
-PROTO_OPTS := --proto_path=./proto/ --go-grpc_opt=module=github.com/SUNET/vc --go-grpc_out=. --go_opt=module=github.com/SUNET/vc --go_out=.
+PROTO_OPTS := --proto_path=./proto/ --go-grpc_opt=module=github.com/sirosfoundation/siros-vc --go-grpc_out=. --go_opt=module=github.com/sirosfoundation/siros-vc --go_out=.
 
 # Catch-all for services without explicit proto targets (e.g. apigw)
 proto-%:

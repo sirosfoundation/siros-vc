@@ -7,13 +7,12 @@
 package apiv1_status
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -415,7 +414,7 @@ const file_v1_status_model_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\tR\aversion\"\x8c\x01\n" +
 	"\x10StatusProbeStore\x128\n" +
 	"\tnextCheck\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\tnextCheck\x12>\n" +
-	"\x0epreviousResult\x18\x02 \x01(\v2\x16.v1.status.StatusProbeR\x0epreviousResultB6Z4github.com/SUNET/vc/internal/gen/status/apiv1_statusb\x06proto3"
+	"\x0epreviousResult\x18\x02 \x01(\v2\x16.v1.status.StatusProbeR\x0epreviousResultBFZDgithub.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_statusb\x06proto3"
 
 var (
 	file_v1_status_model_proto_rawDescOnce sync.Once

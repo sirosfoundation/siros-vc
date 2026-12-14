@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 func TestCheckVegaIssuerKeyMatches(t *testing.T) {

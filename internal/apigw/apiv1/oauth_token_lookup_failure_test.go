@@ -8,9 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/oauth2"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

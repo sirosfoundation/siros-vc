@@ -4,10 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/go-playground/validator/v10"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // source_format only reaches the query through the circuit_zk format, so on

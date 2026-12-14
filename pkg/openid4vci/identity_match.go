@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )

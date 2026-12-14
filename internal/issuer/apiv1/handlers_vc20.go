@@ -10,12 +10,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/internal/gen/registry/apiv1_registry"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/openid4vp"
-	"github.com/SUNET/vc/pkg/vc20/credential"
-	ecdsaSuite "github.com/SUNET/vc/pkg/vc20/crypto/ecdsa"
-	eddsaSuite "github.com/SUNET/vc/pkg/vc20/crypto/eddsa"
+	"github.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registry"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
+	ecdsaSuite "github.com/sirosfoundation/siros-vc/pkg/vc20/crypto/ecdsa"
+	eddsaSuite "github.com/sirosfoundation/siros-vc/pkg/vc20/crypto/eddsa"
 
 	"github.com/google/uuid"
 )

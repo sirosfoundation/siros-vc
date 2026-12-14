@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 )
 
 // A 401 answering a CACHED token is the token being stale, not the service

@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/SUNET/vc/internal/verifier/apiv1"
-	"github.com/SUNET/vc/pkg/cache"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"

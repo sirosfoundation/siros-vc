@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 )
 
 // String renders the rewrite as one line that names the file, the YAML

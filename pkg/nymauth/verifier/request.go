@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 )
 
 // Request is what a nym_auth circuit is verified against.

@@ -3,7 +3,7 @@ package eduapi
 import (
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // DefaultScope is the Edu-API read-only scope requested when a remote sets none.

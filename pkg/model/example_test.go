@@ -3,7 +3,7 @@ package model_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 func ExampleBoolVal() {

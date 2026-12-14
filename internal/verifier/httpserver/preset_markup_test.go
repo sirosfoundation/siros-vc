@@ -3,7 +3,7 @@ package httpserver
 import (
 	"testing"
 
-	"github.com/SUNET/vc/internal/verifier/staticembed"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/staticembed"
 
 	"github.com/stretchr/testify/require"
 )

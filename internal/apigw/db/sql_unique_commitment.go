@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/sqlstore"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
 
 	"github.com/jmoiron/sqlx"
 )

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 )
 
 func ExampleCreateCodeChallenge() {

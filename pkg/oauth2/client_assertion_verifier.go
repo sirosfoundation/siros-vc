@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SUNET/vc/pkg/cache"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/sirosfoundation/siros-vc/pkg/cache"
 )
 
 // ClientAssertionClaims holds the validated claims from a client_assertion JWT (RFC 7523 §3).

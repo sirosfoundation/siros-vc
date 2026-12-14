@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/oauth2client/oauth2clienttest"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2client/oauth2clienttest"
 )
 
 // testServer creates a mock OEAPI server with realistic data and returns the

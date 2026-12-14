@@ -3,7 +3,7 @@ package httphelpers
 import (
 	"reflect"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"

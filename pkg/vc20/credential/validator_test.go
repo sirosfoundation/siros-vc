@@ -3,7 +3,7 @@ package credential
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
 )
 
 func TestNewValidator(t *testing.T) {

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
-	"github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/oauth2"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 )
 
 // StatusCode returns the status code of the error

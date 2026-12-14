@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/golang-jwt/jwt/v5"
 )

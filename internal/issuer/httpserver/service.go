@@ -4,14 +4,14 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/internal/issuer/apiv1"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 
-	issuerdocs "github.com/SUNET/vc/docs/issuer"
-	"github.com/SUNET/vc/pkg/swaggerui"
+	issuerdocs "github.com/sirosfoundation/siros-vc/docs/issuer"
+	"github.com/sirosfoundation/siros-vc/pkg/swaggerui"
 
 	"github.com/gin-gonic/gin"
 )

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/SUNET/vc/internal/wallet/config"
-	"github.com/SUNET/vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/internal/wallet/config"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
 )
 
 // vciFlow is the state one execution of a VCI scenario carries from the

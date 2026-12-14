@@ -8,11 +8,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/openid4vp"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/sirosfoundation/go-trust/pkg/registry/rpcert"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 // RegistrationCertificate configures the EUDI registration certificate (WRPRC, ETSI TS 119 475) a verifier or a credential issuer presents to wallets.

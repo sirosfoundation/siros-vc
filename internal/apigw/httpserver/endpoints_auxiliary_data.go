@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	"github.com/SUNET/vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/helpers"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"

@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/configuration"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/pkg/configuration"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
 func TestPresentationBuilder_BuildFromScopes(t *testing.T) {

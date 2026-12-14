@@ -5,10 +5,10 @@ import (
 
 	"github.com/creasty/defaults"
 
-	"github.com/SUNET/vc/internal/registry/db"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/testsupport"
-	"github.com/SUNET/vc/pkg/testsupport/cachetest"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport/cachetest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

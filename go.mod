@@ -1,4 +1,4 @@
-module github.com/SUNET/vc
+module github.com/sirosfoundation/siros-vc
 
 go 1.27.5
 

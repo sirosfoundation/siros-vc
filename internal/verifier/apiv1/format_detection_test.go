@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/mdoc"
+	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

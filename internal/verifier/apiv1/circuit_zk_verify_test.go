@@ -11,14 +11,14 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/SUNET/vc/internal/verifier/cache"
-	"github.com/SUNET/vc/internal/verifier/notify"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/nymauth/circuits"
-	"github.com/SUNET/vc/pkg/nymauth/verifier"
-	"github.com/SUNET/vc/pkg/openid4vp"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/notify"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/circuits"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwe"

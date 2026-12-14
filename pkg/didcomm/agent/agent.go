@@ -8,11 +8,11 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	"github.com/SUNET/vc/pkg/didcomm"
-	"github.com/SUNET/vc/pkg/didcomm/message"
-	"github.com/SUNET/vc/pkg/didcomm/protocol/discoverfeatures"
-	"github.com/SUNET/vc/pkg/didcomm/protocol/trustping"
-	"github.com/SUNET/vc/pkg/didcomm/transport"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/message"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/protocol/discoverfeatures"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/protocol/trustping"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/transport"
 )
 
 // KeyStore provides access to private keys.

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/pki"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

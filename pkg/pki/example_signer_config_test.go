@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/SUNET/vc/pkg/pki"
+	"github.com/sirosfoundation/siros-vc/pkg/pki"
 
 	"github.com/golang-jwt/jwt/v5"
 )

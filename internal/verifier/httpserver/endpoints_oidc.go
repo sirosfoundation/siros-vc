@@ -8,10 +8,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/SUNET/vc/internal/verifier/apiv1"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"

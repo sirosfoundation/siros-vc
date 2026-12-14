@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // Credential Auxiliary Data carries data that goes with a Credential at

@@ -3,7 +3,7 @@ package oeapi
 import (
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // Config holds the full Open Education API (OEAPI v6.0) data source configuration

@@ -26,8 +26,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
 )
 
 // ErrNoSuchCircuit is returned when nothing in the allowlist implements

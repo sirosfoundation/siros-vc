@@ -3,10 +3,10 @@ package httpserver
 import (
 	"context"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/internal/verifier/apiv1"
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/oauth2"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/verifier/apiv1"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 )
 
 type Apiv1 interface {

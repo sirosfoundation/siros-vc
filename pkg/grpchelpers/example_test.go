@@ -3,7 +3,7 @@ package grpchelpers_test
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/grpchelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/grpchelpers"
 )
 
 func ExampleFormatFingerprint() {

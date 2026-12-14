@@ -10,22 +10,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SUNET/vc/internal/apigw/apiv1"
-	authproviders "github.com/SUNET/vc/internal/apigw/auth_providers"
-	"github.com/SUNET/vc/internal/apigw/cache"
-	datasources "github.com/SUNET/vc/internal/apigw/data_sources"
-	"github.com/SUNET/vc/internal/apigw/staticembed"
-	"github.com/SUNET/vc/internal/webvendor"
-	"github.com/SUNET/vc/pkg/httphelpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
-	"github.com/SUNET/vc/pkg/openid4vci"
-	"github.com/SUNET/vc/pkg/trace"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/apiv1"
+	authproviders "github.com/sirosfoundation/siros-vc/internal/apigw/auth_providers"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/cache"
+	datasources "github.com/sirosfoundation/siros-vc/internal/apigw/data_sources"
+	"github.com/sirosfoundation/siros-vc/internal/apigw/staticembed"
+	"github.com/sirosfoundation/siros-vc/internal/webvendor"
+	"github.com/sirosfoundation/siros-vc/pkg/httphelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/trace"
 
 	"github.com/gin-contrib/sessions"
 
-	apigwdocs "github.com/SUNET/vc/docs/apigw"
-	"github.com/SUNET/vc/pkg/swaggerui"
+	apigwdocs "github.com/sirosfoundation/siros-vc/docs/apigw"
+	"github.com/sirosfoundation/siros-vc/pkg/swaggerui"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -170,7 +170,7 @@ func New(ctx context.Context, cfg *model.Cfg, apiv1 *apiv1.Client, tracer *trace
 	// CustomBranding middleware (registered by Default) is part of the handler
 	// chain for /static/* routes. Otherwise branding overrides are ignored
 	// because Gin snapshots the middleware chain at route-registration time.
-	// See https://github.com/SUNET/vc/issues/361
+	// See https://github.com/sirosfoundation/siros-vc/issues/361
 	//
 	// --- Development mode ---
 	// To serve static files from disk instead of the embedded FS (useful for

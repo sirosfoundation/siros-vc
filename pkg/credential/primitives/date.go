@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // YYYYMMDDToISO converts SCHAC schacDateOfBirth ("YYYYMMDD") to ISO

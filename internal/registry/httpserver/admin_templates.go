@@ -5,7 +5,7 @@ import (
 	"html"
 	"strings"
 
-	"github.com/SUNET/vc/internal/registry/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/registry/apiv1"
 )
 
 // Common CSS styles for all admin pages

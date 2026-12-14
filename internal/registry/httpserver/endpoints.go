@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
-	"github.com/SUNET/vc/internal/registry/apiv1"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/registry/apiv1"
 
 	"github.com/gin-gonic/gin"
 )

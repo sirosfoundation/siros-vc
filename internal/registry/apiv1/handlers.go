@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 
-	"github.com/SUNET/vc/internal/gen/status/apiv1_status"
+	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
 
 	// swagger complains if this is not imported
-	_ "github.com/SUNET/vc/pkg/helpers"
-	"github.com/SUNET/vc/pkg/status"
+	_ "github.com/sirosfoundation/siros-vc/pkg/helpers"
+	"github.com/sirosfoundation/siros-vc/pkg/status"
 )
 
 // Status returns the readiness of the registry service.

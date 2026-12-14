@@ -1,6 +1,6 @@
 package openid4vp
 
-import "github.com/SUNET/vc/pkg/claimpath"
+import "github.com/sirosfoundation/siros-vc/pkg/claimpath"
 
 // PresentedShape returns how the verified claims of a presented credential
 // of the format are held: an mdoc as one "<namespace>.<element>" key per

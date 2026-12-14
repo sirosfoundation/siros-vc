@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SUNET/vc/internal/gen/issuer/apiv1_issuer"
-	"github.com/SUNET/vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 )

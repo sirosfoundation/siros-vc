@@ -6,9 +6,9 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/SUNET/vc/internal/registry/db"
-	"github.com/SUNET/vc/pkg/jose"
-	"github.com/SUNET/vc/pkg/tokenstatuslist"
+	"github.com/sirosfoundation/siros-vc/internal/registry/db"
+	"github.com/sirosfoundation/siros-vc/pkg/jose"
+	"github.com/sirosfoundation/siros-vc/pkg/tokenstatuslist"
 )
 
 // TokenStatusListsRequest represents the request for fetching a Status List Token.

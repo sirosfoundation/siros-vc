@@ -3,7 +3,7 @@ package trustping
 import (
 	"testing"
 
-	"github.com/SUNET/vc/pkg/didcomm/message"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/message"
 )
 
 func TestNewPing(t *testing.T) {

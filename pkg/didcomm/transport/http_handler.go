@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/didcomm"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm"
 )
 
 // MessageProcessor processes incoming DIDComm messages.

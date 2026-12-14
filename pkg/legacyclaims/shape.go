@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 )
 
 // isoNamespace is the namespace a dotted mdoc name without a dot reads

@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/SUNET/vc/pkg/nymauth"
-	"github.com/SUNET/vc/pkg/nymauth/circuits"
-	"github.com/SUNET/vc/pkg/nymauth/verifier"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/circuits"
+	"github.com/sirosfoundation/siros-vc/pkg/nymauth/verifier"
 )
 
 // Which library opens an allowed artifact is decided by the entry's

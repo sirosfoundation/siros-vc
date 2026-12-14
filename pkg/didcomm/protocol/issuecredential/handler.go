@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/SUNET/vc/pkg/didcomm/message"
+	"github.com/sirosfoundation/siros-vc/pkg/didcomm/message"
 )
 
 // CredentialIssuer creates and signs credentials.

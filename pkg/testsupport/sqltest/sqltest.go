@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/sqlstore"
-	"github.com/SUNET/vc/pkg/testsupport"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
+	"github.com/sirosfoundation/siros-vc/pkg/testsupport"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/testcontainers/testcontainers-go"

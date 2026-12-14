@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/vc20/credential"
+	"github.com/sirosfoundation/siros-vc/pkg/vc20/credential"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

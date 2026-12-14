@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/SUNET/vc/internal/gen/registry/apiv1_registry"
-	"github.com/SUNET/vc/pkg/grpchelpers"
-	"github.com/SUNET/vc/pkg/logger"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registry"
+	"github.com/sirosfoundation/siros-vc/pkg/grpchelpers"
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"google.golang.org/grpc"
 )

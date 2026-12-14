@@ -3,7 +3,7 @@ package apiv1
 import (
 	"fmt"
 
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // matchScope finds the first scope that has a corresponding credential constructor

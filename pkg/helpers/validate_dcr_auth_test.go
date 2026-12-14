@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/model"
 	"github.com/go-playground/validator/v10"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 )
 
 // TestDynamicRegistrationAuthModeMatchesConfig pins the fail-open case.

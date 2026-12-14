@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/SUNET/vc/pkg/claimpath"
+	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
 
 	"github.com/golang-jwt/jwt/v5"
 )

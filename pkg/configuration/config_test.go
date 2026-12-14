@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/SUNET/vc/pkg/issuance"
-	"github.com/SUNET/vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/issuance"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
 
 	"github.com/creasty/defaults"
 	"github.com/stretchr/testify/assert"
