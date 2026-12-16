@@ -254,9 +254,9 @@ both the verifier and the apigw advertise such a key in client_metadata,
 and a wallet cannot meaningfully meet two different answers from one
 deployment.
 
-| Field                 | Type     | Description                                                                                                                                                                                                                                                                                           | Example   | Default | Required |
-| --------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------- | -------- |
-| `ephemeral_key_curve` | `string` | Curve the ephemeral ECDH-ES key is generated on, as a JWK `crv` name. The default stays P-256 and should be changed only by a deployment that knows its wallets. This curve is not negotiated: it is advertised, and a wallet that cannot do ECDH-ES over it has no way to answer the request at all. | `"P-256"` | `P-256` | No       |
+| Field                 | Type     | Description                                                                                                                                                                                                                                                                                                                                                  | Example   | Default | Required |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ------- | -------- |
+| `ephemeral_key_curve` | `string` | Curve the ephemeral ECDH-ES key is generated on, as a JWK `crv` name. Supported values: "P-256" (default), "P-384", "P-521". The default stays P-256 and should be changed only by a deployment that knows its wallets. This curve is not negotiated: it is advertised, and a wallet that cannot do ECDH-ES over it has no way to answer the request at all. | `"P-256"` | `P-256` | No       |
 
 ### `jsonld_contexts`
 
