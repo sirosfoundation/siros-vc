@@ -3,13 +3,11 @@ package pki
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rsa"
 	"fmt"
 	"io"
 	"math/big"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/miekg/pkcs11"
 )
 
@@ -101,7 +99,10 @@ func (kl *KeyLoader) loadKeyMaterialFromHSMWithConfig(hsmConfig *PKCS11Config) (
 	}
 
 	// Determine signing method from public key
-	method := getSigningMethodFromPublicKey(publicKey)
+	method, err := SigningMethodForKey(publicKey, hsmConfig.Algorithm)
+	if err != nil {
+		return nil, err
+	}
 
 	km := &KeyMaterial{
 		PrivateKey:    hsmKey,
@@ -109,36 +110,6 @@ func (kl *KeyLoader) loadKeyMaterialFromHSMWithConfig(hsmConfig *PKCS11Config) (
 	}
 
 	return km, nil
-}
-
-// getSigningMethodFromPublicKey determines the appropriate JWT signing method from a public key
-func getSigningMethodFromPublicKey(pubKey crypto.PublicKey) jwt.SigningMethod {
-	switch k := pubKey.(type) {
-	case *ecdsa.PublicKey:
-		switch k.Curve {
-		case elliptic.P256():
-			return jwt.SigningMethodES256
-		case elliptic.P384():
-			return jwt.SigningMethodES384
-		case elliptic.P521():
-			return jwt.SigningMethodES512
-		default:
-			return nil
-		}
-	case *rsa.PublicKey:
-		// Select RSA method based on key size
-		bits := k.N.BitLen()
-		switch {
-		case bits >= 4096:
-			return jwt.SigningMethodRS512
-		case bits >= 3072:
-			return jwt.SigningMethodRS384
-		default:
-			return jwt.SigningMethodRS256
-		}
-	default:
-		return nil
-	}
 }
 
 // extractRSAPublicKeyFromHSM extracts RSA public key from HSM

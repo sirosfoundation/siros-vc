@@ -197,15 +197,8 @@ func getHashAlgorithmForKey(pubKey crypto.PublicKey) crypto.Hash {
 			return crypto.SHA256
 		}
 	case *rsa.PublicKey:
-		bits := k.N.BitLen()
-		switch {
-		case bits >= 4096:
-			return crypto.SHA512
-		case bits >= 3072:
-			return crypto.SHA384
-		default:
-			return crypto.SHA256
-		}
+		// The modulus does not choose the hash; see key_algorithm.go.
+		return DefaultRSAHash
 	default:
 		return crypto.SHA256
 	}

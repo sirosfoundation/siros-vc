@@ -24,6 +24,21 @@ type PKCS11Config struct {
 	KeyLabel string `yaml:"key_label" doc_example:"\"my-signing-key\""`
 	// KeyID is the identifier for the JWT kid header
 	KeyID string `yaml:"key_id" doc_example:"\"key-1\""`
+	// Algorithm names the JWS algorithm this key signs with. Optional;
+	// empty means the algorithm follows the key.
+	//
+	// It exists because an RSA key does not name its own hash. An EC key
+	// does - the curve fixes it - so for those this can only confirm what
+	// the key already says and is refused when it contradicts it. For RSA
+	// the default is RS256, and this is the only way to ask for RS384,
+	// RS512 or a PSS name.
+	//
+	// The default used to be taken from the modulus: 4096 bits meant
+	// RS512. No specification ties the two (RFC 7518 section 3.3 pairs
+	// the names with the hash alone), and a deployment that grew its key
+	// silently renamed its algorithm and was refused by relying parties
+	// configured for RS256.
+	Algorithm string `yaml:"algorithm,omitempty" validate:"omitempty,oneof=RS256 RS384 RS512 PS256 PS384 PS512 ES256 ES384 ES512" doc_example:"\"RS256\""`
 }
 
 // PKCS11Signer implements Signer using a PKCS#11 HSM.
@@ -97,6 +112,20 @@ func NewPKCS11Signer(config *PKCS11Config) (*PKCS11Signer, error) {
 	if err := s.findKey(config.KeyLabel); err != nil {
 		s.Close()
 		return nil, err
+	}
+
+	// A configured algorithm is applied after the key is known, so it can
+	// be checked against it. Refused here rather than honoured: a signer
+	// that reports an algorithm its key cannot produce makes a signature
+	// every verifier rejects, and the failure then appears at the relying
+	// party instead of at the deployment that misconfigured it.
+	if config.Algorithm != "" {
+		method, err := SigningMethodForKey(s.publicKey, config.Algorithm)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		s.algorithm = method.Alg()
 	}
 
 	return s, nil
@@ -200,16 +229,10 @@ func (s *PKCS11Signer) extractRSAPublicKey(handle pkcs11.ObjectHandle) error {
 
 	s.publicKey = &rsa.PublicKey{N: n, E: e}
 
-	// Determine algorithm based on key size
-	keySize := n.BitLen()
-	switch {
-	case keySize >= 4096:
-		s.algorithm = "RS512"
-	case keySize >= 3072:
-		s.algorithm = "RS384"
-	default:
-		s.algorithm = "RS256"
-	}
+	// The modulus does not choose the hash; see key_algorithm.go. A
+	// deployment that wants another name sets pkcs11.algorithm, which
+	// NewPKCS11Signer applies after this.
+	s.algorithm = DefaultRSASigningMethod.Alg()
 
 	return nil
 }

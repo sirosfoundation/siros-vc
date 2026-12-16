@@ -338,16 +338,14 @@ func getCurveBits(curve elliptic.Curve) int {
 	}
 }
 
-// getRSASigningMethod selects appropriate RSA signing method based on key size
-func getRSASigningMethod(bits int) jwt.SigningMethod {
-	switch {
-	case bits >= 4096:
-		return jwt.SigningMethodRS512
-	case bits >= 3072:
-		return jwt.SigningMethodRS384
-	default:
-		return jwt.SigningMethodRS256
-	}
+// getRSASigningMethod is DefaultRSASigningMethod: the modulus does not
+// choose the hash. See key_algorithm.go for why, and PKCS11Config.Algorithm
+// for how a deployment asks for another name.
+//
+// The parameter is kept so the callers read the same either way, and so the
+// signature says plainly that the size is no longer consulted.
+func getRSASigningMethod(_ int) jwt.SigningMethod {
+	return DefaultRSASigningMethod
 }
 
 // getECSigningMethod selects appropriate ECDSA signing method based on curve size
