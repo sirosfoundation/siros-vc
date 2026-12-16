@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/x509"
 	"fmt"
@@ -70,6 +71,12 @@ type Client struct {
 
 	// Caches
 	cacheService *cache.Service
+
+	// ephemeralKeyCurve is the curve ephemeral response-encryption keys
+	// are generated on, resolved once in New. Nil means
+	// openid4vp.DefaultEphemeralKeyCurve, so a Client built directly in a
+	// test behaves like a configured one.
+	ephemeralKeyCurve ecdh.Curve
 
 	// Admin OIDC (when api_auth.oidc is enabled)
 	adminOIDC *lazyOIDCProvider
@@ -140,6 +147,14 @@ type AuthProviderSelector interface {
 
 // New creates a new instance of the public api
 func New(ctx context.Context, db *db.Service, cacheService *cache.Service, authProviderSelector AuthProviderSelector, dataSources *datasources.Service, tracer *trace.Tracer, meter *metric.Meter, cfg *model.Cfg, log *logger.Log) (*Client, error) {
+	// Refused here rather than at the first presentation: a curve this
+	// deployment cannot generate on is a configuration error, and a
+	// request path has no way to report one to anyone who can fix it.
+	ephemeralKeyCurve, err := openid4vp.EphemeralKeyCurve(cfg.EphemeralEncryptionKeyCurve())
+	if err != nil {
+		return nil, err
+	}
+
 	vciMetrics, err := metric.NewVCI(meter.Meter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create VCI metrics: %w", err)
@@ -157,6 +172,7 @@ func New(ctx context.Context, db *db.Service, cacheService *cache.Service, authP
 		vciMetrics:                    vciMetrics,
 		CredentialOfferLookupMetadata: &CredentialOfferLookupMetadata{},
 		cacheService:                  cacheService,
+		ephemeralKeyCurve:             ephemeralKeyCurve,
 		authProviderSelector:          authProviderSelector,
 		dataSources:                   dataSources,
 	}
@@ -297,12 +313,7 @@ func (c *Client) EphemeralEncryptionKey(ctx context.Context, kid string) (jwk.Ke
 		return ephemeralKeyPair(existing)
 	}
 
-	curve, err := openid4vp.EphemeralKeyCurve(c.cfg.EphemeralEncryptionKeyCurve())
-	if err != nil {
-		return nil, nil, err
-	}
-
-	privKey, err := curve.GenerateKey(rand.Reader)
+	privKey, err := c.ephemeralCurve().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -419,4 +430,16 @@ func (c *Client) CreateCredentialOfferLookupMetadata(ctx context.Context) error 
 	}
 
 	return nil
+}
+
+// ephemeralCurve is the curve this gateway generates ephemeral
+// response-encryption keys on, never nil.
+//
+// Resolved in New and only read here, so an unusable curve stops the
+// service starting rather than failing the first issuance presentation.
+func (c *Client) ephemeralCurve() ecdh.Curve {
+	if c.ephemeralKeyCurve == nil {
+		return ecdh.P256()
+	}
+	return c.ephemeralKeyCurve
 }
