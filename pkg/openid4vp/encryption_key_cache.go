@@ -26,14 +26,34 @@ type EphemeralEncryptionKeyCache struct {
 	// both generate, and the second store wins - so the first caller has
 	// already returned a public key whose private half is gone.
 	//
-	// One mutex rather than one per kid: generating a P-256 key takes
+	// One mutex rather than one per kid: generating an EC key takes
 	// microseconds, so the contention is not worth the bookkeeping.
 	generate sync.Mutex
+
+	// curve is the curve GenerateAndStore generates on. A nil curve means
+	// DefaultEphemeralKeyCurve, so the zero value of this struct and a
+	// cache built by NewEphemeralEncryptionKeyCache behave alike.
+	curve ecdh.Curve
 }
 
 // NewEphemeralEncryptionKeyCache creates and starts a new ephemeral encryption key cache
 // with the specified TTL. Keys are automatically evicted after the TTL expires.
+//
+// Keys are generated on DefaultEphemeralKeyCurve. Use
+// NewEphemeralEncryptionKeyCacheOnCurve to choose another.
 func NewEphemeralEncryptionKeyCache(ttl time.Duration) *EphemeralEncryptionKeyCache {
+	return NewEphemeralEncryptionKeyCacheOnCurve(ttl, nil)
+}
+
+// NewEphemeralEncryptionKeyCacheOnCurve is NewEphemeralEncryptionKeyCache
+// with the curve to generate keys on. A nil curve means
+// DefaultEphemeralKeyCurve.
+//
+// The curve is fixed when the cache is built rather than passed to each
+// GenerateAndStore: every key this cache holds is advertised by the same
+// deployment under the same client_metadata, so two curves from one cache
+// would mean one deployment telling two wallets different things.
+func NewEphemeralEncryptionKeyCacheOnCurve(ttl time.Duration, curve ecdh.Curve) *EphemeralEncryptionKeyCache {
 	cache := ttlcache.New(
 		ttlcache.WithTTL[string, jwk.Key](ttl),
 	)
@@ -43,7 +63,16 @@ func NewEphemeralEncryptionKeyCache(ttl time.Duration) *EphemeralEncryptionKeyCa
 
 	return &EphemeralEncryptionKeyCache{
 		cache: cache,
+		curve: curve,
 	}
+}
+
+// Curve is the curve this cache generates keys on, never nil.
+func (e *EphemeralEncryptionKeyCache) Curve() ecdh.Curve {
+	if e.curve == nil {
+		return ecdh.P256()
+	}
+	return e.curve
 }
 
 // Get retrieves an ephemeral encryption key by its key ID (kid)
@@ -139,14 +168,13 @@ func decorateEncryptionKey(key jwk.Key, kid string) error {
 
 // GenerateAndStore generates a new ephemeral encryption key pair, stores the
 // private key in the cache, and returns both private and public JWKs. The key
-// uses ECDH P-256.
+// is generated on the cache's curve.
 //
 // Callers producing a request object should prefer
 // GenerateAndStoreIfAbsent, which does not replace a key the session is
 // already advertising.
 func (e *EphemeralEncryptionKeyCache) GenerateAndStore(kid string) (privateKey jwk.Key, publicKey jwk.Key, err error) {
-	// Generate ECDH P-256 key pair
-	privKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	privKey, err := e.Curve().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}

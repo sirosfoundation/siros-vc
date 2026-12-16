@@ -2,7 +2,6 @@ package apiv1
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/x509"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"github.com/sirosfoundation/siros-vc/pkg/model"
 	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 	"github.com/sirosfoundation/siros-vc/pkg/openid4vci"
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 	"github.com/sirosfoundation/siros-vc/pkg/openidfederation"
 	"github.com/sirosfoundation/siros-vc/pkg/pki"
 	"github.com/sirosfoundation/siros-vc/pkg/trust"
@@ -297,7 +297,12 @@ func (c *Client) EphemeralEncryptionKey(ctx context.Context, kid string) (jwk.Ke
 		return ephemeralKeyPair(existing)
 	}
 
-	privKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	curve, err := openid4vp.EphemeralKeyCurve(c.cfg.EphemeralEncryptionKeyCurve())
+	if err != nil {
+		return nil, nil, err
+	}
+
+	privKey, err := curve.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -121,10 +121,20 @@ type Client struct {
 
 // New creates a new instance of the public api
 func New(ctx context.Context, db *db.Service, notify *notify.Service, cacheService *cache.Service, cfg *model.Cfg, tracer *trace.Tracer, meter *metric.Meter, log *logger.Log) (*Client, error) {
+	// Refused here rather than at the first presentation: a curve this
+	// deployment cannot generate on is a configuration error, and a
+	// verifier that starts with one would fail every request object it
+	// ever builds.
+	ephemeralKeyCurve, err := openid4vp.EphemeralKeyCurve(cfg.EphemeralEncryptionKeyCurve())
+	if err != nil {
+		return nil, err
+	}
+
 	// Create OpenID4VP client with custom TTL settings
 	openid4vpClient, err := openid4vp.New(ctx, &openid4vp.Config{
-		EphemeralKeyTTL:  10 * time.Minute,
-		RequestObjectTTL: 5 * time.Minute,
+		EphemeralKeyTTL:   10 * time.Minute,
+		RequestObjectTTL:  5 * time.Minute,
+		EphemeralKeyCurve: ephemeralKeyCurve,
 	})
 	if err != nil {
 		return nil, err

@@ -2,7 +2,6 @@ package apiv1
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/rand"
 	"fmt"
 
@@ -40,7 +39,12 @@ func (c *Client) ephemeralEncryptionKey(ctx context.Context, kid string) (privat
 		return withPublicHalf(existing, kid)
 	}
 
-	privKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	curve, err := openid4vp.EphemeralKeyCurve(c.cfg.EphemeralEncryptionKeyCurve())
+	if err != nil {
+		return nil, nil, err
+	}
+
+	privKey, err := curve.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}

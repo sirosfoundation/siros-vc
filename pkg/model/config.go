@@ -293,6 +293,24 @@ type OpenID4VPCompat struct {
 	CompactW3CTypeValues *bool `yaml:"compact_w3c_type_values" default:"false"`
 }
 
+// ResponseEncryption configures the ephemeral key this deployment generates
+// for an encrypted OpenID4VP response.
+//
+// Shared rather than per-service, for the same reason OpenID4VPCompat is:
+// both the verifier and the apigw advertise such a key in client_metadata,
+// and a wallet cannot meaningfully meet two different answers from one
+// deployment.
+type ResponseEncryption struct {
+	// EphemeralKeyCurve is the curve the ephemeral ECDH-ES key is
+	// generated on, as a JWK `crv` name.
+	//
+	// The default stays P-256 and should be changed only by a deployment
+	// that knows its wallets. This curve is not negotiated: it is
+	// advertised, and a wallet that cannot do ECDH-ES over it has no way
+	// to answer the request at all.
+	EphemeralKeyCurve string `yaml:"ephemeral_key_curve,omitempty" validate:"omitempty,oneof=P-256 P-384 P-521" default:"P-256" doc_example:"\"P-256\""`
+}
+
 // CompactW3CTypeValues reports whether request objects should carry compact
 // type_values for W3C credential queries. Nil-safe, like
 // SendLegacyJARMEncryptionParams.
@@ -311,6 +329,20 @@ func (cfg *Cfg) SendLegacyJARMEncryptionParams() bool {
 		return false
 	}
 	return BoolVal(cfg.Common.OpenID4VPCompat.SendLegacyJARMEncryptionParams, false)
+}
+
+// EphemeralEncryptionKeyCurve is the JWK `crv` name the ephemeral
+// response-encryption key is generated on. Nil-safe, because the two
+// services that generate such a key should not each repeat the nil dance.
+//
+// An empty string is returned when the section is absent, and
+// openid4vp.EphemeralKeyCurve reads that as the default - so a deployment
+// with no common section behaves exactly as one that wrote P-256.
+func (cfg *Cfg) EphemeralEncryptionKeyCurve() string {
+	if cfg == nil || cfg.Common == nil {
+		return ""
+	}
+	return cfg.Common.ResponseEncryption.EphemeralKeyCurve
 }
 
 // EmitInvalidTXCodeError reports whether a wrong Transaction Code should be
@@ -361,6 +393,11 @@ type Common struct {
 	// verifier and the apigw build client_metadata, and a wallet cannot
 	// meaningfully meet two different answers from one deployment.
 	OpenID4VPCompat OpenID4VPCompat `yaml:"openid4vp_compat" validate:"omitempty"`
+
+	// ResponseEncryption configures the ephemeral key generated for an
+	// encrypted OpenID4VP response. Shared for the same reason
+	// OpenID4VPCompat is.
+	ResponseEncryption ResponseEncryption `yaml:"response_encryption" validate:"omitempty"`
 
 	// JSONLDContexts configures how this deployment obtains the JSON-LD
 	// contexts that common.credential_metadata.<scope>.credential_contexts

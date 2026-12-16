@@ -2,6 +2,7 @@ package openid4vp
 
 import (
 	"context"
+	"crypto/ecdh"
 	"time"
 )
 
@@ -20,12 +21,17 @@ type Config struct {
 	// RequestObjectTTL specifies the TTL for request objects.
 	// If not set or zero, DefaultRequestObjectTTL (10 minutes) is used.
 	RequestObjectTTL time.Duration
+
+	// EphemeralKeyCurve is the curve ephemeral encryption keys are
+	// generated on. Nil means DefaultEphemeralKeyCurve.
+	EphemeralKeyCurve ecdh.Curve
 }
 
 // New creates a new OpenID4VP client with ephemeral key cache and request object cache
 func New(ctx context.Context, config *Config) (*Client, error) {
 	ephemeralKeyCacheTTL := DefaultEphemeralKeyTTL
 	requestObjectCacheTTL := DefaultRequestObjectTTL
+	var ephemeralKeyCurve ecdh.Curve
 
 	if config != nil {
 		if config.EphemeralKeyTTL > 0 {
@@ -34,10 +40,11 @@ func New(ctx context.Context, config *Config) (*Client, error) {
 		if config.RequestObjectTTL > 0 {
 			requestObjectCacheTTL = config.RequestObjectTTL
 		}
+		ephemeralKeyCurve = config.EphemeralKeyCurve
 	}
 
 	client := &Client{
-		EphemeralKeyCache:  NewEphemeralEncryptionKeyCache(ephemeralKeyCacheTTL),
+		EphemeralKeyCache:  NewEphemeralEncryptionKeyCacheOnCurve(ephemeralKeyCacheTTL, ephemeralKeyCurve),
 		RequestObjectCache: NewRequestObjectCache(requestObjectCacheTTL),
 	}
 
