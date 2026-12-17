@@ -399,17 +399,23 @@ func (v *VPTokenValidator) validateAudience(parsed *sdjwtvc.ParsedCredential) er
 		return fmt.Errorf("failed to parse key binding JWT: %w", err)
 	}
 
-	// Extract audience from key binding JWT
-	aud, ok := kbClaims["aud"].(string)
-	if !ok {
+	// Both forms RFC 7519 section 4.1.3 allows. Reading aud as a string
+	// alone refused an array - a legal key binding JWT - and refused it
+	// with "audience not found", sending the deployer to look at a value
+	// that was present and correct (#122).
+	if sdjwtvc.AudienceMatches(kbClaims, v.ClientID) {
+		return nil
+	}
+
+	names, present := sdjwtvc.AudienceValues(kbClaims)
+	switch {
+	case !present:
 		return fmt.Errorf("audience not found in key binding")
+	case len(names) == 0:
+		return fmt.Errorf("audience mismatch: expected %s, but the key binding's aud claim names nobody", v.ClientID)
+	default:
+		return fmt.Errorf("audience mismatch: expected %s, got %s", v.ClientID, strings.Join(names, ", "))
 	}
-
-	if aud != v.ClientID {
-		return fmt.Errorf("audience mismatch: expected %s, got %s", v.ClientID, aud)
-	}
-
-	return nil
 }
 
 // validateTransactionData verifies that the KB-JWT contains transaction_data_hashes

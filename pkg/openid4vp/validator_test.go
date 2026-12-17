@@ -657,3 +657,71 @@ func TestVPTokenValidator_TransactionData_MultipleEntries(t *testing.T) {
 	err = validator.Validate(vpToken)
 	assert.NoError(t, err)
 }
+
+// TestVPTokenValidator_AudienceArray is #122 at this call site.
+//
+// RFC 7519 section 4.1.3 lets aud be an array. Reading it as a string
+// alone refused a legal KB-JWT, and refused it with "audience not found
+// in key binding" - which sends the deployer looking for a claim that was
+// present and named us correctly.
+func TestVPTokenValidator_AudienceArray(t *testing.T) {
+	const nonce = "test-nonce-123"
+	const clientID = "https://verifier.example.com"
+
+	presentWithAud := func(t *testing.T, aud any) string {
+		t.Helper()
+		holder := testHolderKey(t)
+		credential := testCredentialNaming(t, holder, nil)
+		return testPresentation(t, credential, holder, map[string]any{
+			"nonce": nonce,
+			"aud":   aud,
+			"iat":   time.Now().Unix(),
+		})
+	}
+
+	validator := func() *VPTokenValidator {
+		return &VPTokenValidator{
+			Nonce:           nonce,
+			ClientID:        clientID,
+			ValidateFormat:  false,
+			CheckRevocation: false,
+		}
+	}
+
+	t.Run("array naming us alone", func(t *testing.T) {
+		require.NoError(t, validator().Validate(presentWithAud(t, []any{clientID})))
+	})
+
+	t.Run("array naming us among others", func(t *testing.T) {
+		require.NoError(t, validator().Validate(presentWithAud(t, []any{"https://other.example.com", clientID})))
+	})
+
+	// Widened in shape, not in which values pass.
+	t.Run("array not naming us", func(t *testing.T) {
+		err := validator().Validate(presentWithAud(t, []any{"https://other.example.com"}))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "audience mismatch")
+		assert.Contains(t, err.Error(), "https://other.example.com",
+			"the refusal names the audience actually present, not an empty string")
+	})
+
+	t.Run("empty array", func(t *testing.T) {
+		err := validator().Validate(presentWithAud(t, []any{}))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "names nobody",
+			"an empty array is present and names nobody, which is not the same as absent")
+	})
+
+	// Absent stays distinguishable from present-but-someone-else.
+	t.Run("no aud at all", func(t *testing.T) {
+		holder := testHolderKey(t)
+		credential := testCredentialNaming(t, holder, nil)
+		vpToken := testPresentation(t, credential, holder, map[string]any{
+			"nonce": nonce,
+			"iat":   time.Now().Unix(),
+		})
+		err := validator().Validate(vpToken)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "audience not found")
+	})
+}

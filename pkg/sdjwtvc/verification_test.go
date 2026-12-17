@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -673,4 +674,119 @@ func TestJWKToPublicKey_InvalidFormat(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.expectError)
 		})
 	}
+}
+
+// keyBindingJWTWithAudience is CreateKeyBindingJWT with the audience left
+// as whatever JSON shape the caller wants, so a test can present the
+// array form RFC 7519 section 4.1.3 allows. The exported constructor only
+// writes a string.
+func keyBindingJWTWithAudience(t *testing.T, sdJWT, nonce string, aud any, holderPrivateKey *ecdsa.PrivateKey) string {
+	t.Helper()
+
+	hashMethod, err := getHashFromAlgorithm("sha-256")
+	require.NoError(t, err)
+	sdHash, err := calculateSDHash(sdJWT, hashMethod)
+	require.NoError(t, err)
+
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+		"nonce":   nonce,
+		"aud":     aud,
+		"iat":     time.Now().Unix(),
+		"sd_hash": sdHash,
+	})
+	token.Header["typ"] = "kb+jwt"
+	kbJWT, err := token.SignedString(holderPrivateKey)
+	require.NoError(t, err)
+
+	return kbJWT
+}
+
+// TestParseAndVerifyAcceptsAnAudienceArray is #122 at this call site.
+//
+// The string compare this replaced turned an array into "" and then
+// reported "audience mismatch: expected X, got " - naming neither the
+// problem nor the audience that was actually there.
+func TestParseAndVerifyAcceptsAnAudienceArray(t *testing.T) {
+	issuerPrivateKey, holderPrivateKey, holderJWK := newIssuerAndHolder(t)
+
+	vctm := &VCTM{
+		VCT:    "TestCredential",
+		Claims: []Claim{{Path: claimpath.Keys("test_claim"), SD: "always"}},
+	}
+	vctmRaw, integrity := marshalVCTM(t, vctm)
+
+	client := New()
+	sdJWT, err := client.BuildCredentialWithSigner(
+		t.Context(),
+		"https://issuer.example.com",
+		newTestSigner(issuerPrivateKey, "key-1"), vctmRaw,
+		[]byte(`{"test_claim": "value"}`),
+		holderJWK,
+		&CredentialOptions{Integrity: integrity},
+	)
+	require.NoError(t, err)
+
+	const nonce = "test-nonce-12345"
+	const audience = "https://verifier.example.com"
+
+	verify := func(t *testing.T, aud any) error {
+		t.Helper()
+		kbJWT := keyBindingJWTWithAudience(t, sdJWT, nonce, aud, holderPrivateKey)
+		_, err := client.ParseAndVerify(sdJWT+kbJWT, &issuerPrivateKey.PublicKey, &VerificationOptions{
+			ExpectedNonce:    nonce,
+			ExpectedAudience: audience,
+		})
+		return err
+	}
+
+	t.Run("array naming us alone", func(t *testing.T) {
+		require.NoError(t, verify(t, []any{audience}))
+	})
+
+	t.Run("array naming us among others", func(t *testing.T) {
+		require.NoError(t, verify(t, []any{"https://other.example.com", audience}))
+	})
+
+	t.Run("array not naming us", func(t *testing.T) {
+		err := verify(t, []any{"https://other.example.com"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "https://other.example.com",
+			"the refusal names the audience actually present, not an empty string")
+	})
+
+	t.Run("empty array", func(t *testing.T) {
+		require.Error(t, verify(t, []any{}))
+	})
+
+	t.Run("no aud at all", func(t *testing.T) {
+		kbJWT := keyBindingJWTWithAudience(t, sdJWT, nonce, nil, holderPrivateKey)
+		_, err := client.ParseAndVerify(sdJWT+kbJWT, &issuerPrivateKey.PublicKey, &VerificationOptions{
+			ExpectedNonce:    nonce,
+			ExpectedAudience: audience,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "names nobody",
+			"a null aud is present and names nobody, which is not the same as absent")
+	})
+
+	t.Run("aud claim removed entirely", func(t *testing.T) {
+		hashMethod, err := getHashFromAlgorithm("sha-256")
+		require.NoError(t, err)
+		sdHash, err := calculateSDHash(sdJWT, hashMethod)
+		require.NoError(t, err)
+
+		token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+			"nonce": nonce, "iat": time.Now().Unix(), "sd_hash": sdHash,
+		})
+		token.Header["typ"] = "kb+jwt"
+		kbJWT, err := token.SignedString(holderPrivateKey)
+		require.NoError(t, err)
+
+		_, err = client.ParseAndVerify(sdJWT+kbJWT, &issuerPrivateKey.PublicKey, &VerificationOptions{
+			ExpectedNonce:    nonce,
+			ExpectedAudience: audience,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no aud claim")
+	})
 }

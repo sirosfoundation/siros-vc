@@ -130,7 +130,10 @@ func VerifyKeyBinding(vpToken string, issuerClaims map[string]any, expected KeyB
 	if nonce, _ := claims["nonce"].(string); nonce != expected.Nonce {
 		return errors.New("key binding: the proof answers a different request")
 	}
-	if aud, _ := claims["aud"].(string); aud != expected.Audience {
+	// AudienceMatches, not a string compare: RFC 7519 section 4.1.3 allows
+	// aud to be an array, and reading it as a string alone refuses a legal
+	// proof (#122).
+	if !AudienceMatches(claims, expected.Audience) {
 		return errors.New("key binding: the proof is addressed elsewhere")
 	}
 

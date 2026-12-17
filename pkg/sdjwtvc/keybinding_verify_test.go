@@ -418,3 +418,54 @@ func TestVerifyKeyBindingFreshnessWindowIsConfigurable(t *testing.T) {
 		Nonce: kbTestNonce, Audience: kbTestAudience,
 	}))
 }
+
+// TestVerifyKeyBindingAcceptsAnAudienceArray is #122 at this call site.
+//
+// RFC 7519 section 4.1.3 lets aud be an array. The string compare this
+// replaced read an array as "", compared that against the expected
+// audience, and refused the proof as "addressed elsewhere" - which is a
+// confusing thing to tell a holder who addressed it to exactly us.
+func TestVerifyKeyBindingAcceptsAnAudienceArray(t *testing.T) {
+	holder, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	disclosures := []string{"WyJzYWx0IiwiZ2l2ZW5fbmFtZSIsIkFsaWNlIl0"}
+	issuerClaims := issuerClaimsBinding(t, holder)
+	expected := KeyBindingExpectations{Nonce: kbTestNonce, Audience: kbTestAudience}
+
+	t.Run("array naming us alone", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+			c["aud"] = []any{kbTestAudience}
+		})
+		require.NoError(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+	})
+
+	t.Run("array naming us among others", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+			c["aud"] = []any{"someone.else", kbTestAudience}
+		})
+		require.NoError(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+	})
+
+	// The widening is in which shapes are read, not which values pass.
+	t.Run("array not naming us", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+			c["aud"] = []any{"someone.else", "third.party"}
+		})
+		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+	})
+
+	t.Run("empty array", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+			c["aud"] = []any{}
+		})
+		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+	})
+
+	t.Run("no aud at all", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+			delete(c, "aud")
+		})
+		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+	})
+}
