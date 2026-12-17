@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
+    canIssueOnThisDevice,
     credentialOfferData,
+    dcAPIEnabled,
     issuanceResult,
     OID4VCI_PROTOCOL,
 } from "../offers-helpers.js";
@@ -125,5 +127,70 @@ describe("issuanceResult", () => {
         const out = issuanceResult({ type: "digital", protocol: "openid4vci-v1", data: {} });
         assert.equal("pending" in out, false);
         assert.match(out.status, /wallet/i);
+    });
+});
+
+describe("dcAPIEnabled", () => {
+    it("is on when the server says so", () => {
+        assert.equal(dcAPIEnabled({ dc_api_enabled: true }), true);
+    });
+
+    it("is off only when the server says false", () => {
+        assert.equal(dcAPIEnabled({ dc_api_enabled: false }), false);
+    });
+
+    it("is on when the key is absent", () => {
+        // The feature shipped before the switch existed, so a payload
+        // without the key is an older server, not an operator who turned
+        // issuance off. Defaulting to off here would silently take the
+        // button away mid-upgrade.
+        assert.equal(dcAPIEnabled({ credential_types: {}, wallets: {} }), true);
+    });
+
+    it("is on for a payload that is not an object at all", () => {
+        for (const bad of [null, undefined, "false", 0]) {
+            assert.equal(dcAPIEnabled(bad), true, String(bad));
+        }
+    });
+});
+
+describe("canIssueOnThisDevice", () => {
+    it("needs the operator switch AND the browser", () => {
+        assert.equal(canIssueOnThisDevice(true, true), true);
+        assert.equal(canIssueOnThisDevice(true, false), false);
+        assert.equal(canIssueOnThisDevice(false, true), false);
+        assert.equal(canIssueOnThisDevice(false, false), false);
+    });
+
+    it("does not accept a truthy stand-in for either condition", () => {
+        // isIssuanceAvailable() answers a question about wallets, and a
+        // config flag arrives off the wire; neither is a place to let "1"
+        // or "yes" through as consent to call create().
+        assert.equal(canIssueOnThisDevice(1, 1), false);
+        assert.equal(canIssueOnThisDevice("true", "true"), false);
+    });
+});
+
+describe("offers.js operator switch", () => {
+    const source = readFileSync(new URL("../offers.js", import.meta.url), "utf8");
+
+    it("reads the flag from the raw payload, not the validated one", () => {
+        // OffersLookupSchema drops keys it does not name, so parsing first
+        // and reading the flag off the result would always see undefined.
+        assert.match(source, /dcAPIEnabled\(raw\)/);
+    });
+
+    it("guards the polyfill install, which is a document-wide side effect", () => {
+        const install = source.indexOf("installPolyfill()");
+        const guard = source.indexOf("if (this.dcAPIEnabled)");
+        assert.ok(guard !== -1, "the install is not guarded at all");
+        assert.ok(guard < install, "the guard must come before the install");
+    });
+
+    it("does not return early from init() when issuance is off", () => {
+        // An early return inside init() would skip the $watch("error")
+        // setup that follows, so turning issuance off would also silence
+        // every error the page reports.
+        assert.doesNotMatch(source, /if \(!this\.dcAPIEnabled\) \{\s*return;/);
     });
 });

@@ -2974,6 +2974,32 @@ type APIGW struct {
 	RateLimit *APIGWRateLimit `yaml:"rate_limit,omitempty"`
 	// Dashboard configures the /dashboard demo landing page.
 	Dashboard APIGWDashboard `yaml:"dashboard,omitempty"`
+	// DigitalCredentials configures W3C Digital Credentials API issuance
+	// on the credential-offer page.
+	DigitalCredentials APIGWDigitalCredentials `yaml:"digital_credentials,omitempty"`
+}
+
+// APIGWDigitalCredentials holds the issuer's W3C Digital Credentials API
+// configuration: same shape and name as the verifier's
+// digital_credentials, covering issuance rather than presentation.
+type APIGWDigitalCredentials struct {
+	// Enable toggles same-device issuance over the W3C Digital
+	// Credentials API on the credential-offer page: the page calls
+	// navigator.credentials.create() with the openid4vci-v1 protocol,
+	// and installs the library's polyfill and web-wallet registry so a
+	// browser without native support can still be reached.
+	//
+	// Default: true. Unlike the verifier's presentation side, which was
+	// added opt-in, issuance has always been on and gated only by whether
+	// the browser can actually fulfil it; defaulting to false here would
+	// take a working button away from every deployment that upgrades
+	// without changing its config. Set it to false to keep the page to
+	// the QR code and the wallet deep links.
+	//
+	// Turning this off also means the page does NOT install the DC API
+	// polyfill, which replaces navigator.credentials.create for the whole
+	// document - so it is the way to keep that global untouched.
+	Enable *bool `yaml:"enable" default:"true"`
 }
 
 // APIGWRateLimit holds per-endpoint rate limit settings for the APIGW.

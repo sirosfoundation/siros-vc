@@ -378,6 +378,12 @@ type CredentialOfferLookupMetadata struct {
 
 	// Wallet use name in config as key and description as value
 	Wallets map[string]string `json:"wallets"`
+
+	// DCAPIEnabled mirrors apigw.digital_credentials.enable, so the offer
+	// page only installs the DC API polyfill and offers same-device
+	// issuance when an operator has left it on, rather than deciding from
+	// browser feature detection alone.
+	DCAPIEnabled bool `json:"dc_api_enabled"`
 }
 type CredentialOfferTypeData struct {
 	Name        string `json:"name"`
@@ -427,6 +433,7 @@ func (c *Client) CreateCredentialOfferLookupMetadata(ctx context.Context) error 
 	c.CredentialOfferLookupMetadata = &CredentialOfferLookupMetadata{
 		CredentialTypes: credentialTypes,
 		Wallets:         wallets,
+		DCAPIEnabled:    model.BoolVal(c.cfg.APIGW.DigitalCredentials.Enable, true),
 	}
 
 	return nil

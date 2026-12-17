@@ -19,7 +19,13 @@ import * as v from "valibot";
 // until one actually does.
 import { installPolyfill, enableWebWallets } from "./dc-api-full.js";
 import { getUserFriendlyErrorMessage, isIssuanceAvailable } from "./dc-api.js";
-import { credentialOfferData, issuanceResult, OID4VCI_PROTOCOL } from "./offers-helpers.js";
+import {
+    canIssueOnThisDevice,
+    credentialOfferData,
+    dcAPIEnabled,
+    issuanceResult,
+    OID4VCI_PROTOCOL,
+} from "./offers-helpers.js";
 
 
 const CredentialSchema = v.object({
@@ -79,6 +85,15 @@ Alpine.data("app", () => ({
      */
     issuanceAvailable: false,
 
+    /**
+     * The operator's switch, apigw.digital_credentials.enable, as the
+     * server sent it. False keeps the page to the QR code and the wallet
+     * deep links, and keeps the DC API polyfill - which replaces
+     * navigator.credentials.create for the whole document - uninstalled.
+     * @type {boolean}
+     */
+    dcAPIEnabled: true,
+
     /** @type {string | null} */
     issuanceStatus: null,
 
@@ -93,29 +108,41 @@ Alpine.data("app", () => ({
             // Load offers data from the JSON data element
             const offersDataElement = document.getElementById("offersData");
             if (offersDataElement) {
-                const offersData = v.parse(OffersLookupSchema, JSON.parse(offersDataElement.textContent));
+                // Read from the raw payload rather than the validated one:
+                // OffersLookupSchema drops keys it does not name, and the
+                // switch has to survive a server that predates it.
+                const raw = JSON.parse(offersDataElement.textContent);
+                const offersData = v.parse(OffersLookupSchema, raw);
                 this.credentials = offersData.credential_types;
+                this.dcAPIEnabled = dcAPIEnabled(raw);
             }
         } catch (err) {
             this.error = "Failed to load credential types: " + err.message;
         }
 
         try {
-            // If the page carries an external WalletCompanion/DigitalWallets
-            // registry that already advertises openid4vci-v1, do NOT install
-            // our polyfill. The polyfill replaces navigator.credentials.create
-            // with a shim that only searches its private _wallets list, and
-            // enableWebWallets() early-returns without populating that list
-            // when an external companion exists - so with the shim installed
-            // the shown button always rejects with NotAllowedError. Skipping
-            // the install leaves the external registry's own create() path in
-            // place, which isIssuanceAvailable() will still report available.
-            const externalCompanionOwnsProtocol =
-                typeof globalThis.WalletCompanion?.supportsProtocol === "function" && globalThis.WalletCompanion.supportsProtocol(OID4VCI_PROTOCOL) === true ||
-                typeof globalThis.DigitalWallets?.supportsProtocol === "function" && globalThis.DigitalWallets.supportsProtocol(OID4VCI_PROTOCOL) === true;
-            if (!externalCompanionOwnsProtocol) {
-                installPolyfill();
-                enableWebWallets();
+            // Nothing is installed when the operator has turned issuance
+            // off: the polyfill replaces navigator.credentials.create for
+            // the whole document, which is exactly what turning it off is
+            // meant to avoid. Guarded here rather than by returning early,
+            // so the error watcher below is still set up.
+            if (this.dcAPIEnabled) {
+                // If the page carries an external WalletCompanion/DigitalWallets
+                // registry that already advertises openid4vci-v1, do NOT install
+                // our polyfill. The polyfill replaces navigator.credentials.create
+                // with a shim that only searches its private _wallets list, and
+                // enableWebWallets() early-returns without populating that list
+                // when an external companion exists - so with the shim installed
+                // the shown button always rejects with NotAllowedError. Skipping
+                // the install leaves the external registry's own create() path in
+                // place, which isIssuanceAvailable() will still report available.
+                const externalCompanionOwnsProtocol =
+                    typeof globalThis.WalletCompanion?.supportsProtocol === "function" && globalThis.WalletCompanion.supportsProtocol(OID4VCI_PROTOCOL) === true ||
+                    typeof globalThis.DigitalWallets?.supportsProtocol === "function" && globalThis.DigitalWallets.supportsProtocol(OID4VCI_PROTOCOL) === true;
+                if (!externalCompanionOwnsProtocol) {
+                    installPolyfill();
+                    enableWebWallets();
+                }
             }
         } catch (err) {
             // A page that cannot install the shim simply has no same-device
@@ -123,7 +150,8 @@ Alpine.data("app", () => ({
             console.warn("DC API polyfill not installed:", err);
         }
 
-        this.issuanceAvailable = isIssuanceAvailable(OID4VCI_PROTOCOL);
+        this.issuanceAvailable = canIssueOnThisDevice(
+            this.dcAPIEnabled, isIssuanceAvailable(OID4VCI_PROTOCOL));
 
         // Setup error watcher
         this.$watch("error", (newVal) => {
@@ -211,7 +239,8 @@ Alpine.data("app", () => ({
             const jsonData = await res.json();
 
             const data = v.parse(CredentialOfferSchema, jsonData);
-            this.issuanceAvailable = isIssuanceAvailable(OID4VCI_PROTOCOL);
+            this.issuanceAvailable = canIssueOnThisDevice(
+                this.dcAPIEnabled, isIssuanceAvailable(OID4VCI_PROTOCOL));
             this.credentialOffer = data;
         } catch (err) {
             console.error("Error loading credential offer:", err);

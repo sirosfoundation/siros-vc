@@ -60,3 +60,44 @@ export function issuanceResult(result) {
 
     return { status: "Your wallet has taken over the issuance." };
 }
+
+/**
+ * Whether the operator has left W3C Digital Credentials API issuance on.
+ *
+ * Mirrors apigw.digital_credentials.enable, which the server sends as
+ * `dc_api_enabled` on the offers lookup payload. Absent counts as on: the
+ * feature shipped before the switch existed, so a payload without the key
+ * is an older server, not an operator who turned it off.
+ *
+ * @param {unknown} offersData  the parsed /offers data element
+ * @returns {boolean}
+ */
+export function dcAPIEnabled(offersData) {
+    if (offersData === null || typeof offersData !== "object") {
+        return true;
+    }
+    return offersData.dc_api_enabled !== false;
+}
+
+/**
+ * Whether the page may offer same-device issuance. Both conditions hold or
+ * the button stays hidden:
+ *
+ *   enabled    the operator's switch, above. A deployment that turns it off
+ *              wants the QR code and the wallet deep links only - and wants
+ *              navigator.credentials.create left alone, since the polyfill
+ *              replaces it for the whole document.
+ *   available  the library's isIssuanceAvailable(): openid4vci-v1 can
+ *              actually be fulfilled, natively or by a registered wallet.
+ *
+ * The operator's switch is the one read first, because it also decides
+ * whether the polyfill is installed at all; availability can only be asked
+ * after that.
+ *
+ * @param {boolean} enabled
+ * @param {boolean} available
+ * @returns {boolean}
+ */
+export function canIssueOnThisDevice(enabled, available) {
+    return enabled === true && available === true;
+}
