@@ -3,8 +3,11 @@ package apiv1
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/sirosfoundation/siros-vc/internal/verifier/db"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -236,4 +239,108 @@ func TestGetOIDCRequestObjectRefusesASessionThatAdvertisedNothing(t *testing.T) 
 
 	_, err = client.GetOIDCRequestObject(ctx, &GetRequestObjectRequest{SessionID: "legacy-session"})
 	require.Error(t, err)
+}
+
+// TestConcurrentFirstFetchesAgreeOnTheChallenge is the race, not the
+// sequential refetch beside it.
+//
+// The challenge used to be minted on first fetch: read the empty nonce,
+// generate one, write it back. Two wallets fetching one fresh session at
+// the same time - a re-scanned QR, a client that prefetches - each read
+// empty, each generated a different challenge, and each stored it.
+// AuthContext.Update replaces the document by session id, so the later
+// write won and the wallet acting on the earlier request object had its
+// presentation refused on a nonce it was never given.
+//
+// The session comes from Authorize, never hand-built: a fixture that sets
+// the nonce itself passes whether minting is eager or lazy, which is no
+// test at all.
+//
+// The race is still not reproducible in-process - see the comment at the
+// assertion - so what is pinned here is the property that removes it:
+// Authorize mints the challenge, and every fetch reads it. Run with -race.
+func TestConcurrentFirstFetchesAgreeOnTheChallenge(t *testing.T) {
+	ctx := t.Context()
+	client, mockDB := CreateTestClientWithMock(t, nil)
+	client.cfg.Verifier.PublicURL = "https://verifier.example.com"
+	client.AddPresentationTemplateForTesting(createSimplePresentationTemplate(t, []string{"openid", "pid"}))
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	require.NoError(t, client.SetSigningKeyForTesting(key))
+
+	require.NoError(t, mockDB.Clients.Create(ctx, &db.Client{
+		ClientID:      "test-client",
+		RedirectURIs:  []string{"https://example.com/callback"},
+		ResponseTypes: []string{"code"},
+		AllowedScopes: []string{"openid", "pid"},
+	}))
+
+	authz, err := client.Authorize(ctx, &AuthorizeRequest{
+		ResponseType:        "code",
+		ClientID:            "test-client",
+		RedirectURI:         "https://example.com/callback",
+		Scope:               "openid pid",
+		State:               "state",
+		Nonce:               "the-oidc-nonce",
+		CodeChallenge:       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+		CodeChallengeMethod: "S256",
+	})
+	require.NoError(t, err)
+
+	// Read before any fetch. The property that removes the race is that
+	// the challenge is already there when Authorize returns - checking
+	// after a fetch proves nothing, because a lazy mint would have filled
+	// it in by then.
+	created, err := client.cacheService.AuthContext.GetByID(ctx, authz.SessionID)
+	require.NoError(t, err)
+	mintedAtCreation := created.RequestObjectNonce
+	require.NotEmpty(t, mintedAtCreation,
+		"Authorize must mint the challenge; a session that leaves it empty lets each fetch invent one")
+	require.NotEqual(t, "the-oidc-nonce", mintedAtCreation,
+		"and it is not the caller's own OIDC parameter")
+
+	const fetches = 8
+	nonces := make([]string, fetches)
+	errs := make([]error, fetches)
+	var wg sync.WaitGroup
+	for i := range fetches {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := client.GetOIDCRequestObject(ctx, &GetRequestObjectRequest{SessionID: authz.SessionID})
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			claims := jwt.MapClaims{}
+			if _, _, err := jwt.NewParser().ParseUnverified(resp.RequestObject, claims); err != nil {
+				errs[i] = err
+				return
+			}
+			nonces[i], _ = claims["nonce"].(string)
+		}()
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		require.NoErrorf(t, err, "fetch %d failed", i)
+	}
+
+	// Every fetch served the challenge the session was created with.
+	//
+	// The interleaving itself is not reproducible in-process: the
+	// in-memory store hands every reader the same object, so a
+	// read-modify-write looks atomic against it. The assertion above is
+	// what carries this test - a session that leaves Authorize without a
+	// challenge is what made two concurrent fetches generate two.
+
+	// Every wallet was handed the same challenge, so whichever request
+	// object a holder answers, the session can check it.
+	require.NotEmpty(t, nonces[0])
+	for i, got := range nonces {
+		require.Equalf(t, nonces[0], got, "fetch %d was served a different challenge", i)
+	}
+
+	assert.Equal(t, mintedAtCreation, nonces[0])
 }

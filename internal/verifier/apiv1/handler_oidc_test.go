@@ -2088,10 +2088,12 @@ func TestGetOIDCRequestObject(t *testing.T) {
 					Status:    cache.SessionStatusPending,
 					CreatedAt: time.Now(),
 					ExpiresAt: time.Now().Add(10 * time.Minute).Unix(),
-					// What Authorize publishes the session as. Absent is
-					// refused rather than settled on first fetch, so a
-					// fixture has to carry it.
+					// What Authorize publishes the session as, and the
+					// challenge it mints beside it. Both are refused when
+					// absent rather than settled on first fetch, so a
+					// fixture has to carry them.
 					RequestObjectClientID: testRequestObjectClientID,
+					RequestObjectNonce:    "the-request-object-challenge",
 					ClientID:              "test-client",
 					RedirectURI:           "https://client.example.com/callback",
 					Scopes:                []string{"openid"},
@@ -2146,6 +2148,7 @@ func TestGetOIDCRequestObject_KeepsTheNonceAcrossRefetches(t *testing.T) {
 		ExpiresAt:             time.Now().Add(10 * time.Minute).Unix(),
 		ClientID:              "test-client",
 		RequestObjectClientID: testRequestObjectClientID,
+		RequestObjectNonce:    "the-request-object-challenge",
 		RedirectURI:           "https://client.example.com/callback",
 		Scopes:                []string{"openid"},
 		DCQLQuery: &openid4vp.DCQL{

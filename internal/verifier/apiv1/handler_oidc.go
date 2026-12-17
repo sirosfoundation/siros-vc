@@ -178,6 +178,19 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		return nil, ErrServerError
 	}
 
+	// Minted here rather than on first request-object fetch. Lazy minting
+	// read an empty nonce and wrote a generated one back, so two wallets
+	// fetching one fresh session concurrently - a re-scanned QR, a client
+	// that prefetches - each generated a challenge and each stored it.
+	// AuthContext.Update replaces the document by session id, so the later
+	// write won and the wallet acting on the earlier request object had its
+	// presentation refused on a nonce it was never given.
+	requestObjectNonce, err := crypto.GenerateSecureToken(32, 0)
+	if err != nil {
+		c.log.Error(err, "Failed to generate the request object challenge")
+		return nil, ErrServerError
+	}
+
 	authCtx := &cache.AuthorizationContext{
 		SessionID: sessionID,
 		CreatedAt: time.Now(),
@@ -196,12 +209,15 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// The relying party's, for the ID token's aud and the redirect_uri
 		// check. What the wallet is told is RequestObjectClientID.
 		ClientID: req.ClientID,
-		// What this session's request object advertises. The challenge
-		// beside it, RequestObjectNonce, is minted when the request object
-		// is first fetched - a session whose wallet never fetched it has
-		// no presentation to check, and binding must refuse rather than
-		// fall back to Nonce, which is the caller's own OIDC parameter.
+		// What this session's request object advertises, and the challenge
+		// it carries. Both are minted here, together, because both are
+		// what a presentation is checked against: deciding either one
+		// later means two instances can decide it differently.
+		//
+		// Nonce above is the caller's own OIDC parameter and is not this.
+		// Binding must refuse rather than fall back to it.
 		RequestObjectClientID: advertisedClientID,
+		RequestObjectNonce:    requestObjectNonce,
 		RedirectURI:           req.RedirectURI,
 		Scopes:                requestedScopes,
 		State:                 req.State,
@@ -686,34 +702,22 @@ func (c *Client) GetOIDCRequestObject(ctx context.Context, req *GetRequestObject
 		return nil, ErrSessionExpired
 	}
 
-	// The challenge is minted once per session and reused by every later
-	// fetch, for the same reason the ephemeral encryption key is - see
-	// EphemeralEncryptionKeyCache.GenerateAndStoreIfAbsent, which guards the
-	// other half of this request object against exactly this.
+	// Read, never minted. Authorize mints it with the session.
 	//
-	// This endpoint is a plain repeatable GET. A wallet that fetches twice -
+	// This endpoint is a plain repeatable GET, so a wallet may fetch twice -
 	// a dropped mobile connection, a re-scanned QR, a client that prefetches
-	// - used to have the nonce replaced under the request object it was
-	// already acting on. Its presentation binds to the challenge it was
-	// given, vc20HandlerForOIDC then checks that against the newer one, and a
-	// valid response is refused with nothing in the logs to point at.
+	// - and every fetch has to carry the same challenge. Minting here made
+	// the first two concurrent fetches of a fresh session each generate one
+	// and each store it, and the presentation that answered the loser was
+	// refused on a nonce the wallet was never given.
 	//
-	// Freshness is unaffected: the session IS the authorization request, so a
-	// new authorization request still gets a new challenge. Reusing it also
-	// spares a signature and a session-store write on every repeat fetch.
+	// Freshness is unaffected: the session IS the authorization request, so
+	// a new authorization request still gets a new challenge.
 	nonce := session.RequestObjectNonce
 	if nonce == "" {
-		generated, err := crypto.GenerateSecureToken(32, 0)
-		if err != nil {
-			c.log.Error(err, "Failed to generate nonce")
-			return nil, ErrServerError
-		}
-		session.RequestObjectNonce = generated
-		if err := c.cacheService.AuthContext.Update(ctx, session); err != nil {
-			c.log.Error(err, "Failed to update session with nonce")
-			return nil, ErrServerError
-		}
-		nonce = generated
+		c.log.Error(nil, "This session carries no request-object challenge",
+			"session_id", session.SessionID)
+		return nil, ErrServerError
 	}
 
 	// What this session was published as. Authorize records it.
