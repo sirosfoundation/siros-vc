@@ -223,3 +223,64 @@ func TestOIDCPresentationWithTheOIDCNonceIsRefused(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nonce")
 }
+
+// TestPresentationAgainstASessionWithNoChallengeIsRefused covers the
+// fail-closed path at the SD-JWT branch.
+//
+// A session carrying no request-object challenge cannot say what the
+// presentation should have answered. The validator skips the nonce check
+// entirely when the expected value is empty, so passing one through would
+// turn "we never issued a challenge" into "the challenge was met".
+func TestPresentationAgainstASessionWithNoChallengeIsRefused(t *testing.T) {
+	ctx := t.Context()
+
+	sigKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	client, _ := CreateTestClientWithMock(t, nil)
+	log := logger.NewSimple("test")
+	notifyService, _ := notify.New(ctx, client.cfg, log)
+	client.notify = notifyService
+	openid4vpClient, _ := openid4vp.New(ctx, &openid4vp.Config{})
+	client.openid4vp = openid4vpClient
+	client.jwtTrustVerifier = trust.NewJWTTrustVerifier(trust.JWTTrustVerifierConfig{
+		TrustEvaluator: trust.NewAllowAllEvaluator(),
+		JWKSResolver:   trust.NewJWKSKeyResolver(trust.JWKSResolverConfig{}),
+		ParseX5C:       func(x5cRaw any) ([]*x509.Certificate, error) { return jose.ParseX5CHeader(x5cRaw) },
+		ParseJWK:       jose.ParseJWKToPublicKey,
+		Log:            log,
+	})
+
+	kid := "no-challenge-kid"
+	_, ephemeralPubJWK, err := client.ephemeralEncryptionKey(ctx, kid)
+	require.NoError(t, err)
+
+	advertised, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	require.NoError(t, err)
+
+	authCtx, _, _ := oidcShapedSession(t, client, kid, advertised, "the-request-object-challenge")
+	// A session that predates the stored binding, or was never published.
+	authCtx.RequestObjectNonce = ""
+	require.NoError(t, client.cacheService.AuthContext.Save(ctx, authCtx))
+
+	// A presentation that is correct in every other respect. It still has
+	// to be refused: there is nothing to check it against.
+	vpToken := createTestSDJWT(t, sigKey, map[string]any{"given_name": "John"}, "the-oidc-nonce", advertised)
+
+	vpResponseBytes, err := json.Marshal(openid4vp.VPResponse{
+		VPToken: map[string][]string{"pid": {vpToken}},
+		State:   authCtx.State,
+	})
+	require.NoError(t, err)
+	encrypted, err := jwe.Encrypt(vpResponseBytes,
+		jwe.WithKey(jwa.ECDH_ES(), ephemeralPubJWK),
+		jwe.WithContentEncryption(jwa.A256GCM()),
+	)
+	require.NoError(t, err)
+
+	_, err = client.VerificationDirectPost(ctx, &VerificationDirectPostRequest{
+		Response: string(encrypted),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "request-object challenge")
+}

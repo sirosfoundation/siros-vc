@@ -1,6 +1,8 @@
 package apiv1
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"testing"
 	"time"
 
@@ -202,4 +204,36 @@ func TestQRCodeReadsTheIdentifierFromTheSession(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "client id")
 	})
+}
+
+// TestGetOIDCRequestObjectRefusesASessionThatAdvertisedNothing is the
+// legacy-session path.
+//
+// A session created before the identifier was stored has no record of
+// what it was published as. An earlier revision settled that on first
+// fetch, which raced: two instances could each pick their own
+// certificate's identifier and each write it, and the store replaces by
+// session id, so the later write moved the binding under a request the
+// earlier one had already served. Refused instead - such a session lives
+// at most one presentation timeout.
+func TestGetOIDCRequestObjectRefusesASessionThatAdvertisedNothing(t *testing.T) {
+	ctx := t.Context()
+	client, _ := CreateTestClientWithMock(t, nil)
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	require.NoError(t, client.SetSigningKeyForTesting(key))
+
+	require.NoError(t, client.cacheService.AuthContext.Create(ctx, &cache.AuthorizationContext{
+		SessionID:          "legacy-session",
+		Status:             cache.SessionStatusPending,
+		CreatedAt:          time.Now(),
+		ExpiresAt:          time.Now().Add(10 * time.Minute).Unix(),
+		RequestObjectNonce: "a-challenge",
+		DCQLQuery:          createTestDCQLForVP(t),
+		// RequestObjectClientID absent: this session predates it.
+	}))
+
+	_, err = client.GetOIDCRequestObject(ctx, &GetRequestObjectRequest{SessionID: "legacy-session"})
+	require.Error(t, err)
 }
