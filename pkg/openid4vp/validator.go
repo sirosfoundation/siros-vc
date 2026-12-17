@@ -407,15 +407,10 @@ func (v *VPTokenValidator) validateAudience(parsed *sdjwtvc.ParsedCredential) er
 		return nil
 	}
 
-	names, present := sdjwtvc.AudienceValues(kbClaims)
-	switch {
-	case !present:
+	if _, present := sdjwtvc.AudienceValues(kbClaims); !present {
 		return fmt.Errorf("audience not found in key binding")
-	case len(names) == 0:
-		return fmt.Errorf("audience mismatch: expected %s, but the key binding's aud claim names nobody", v.ClientID)
-	default:
-		return fmt.Errorf("audience mismatch: expected %s, got %s", v.ClientID, strings.Join(names, ", "))
 	}
+	return fmt.Errorf("audience mismatch: expected %s, %s", v.ClientID, sdjwtvc.DescribeAudience(kbClaims))
 }
 
 // validateTransactionData verifies that the KB-JWT contains transaction_data_hashes

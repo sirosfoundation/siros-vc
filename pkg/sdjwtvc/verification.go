@@ -682,7 +682,7 @@ func (c *Client) verifyKeyBindingJWT(
 	// reported a mismatch against an empty value, which named neither the
 	// problem nor the audience actually present (#122).
 	if opts.ExpectedAudience != "" && !AudienceMatches(kbClaims, opts.ExpectedAudience) {
-		return nil, fmt.Errorf("audience mismatch: expected %s, %s", opts.ExpectedAudience, describeAudience(kbClaims))
+		return nil, fmt.Errorf("audience mismatch: expected %s, %s", opts.ExpectedAudience, DescribeAudience(kbClaims))
 	}
 
 	// Verify sd_hash

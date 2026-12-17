@@ -765,8 +765,8 @@ func TestParseAndVerifyAcceptsAnAudienceArray(t *testing.T) {
 			ExpectedAudience: audience,
 		})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "names nobody",
-			"a null aud is present and names nobody, which is not the same as absent")
+		assert.Contains(t, err.Error(), "not a string or array of strings",
+			"a null aud is present but is not an audience, which is not the same as absent")
 	})
 
 	t.Run("aud claim removed entirely", func(t *testing.T) {
@@ -787,6 +787,6 @@ func TestParseAndVerifyAcceptsAnAudienceArray(t *testing.T) {
 			ExpectedAudience: audience,
 		})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "no aud claim")
+		assert.Contains(t, err.Error(), "there is no aud claim")
 	})
 }

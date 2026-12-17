@@ -54,8 +54,14 @@ func TestAudienceDoesNotMatchSomeoneElse(t *testing.T) {
 		"a number":               `{"aud": 42}`,
 		"an object":              `{"aud": {"id": "x509_hash:abc123"}}`,
 		"a nested array":         `{"aud": [["x509_hash:abc123"]]}`,
-		"null":                   `{"aud": null}`,
-		"absent":                 `{"nonce": "n"}`,
+		// Malformed: an array holding a non-string is not an aud claim.
+		// Keeping the entries that happen to be strings would accept a
+		// token whose audience this package cannot actually read.
+		"us beside a number":  `{"aud": ["x509_hash:abc123", 42]}`,
+		"us after a null":     `{"aud": [null, "x509_hash:abc123"]}`,
+		"us beside an object": `{"aud": ["x509_hash:abc123", {"id": "x"}]}`,
+		"null":                `{"aud": null}`,
+		"absent":              `{"nonce": "n"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.False(t, AudienceMatches(claimsFromJSON(t, payload), us))
@@ -85,9 +91,9 @@ func TestAudienceValuesSeparatesAbsentFromUnreadable(t *testing.T) {
 	assert.Empty(t, names)
 
 	names, present = AudienceValues(claimsFromJSON(t, `{"aud": ["a", 42, "b"]}`))
-	assert.True(t, present)
-	assert.Equal(t, []string{"a", "b"}, names,
-		"a non-string entry is dropped, not stringified into something that could match")
+	assert.True(t, present, "a malformed array is still present")
+	assert.Empty(t, names,
+		"an array holding a non-string is not an aud claim, so none of it is read")
 }
 
 // TestAudienceValuesReadsAGoStringSlice covers the form a caller building
@@ -97,4 +103,24 @@ func TestAudienceValuesReadsAGoStringSlice(t *testing.T) {
 	assert.True(t, present)
 	assert.Equal(t, []string{"a", "b"}, names)
 	assert.True(t, AudienceMatches(map[string]any{"aud": []string{"a", "b"}}, "b"))
+}
+
+// TestDescribeAudienceNamesTheProblem. Each case sends the reader
+// somewhere different, so the refusal has to tell them apart - the string
+// compare these helpers replaced reported all of them as a mismatch
+// against an empty value.
+func TestDescribeAudienceNamesTheProblem(t *testing.T) {
+	for payload, want := range map[string]string{
+		`{"nonce": "n"}`:          "no aud claim",
+		`{"aud": 42}`:             "not a string or array of strings",
+		`{"aud": null}`:           "not a string or array of strings",
+		`{"aud": ["ok", 42]}`:     "not a string or array of strings",
+		`{"aud": []}`:             "names nobody",
+		`{"aud": ["a", "b"]}`:     "got a, b",
+		`{"aud": "someone.else"}`: "got someone.else",
+	} {
+		t.Run(payload, func(t *testing.T) {
+			assert.Contains(t, DescribeAudience(claimsFromJSON(t, payload)), want)
+		})
+	}
 }

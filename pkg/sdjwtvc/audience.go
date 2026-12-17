@@ -1,9 +1,60 @@
 package sdjwtvc
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
-// AudienceValues returns the JWT "aud" claim as the list of names it
-// carries, and whether the claim was present at all.
+// audienceClaim is what the "aud" member of a JWT holds, read once so
+// every caller agrees on it.
+type audienceClaim struct {
+	// present is false only when there is no aud member at all.
+	present bool
+	// wellFormed is false when aud is there but is not a string or an
+	// array of strings, which RFC 7519 section 4.1.3 are the only two
+	// things it may be.
+	wellFormed bool
+	// names is what it names, empty unless wellFormed.
+	names []string
+}
+
+// readAudience reads the "aud" member in both the forms RFC 7519 section
+// 4.1.3 allows: a single StringOrURI, or an array of them.
+//
+// A malformed claim is reported as malformed rather than salvaged. An
+// array holding a non-string - [“verifier”, 42] - is not an aud claim,
+// and keeping the entries that happen to be strings would accept a token
+// whose audience this package cannot actually read. Nothing legitimate
+// produces one, so the only party it helps is the one probing for a
+// verifier that will meet it half way.
+func readAudience(claims map[string]any) audienceClaim {
+	raw, present := claims["aud"]
+	if !present {
+		return audienceClaim{}
+	}
+
+	switch v := raw.(type) {
+	case string:
+		return audienceClaim{present: true, wellFormed: true, names: []string{v}}
+	case []string:
+		return audienceClaim{present: true, wellFormed: true, names: v}
+	case []any:
+		names := make([]string, 0, len(v))
+		for _, entry := range v {
+			name, ok := entry.(string)
+			if !ok {
+				return audienceClaim{present: true}
+			}
+			names = append(names, name)
+		}
+		return audienceClaim{present: true, wellFormed: true, names: names}
+	default:
+		return audienceClaim{present: true}
+	}
+}
+
+// AudienceValues returns the names the JWT "aud" claim carries, and
+// whether the claim was present at all.
 //
 // RFC 7519 section 4.1.3 defines aud as either a single StringOrURI or an
 // array of them. Reading it as a string alone refuses the array form,
@@ -11,33 +62,11 @@ import "strings"
 // the audience is missing - sending the deployer to look at a value that
 // was there and correct.
 //
-// Present-but-unreadable is reported as present with no names, so a
-// caller can tell "the token named someone else" from "the token named
-// nobody" and say so. A non-string element is dropped rather than
-// stringified: the check that follows is an equality test, and a value
-// that was not a string cannot be the audience we advertised.
+// A present but malformed claim returns no names, so a caller comparing
+// against them refuses rather than matches.
 func AudienceValues(claims map[string]any) ([]string, bool) {
-	raw, present := claims["aud"]
-	if !present {
-		return nil, false
-	}
-
-	switch v := raw.(type) {
-	case string:
-		return []string{v}, true
-	case []string:
-		return v, true
-	case []any:
-		names := make([]string, 0, len(v))
-		for _, entry := range v {
-			if name, ok := entry.(string); ok {
-				names = append(names, name)
-			}
-		}
-		return names, true
-	default:
-		return nil, true
-	}
+	aud := readAudience(claims)
+	return aud.names, aud.present
 }
 
 // AudienceMatches reports whether the "aud" claim names expected.
@@ -55,12 +84,12 @@ func AudienceMatches(claims map[string]any, expected string) bool {
 		return false
 	}
 
-	names, present := AudienceValues(claims)
-	if !present {
+	aud := readAudience(claims)
+	if !aud.wellFormed {
 		return false
 	}
 
-	for _, name := range names {
+	for _, name := range aud.names {
 		if name == expected {
 			return true
 		}
@@ -68,21 +97,24 @@ func AudienceMatches(claims map[string]any, expected string) bool {
 	return false
 }
 
-// describeAudience says what the "aud" claim holds, for a refusal.
+// DescribeAudience says what the "aud" claim holds, for a refusal.
 //
-// Three cases, kept apart because they send the reader somewhere
-// different: no claim at all, a claim naming nobody, and a claim naming
-// other parties. The string compare these helpers replaced collapsed all
-// three into "got " followed by nothing, which reads as a bug in the
+// Four cases, kept apart because they send the reader somewhere
+// different: no claim at all, a claim that is not a string or array of
+// strings, a well-formed claim naming nobody, and one naming other
+// parties. The string compare these helpers replaced collapsed all of
+// them into "got " followed by nothing, which reads as a bug in the
 // verifier rather than a fact about the token.
-func describeAudience(claims map[string]any) string {
-	names, present := AudienceValues(claims)
+func DescribeAudience(claims map[string]any) string {
+	aud := readAudience(claims)
 	switch {
-	case !present:
-		return "but the key binding JWT carries no aud claim"
-	case len(names) == 0:
-		return "but the key binding JWT's aud claim names nobody"
+	case !aud.present:
+		return "but there is no aud claim"
+	case !aud.wellFormed:
+		return fmt.Sprintf("but the aud claim is %T, not a string or array of strings", claims["aud"])
+	case len(aud.names) == 0:
+		return "but the aud claim names nobody"
 	default:
-		return "got " + strings.Join(names, ", ")
+		return "got " + strings.Join(aud.names, ", ")
 	}
 }

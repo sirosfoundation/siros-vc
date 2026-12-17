@@ -709,7 +709,7 @@ func TestVPTokenValidator_AudienceArray(t *testing.T) {
 		err := validator().Validate(presentWithAud(t, []any{}))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "names nobody",
-			"an empty array is present and names nobody, which is not the same as absent")
+			"an empty array is well formed and names nobody, which is not the same as absent")
 	})
 
 	// Absent stays distinguishable from present-but-someone-else.
