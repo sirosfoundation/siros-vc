@@ -35,17 +35,18 @@ func TestRSASigningMethodDoesNotFollowKeySize(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "RS256", method.Alg(), "RSA-%d", bits)
 
-		// The two helpers the old rule lived behind agree with it.
+		// The helpers the old rule lived behind agree with it, and so
+		// does the hash the signing path will actually use.
 		assert.Equal(t, "RS256", getRSASigningMethod(bits).Alg(), "RSA-%d", bits)
-		assert.Equal(t, DefaultRSAHash, getHashAlgorithmForKey(pub), "RSA-%d", bits)
+		assert.Equal(t, DefaultRSAHash, getHashForAlgorithm(method.Alg()), "RSA-%d", bits)
 	}
 }
 
 // TestConfiguredAlgorithmNamesAnRSAKey covers the replacement for the
-// guess: a deployment that wants a wider hash, or PSS, says so.
+// guess: a deployment that wants a wider hash says so.
 func TestConfiguredAlgorithmNamesAnRSAKey(t *testing.T) {
 	pub := rsaKeyOfBits(t, 2048)
-	for _, alg := range []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"} {
+	for _, alg := range []string{"RS256", "RS384", "RS512"} {
 		t.Run(alg, func(t *testing.T) {
 			method, err := SigningMethodForKey(pub, alg)
 			require.NoError(t, err)
@@ -111,4 +112,41 @@ func TestUnsupportedAlgorithmNameIsRefused(t *testing.T) {
 	_, err := SigningMethodForKey(rsaKeyOfBits(t, 2048), "RS1024")
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "RS1024"))
+}
+
+// TestPSSIsRefusedBecauseThisPackageCannotProduceIt.
+//
+// An RSA key can carry PS* in principle, so the name looks reasonable in a
+// config file. This package cannot sign one: pkcs1v15DigestInfo refuses a
+// PSS option, rsaMechanism only ever returns CKM_RSA_PKCS, and
+// getHashForAlgorithm has no PS entry, so a PS384 signer would have hashed
+// SHA-256 and then failed at the HSM. Refuse it where the deployment can
+// read the reason.
+func TestPSSIsRefusedBecauseThisPackageCannotProduceIt(t *testing.T) {
+	pub := rsaKeyOfBits(t, 2048)
+	for _, alg := range []string{"PS256", "PS384", "PS512"} {
+		t.Run(alg, func(t *testing.T) {
+			_, err := SigningMethodForKey(pub, alg)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), alg)
+			assert.Contains(t, err.Error(), "PSS",
+				"the refusal must name what is missing, not call the algorithm unknown")
+		})
+	}
+}
+
+// TestEveryConfigurableAlgorithmHasAHash guards the drift that let PS*
+// through in the first place: it was listed as configurable while
+// algorithmHashMap had no entry for it, so getHashForAlgorithm fell back
+// to SHA-256 and a PS384 signer would have hashed SHA-256 under a PS384
+// JWK. The two tables have to name the same algorithms.
+func TestEveryConfigurableAlgorithmHasAHash(t *testing.T) {
+	for alg := range signingMethodByName {
+		_, ok := algorithmHashMap[alg]
+		assert.True(t, ok, "%s is configurable but has no hash", alg)
+	}
+	for alg := range algorithmHashMap {
+		_, ok := signingMethodByName[alg]
+		assert.True(t, ok, "%s has a hash but cannot be configured", alg)
+	}
 }

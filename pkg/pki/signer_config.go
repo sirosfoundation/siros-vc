@@ -2,8 +2,6 @@ package pki
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -56,8 +54,16 @@ func (sc *SignerConfig) Sign(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("private key does not implement crypto.Signer")
 	}
 
-	// Determine hash algorithm from key type and size
-	hashAlg := getHashAlgorithmForKey(signer.Public())
+	// The hash comes from the algorithm this key material signs with, not
+	// from the key. An RSA key does not name its own hash, GetJWK
+	// advertises SigningMethod.Alg(), and a deployment may configure
+	// RS384 or RS512; reading the hash off the key instead would sign
+	// SHA-256 under an RS512 JWK and every relying party would refuse the
+	// result.
+	if sc.keyMaterial.SigningMethod == nil {
+		return nil, fmt.Errorf("key material has no signing method")
+	}
+	hashAlg := getHashForAlgorithm(sc.keyMaterial.SigningMethod.Alg())
 
 	// Hash the data
 	hasher := hashAlg.New()
@@ -182,26 +188,6 @@ func (sc *SignerConfig) RawSigner() (RawSigner, error) {
 	}
 
 	return NewKeyMaterialSigner(sc.keyMaterial), nil
-}
-
-// getHashAlgorithmForKey returns the appropriate hash algorithm for a given public key.
-func getHashAlgorithmForKey(pubKey crypto.PublicKey) crypto.Hash {
-	switch k := pubKey.(type) {
-	case *ecdsa.PublicKey:
-		switch k.Curve.Params().BitSize {
-		case 521:
-			return crypto.SHA512
-		case 384:
-			return crypto.SHA384
-		default:
-			return crypto.SHA256
-		}
-	case *rsa.PublicKey:
-		// The modulus does not choose the hash; see key_algorithm.go.
-		return DefaultRSAHash
-	default:
-		return crypto.SHA256
-	}
 }
 
 // getCertificateKeyID generates a key ID from an X.509 certificate.

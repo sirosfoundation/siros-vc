@@ -34,12 +34,23 @@ var signingMethodByName = map[string]jwt.SigningMethod{
 	"RS256": jwt.SigningMethodRS256,
 	"RS384": jwt.SigningMethodRS384,
 	"RS512": jwt.SigningMethodRS512,
-	"PS256": jwt.SigningMethodPS256,
-	"PS384": jwt.SigningMethodPS384,
-	"PS512": jwt.SigningMethodPS512,
 	"ES256": jwt.SigningMethodES256,
 	"ES384": jwt.SigningMethodES384,
 	"ES512": jwt.SigningMethodES512,
+}
+
+// unsupportedAlgorithms names algorithms a deployment might reasonably ask
+// for and this package cannot produce, so the refusal can say why instead
+// of calling the name unknown.
+//
+// RSA here signs with CKM_RSA_PKCS, which is PKCS#1 v1.5 padding and
+// nothing else; pkcs1v15DigestInfo refuses a PSS option outright, and
+// getHashForAlgorithm has no entry for a PS name either. Accepting one
+// would configure a signer that cannot sign.
+var unsupportedAlgorithms = map[string]string{
+	"PS256": "RSA-PSS (CKM_RSA_PKCS_PSS)",
+	"PS384": "RSA-PSS (CKM_RSA_PKCS_PSS)",
+	"PS512": "RSA-PSS (CKM_RSA_PKCS_PSS)",
 }
 
 // SigningMethodForKey returns the signing method for pub, honouring a
@@ -61,6 +72,12 @@ func SigningMethodForKey(pub crypto.PublicKey, algorithm string) (jwt.SigningMet
 		return natural, nil
 	}
 
+	if mechanism, known := unsupportedAlgorithms[algorithm]; known {
+		return nil, fmt.Errorf(
+			"pki: algorithm %q needs %s, which this package does not implement: it signs RSA with PKCS#1 v1.5",
+			algorithm, mechanism)
+	}
+
 	method, ok := signingMethodByName[algorithm]
 	if !ok {
 		return nil, fmt.Errorf("pki: algorithm %q is not a supported JWS algorithm", algorithm)
@@ -68,10 +85,11 @@ func SigningMethodForKey(pub crypto.PublicKey, algorithm string) (jwt.SigningMet
 
 	switch pub.(type) {
 	case *rsa.PublicKey:
-		// RS* and PS* share one RSA key; which of them a signature uses is
-		// decided when it is made. Both are legitimate here.
+		// The modulus does not name a hash, so any RS* is legitimate on
+		// any RSA key. PS* would be too, if this package could produce
+		// one; it is refused above.
 		switch algorithm {
-		case "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":
+		case "RS256", "RS384", "RS512":
 			return method, nil
 		}
 		return nil, fmt.Errorf("pki: algorithm %q was configured, but this is an RSA key", algorithm)

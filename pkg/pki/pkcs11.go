@@ -30,15 +30,17 @@ type PKCS11Config struct {
 	// It exists because an RSA key does not name its own hash. An EC key
 	// does - the curve fixes it - so for those this can only confirm what
 	// the key already says and is refused when it contradicts it. For RSA
-	// the default is RS256, and this is the only way to ask for RS384,
-	// RS512 or a PSS name.
+	// the default is RS256, and this is the only way to ask for RS384 or
+	// RS512. Supported values: "RS256" (default for RSA), "RS384",
+	// "RS512", "ES256", "ES384", "ES512". PS* is not among them: this
+	// package signs RSA with PKCS#1 v1.5, never PSS.
 	//
 	// The default used to be taken from the modulus: 4096 bits meant
 	// RS512. No specification ties the two (RFC 7518 section 3.3 pairs
 	// the names with the hash alone), and a deployment that grew its key
 	// silently renamed its algorithm and was refused by relying parties
 	// configured for RS256.
-	Algorithm string `yaml:"algorithm,omitempty" validate:"omitempty,oneof=RS256 RS384 RS512 PS256 PS384 PS512 ES256 ES384 ES512" doc_example:"\"RS256\""`
+	Algorithm string `yaml:"algorithm,omitempty" validate:"omitempty,oneof=RS256 RS384 RS512 ES256 ES384 ES512" doc_example:"\"RS256\""`
 }
 
 // PKCS11Signer implements Signer using a PKCS#11 HSM.
