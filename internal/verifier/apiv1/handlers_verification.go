@@ -1207,9 +1207,19 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 		switch format {
 		case FormatSDJWT:
 			// SD-JWT: Use VPTokenValidator for format validation, then evaluateIssuerTrust for sig+trust
+			//
+			// Bound to what the request object advertised, not to the
+			// session's ClientID and Nonce - on the OIDC path those are the
+			// relying party's client_id and the OIDC nonce. See
+			// requestObjectBinding.
+			boundClientID, boundNonce, err := c.requestObjectBinding(authCtx)
+			if err != nil {
+				c.log.Error(err, "cannot bind the presentation to this session's request object", "scope", scope)
+				return nil, nil, nil, err
+			}
 			validator := &openid4vp.VPTokenValidator{
-				Nonce:           authCtx.Nonce,
-				ClientID:        authCtx.ClientID,
+				Nonce:           boundNonce,
+				ClientID:        boundClientID,
 				ValidateFormat:  false, // We do real signature verification in evaluateIssuerTrust
 				CheckRevocation: false,
 			}
@@ -1472,7 +1482,15 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 					return nil, nil, nil, err
 				}
 			}
-			sessionTranscript, err := zkSessionTranscript(dcapi, origin, authCtx.ClientID, authCtx.Nonce, responseURI, readerPubKeyThumbprint)
+			// Same binding question as the SD-JWT branch above: the wallet
+			// hashed what the request object carried, so the transcript has
+			// to be rebuilt from that and not from the OIDC pair.
+			zkClientID, zkNonce, err := c.requestObjectBinding(authCtx)
+			if err != nil {
+				c.log.Error(err, "cannot bind the ZK session transcript to this session's request object", "scope", scope)
+				return nil, nil, nil, err
+			}
+			sessionTranscript, err := zkSessionTranscript(dcapi, origin, zkClientID, zkNonce, responseURI, readerPubKeyThumbprint)
 			if err != nil {
 				c.log.Error(err, "failed to build ZK session transcript", "scope", scope, "dc_api", dcapi)
 				return nil, nil, nil, fmt.Errorf("failed to build ZK session transcript for scope %s: %w", scope, err)
