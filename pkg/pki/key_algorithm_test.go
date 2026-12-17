@@ -1,7 +1,9 @@
 package pki
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -148,5 +150,77 @@ func TestEveryConfigurableAlgorithmHasAHash(t *testing.T) {
 	for alg := range algorithmHashMap {
 		_, ok := signingMethodByName[alg]
 		assert.True(t, ok, "%s has a hash but cannot be configured", alg)
+	}
+}
+
+// TestKeyWithNoNaturalAlgorithmIsRefused covers the keys that have no JWS
+// algorithm at all, for which SigningMethodForKey must refuse before it
+// ever looks at the configured name.
+//
+// The refusal has to come from the key, not from the name: a key this
+// package cannot sign with is a misconfiguration whatever algorithm is
+// written beside it, and reporting the name as the problem would send a
+// deployer to change the one part that was fine.
+func TestKeyWithNoNaturalAlgorithmIsRefused(t *testing.T) {
+	ed25519Key, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	keys := map[string]crypto.PublicKey{
+		"an Ed25519 key":             ed25519Key,
+		"an ECDSA key with no curve": &ecdsa.PublicKey{},
+		"a P-224 key":                &ecdsa.PublicKey{Curve: elliptic.P224()},
+	}
+
+	for name, key := range keys {
+		t.Run(name, func(t *testing.T) {
+			// With no algorithm configured, so nothing but the key can be
+			// at fault.
+			_, err := SigningMethodForKey(key, "")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "pki:")
+
+			// And with one configured, the same refusal: the key is
+			// reached first.
+			_, err = SigningMethodForKey(key, "ES256")
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "was configured",
+				"the key has no algorithm at all, so the configured name is not the problem to report")
+		})
+	}
+}
+
+// TestP224HasNoJWSAlgorithm pins the refusal rather than a guess.
+//
+// P-224 is a real curve with no JWS algorithm assigned to it. Deriving one
+// from the bit size - the habit this change removed for RSA - would here
+// produce ES256 for a 224-bit key, and a signature no verifier accepts.
+func TestP224HasNoJWSAlgorithm(t *testing.T) {
+	_, err := SigningMethodForKey(&ecdsa.PublicKey{Curve: elliptic.P224()}, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "P-224")
+	assert.Contains(t, err.Error(), "no JWS algorithm")
+}
+
+// TestConfiguredECAlgorithmMayConfirmTheCurve is the branch that accepts:
+// a name matching what the curve already fixed is redundant, not wrong,
+// and a deployment that spells out ES384 beside a P-384 key should not be
+// refused for agreeing.
+func TestConfiguredECAlgorithmMayConfirmTheCurve(t *testing.T) {
+	for _, tc := range []struct {
+		curve elliptic.Curve
+		alg   string
+	}{
+		{elliptic.P256(), "ES256"},
+		{elliptic.P384(), "ES384"},
+		{elliptic.P521(), "ES512"},
+	} {
+		t.Run(tc.alg, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			require.NoError(t, err)
+
+			method, err := SigningMethodForKey(&key.PublicKey, tc.alg)
+			require.NoError(t, err)
+			assert.Equal(t, tc.alg, method.Alg())
+		})
 	}
 }
