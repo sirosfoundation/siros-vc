@@ -43,6 +43,29 @@ func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcql
 		return "", fmt.Errorf("no client id to put in the request object for session %s", sessionID)
 	}
 
+	// And it has to be one this instance can actually sign as.
+	//
+	// Under client_id_scheme x509_hash the Client Identifier IS a hash of
+	// the signing certificate, and the wallet checks it: it hashes the
+	// x5c leaf and compares. Advertising the identifier this session was
+	// published with while signing with a certificate that rotated under
+	// it produces a request object every conforming wallet refuses, for a
+	// reason visible only to the wallet.
+	//
+	// Refused here instead, where it names the cause. The session is lost
+	// either way - it was published against a certificate this instance
+	// no longer has - but the operator sees why, and the holder gets a
+	// fresh session rather than a wallet error.
+	signableAs, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine the client id this verifier signs as: %w", err)
+	}
+	if clientID != signableAs {
+		return "", fmt.Errorf(
+			"session %s was published as client id %q, but this instance signs as %q: the certificate changed after the session started",
+			sessionID, clientID, signableAs)
+	}
+
 	// Encode transaction data structs into base64url strings for the wire format
 	var encodedTxData []string
 	for i, td := range transactionData {

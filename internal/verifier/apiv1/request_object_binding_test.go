@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -103,33 +104,48 @@ func TestRequestObjectBindingDoesNotRecomputeTheClientID(t *testing.T) {
 		"the binding follows what this session advertised, not the certificate loaded now")
 }
 
-// TestCreateRequestObjectUsesTheSessionsIdentifier covers the other end of
-// the binding: the request object has to advertise what the session
-// recorded, or the wallet addresses its presentation to one value and the
-// response is checked against another.
+// TestCreateRequestObjectRefusesAnIdentifierItCannotSignAs is the
+// consistency x509_hash needs.
 //
-// Recomputing it inside CreateRequestObject let a rollout serve a signed
-// request object naming certificate B for a session that recorded
-// certificate A.
-func TestCreateRequestObjectUsesTheSessionsIdentifier(t *testing.T) {
+// Under that scheme the Client Identifier IS a hash of the signing
+// certificate, and the wallet checks it by hashing the x5c leaf. A
+// request object advertising the identifier a session was published with,
+// signed by a certificate that rotated under it, is refused by every
+// conforming wallet - for a reason only the wallet can see.
+//
+// So it is refused here, naming the cause. The session is lost either
+// way; what changes is whether anyone can tell why.
+func TestCreateRequestObjectRefusesAnIdentifierItCannotSignAs(t *testing.T) {
 	client := newSigningTestClient(t)
 
-	live, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	signableAs, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
 	require.NoError(t, err)
 
-	const recorded = "x509_hash:what-this-session-advertised"
-	require.NotEqual(t, live, recorded)
+	const publishedAs = "x509_hash:the-certificate-that-was-live-then"
+	require.NotEqual(t, signableAs, publishedAs)
 
-	signed, err := client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", recorded, nil)
+	_, err = client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", publishedAs, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), publishedAs, "the refusal names what the session was published as")
+	assert.Contains(t, err.Error(), signableAs, "and what this instance can sign as")
+	assert.Contains(t, err.Error(), "certificate changed")
+}
+
+// TestCreateRequestObjectAdvertisesWhatItSignsAs: the agreeing case still
+// produces a request object, and it carries that identifier.
+func TestCreateRequestObjectAdvertisesWhatItSignsAs(t *testing.T) {
+	client := newSigningTestClient(t)
+
+	signableAs, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	require.NoError(t, err)
+
+	signed, err := client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", signableAs, nil)
 	require.NoError(t, err)
 
 	claims := jwt.MapClaims{}
 	_, _, err = jwt.NewParser().ParseUnverified(signed, claims)
 	require.NoError(t, err)
-
-	assert.Equal(t, recorded, claims["client_id"],
-		"the request object advertises what the session recorded, not this replica's certificate")
-	assert.NotEqual(t, live, claims["client_id"])
+	assert.Equal(t, signableAs, claims["client_id"])
 }
 
 // TestCreateRequestObjectRefusesWithoutAnIdentifier fails closed: a
@@ -141,4 +157,49 @@ func TestCreateRequestObjectRefusesWithoutAnIdentifier(t *testing.T) {
 	_, err := client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", "", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "client id")
+}
+
+// TestQRCodeReadsTheIdentifierFromTheSession covers the agreement a
+// wallet actually checks.
+//
+// The wallet reads client_id from the QR, fetches the request_uri beside
+// it, and compares that client_id against the request object's. Both
+// used to derive their own from whichever certificate served them, so a
+// rotation between the scan and the fetch could publish two different
+// identifiers for one session.
+//
+// The response is a PNG, so this asserts on which sessions can produce
+// one rather than on the payload: a session carrying a published
+// identifier does, and one carrying none does not. Deriving its own, as
+// before, would serve both.
+func TestQRCodeReadsTheIdentifierFromTheSession(t *testing.T) {
+	ctx := t.Context()
+	client, _ := CreateTestClientWithMock(t, nil)
+
+	newSession := func(t *testing.T, id, publishedAs string) {
+		t.Helper()
+		require.NoError(t, client.cacheService.AuthContext.Create(ctx, &cache.AuthorizationContext{
+			SessionID:             id,
+			Status:                cache.SessionStatusPending,
+			CreatedAt:             time.Now(),
+			ExpiresAt:             time.Now().Add(10 * time.Minute).Unix(),
+			RequestObjectClientID: publishedAs,
+		}))
+	}
+
+	t.Run("published with an identifier", func(t *testing.T) {
+		newSession(t, "qr-has-identifier", "x509_hash:what-this-session-was-published-as")
+		resp, err := client.GetQRCode(ctx, &GetQRCodeRequest{SessionID: "qr-has-identifier"})
+		require.NoError(t, err)
+		require.NotEmpty(t, resp.ImageData)
+	})
+
+	// Inventing one here is the divergence this exists to prevent: the
+	// request object would then be free to invent a different one.
+	t.Run("published with none", func(t *testing.T) {
+		newSession(t, "qr-no-identifier", "")
+		_, err := client.GetQRCode(ctx, &GetQRCodeRequest{SessionID: "qr-no-identifier"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "client id")
+	})
 }
