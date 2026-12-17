@@ -13,7 +13,7 @@ import (
 )
 
 // CreateRequestObject creates and signs an OpenID4VP request object
-func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcqlQuery *openid4vp.DCQL, nonce string, transactionData []openid4vp.TransactionData) (string, error) {
+func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcqlQuery *openid4vp.DCQL, nonce, clientID string, transactionData []openid4vp.TransactionData) (string, error) {
 	ctx, span := c.tracer.Start(ctx, "apiv1:create_request_object")
 	defer span.End()
 
@@ -31,10 +31,16 @@ func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcql
 		c.log.Error(err, "Failed to construct response URI")
 		return "", err
 	}
-	// Determine client_id based on configured scheme (x509_san_dns, x509_hash or did)
-	clientID, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
-	if err != nil {
-		return "", fmt.Errorf("failed to determine verifier client_id: %w", err)
+	// The Client Identifier comes from the session, not from the
+	// certificate this replica happens to hold.
+	//
+	// Recomputing it here let a rollout serve a signed request object
+	// naming certificate B for a session that recorded certificate A, so
+	// the wallet addressed its presentation to B and the response was
+	// then checked against A. What a session advertised is decided once
+	// and read back everywhere after.
+	if clientID == "" {
+		return "", fmt.Errorf("no client id to put in the request object for session %s", sessionID)
 	}
 
 	// Encode transaction data structs into base64url strings for the wire format

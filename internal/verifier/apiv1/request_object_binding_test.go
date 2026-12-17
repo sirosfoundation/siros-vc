@@ -3,6 +3,8 @@ package apiv1
 import (
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/sirosfoundation/siros-vc/pkg/cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,4 +101,44 @@ func TestRequestObjectBindingDoesNotRecomputeTheClientID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, session.RequestObjectClientID, clientID,
 		"the binding follows what this session advertised, not the certificate loaded now")
+}
+
+// TestCreateRequestObjectUsesTheSessionsIdentifier covers the other end of
+// the binding: the request object has to advertise what the session
+// recorded, or the wallet addresses its presentation to one value and the
+// response is checked against another.
+//
+// Recomputing it inside CreateRequestObject let a rollout serve a signed
+// request object naming certificate B for a session that recorded
+// certificate A.
+func TestCreateRequestObjectUsesTheSessionsIdentifier(t *testing.T) {
+	client := newSigningTestClient(t)
+
+	live, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	require.NoError(t, err)
+
+	const recorded = "x509_hash:what-this-session-advertised"
+	require.NotEqual(t, live, recorded)
+
+	signed, err := client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", recorded, nil)
+	require.NoError(t, err)
+
+	claims := jwt.MapClaims{}
+	_, _, err = jwt.NewParser().ParseUnverified(signed, claims)
+	require.NoError(t, err)
+
+	assert.Equal(t, recorded, claims["client_id"],
+		"the request object advertises what the session recorded, not this replica's certificate")
+	assert.NotEqual(t, live, claims["client_id"])
+}
+
+// TestCreateRequestObjectRefusesWithoutAnIdentifier fails closed: a
+// request object with an empty client_id asks the wallet to address its
+// presentation to nobody.
+func TestCreateRequestObjectRefusesWithoutAnIdentifier(t *testing.T) {
+	client := newSigningTestClient(t)
+
+	_, err := client.CreateRequestObject(t.Context(), "a-session", createTestDCQLForVP(t), "a-nonce", "", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "client id")
 }

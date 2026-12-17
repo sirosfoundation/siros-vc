@@ -52,7 +52,7 @@ func enableCompactTypeValues(client *Client) {
 func TestCreateRequestObject_TypeValuesAreExpandedByDefault(t *testing.T) {
 	client := newSigningTestClient(t)
 
-	signed, err := client.CreateRequestObject(t.Context(), "session-expanded", w3cTestDCQL(), "nonce", nil)
+	signed, err := client.CreateRequestObject(t.Context(), "session-expanded", w3cTestDCQL(), "nonce", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, [][]string{{compactTestVC, compactTestID}}, signedTypeValues(t, signed))
@@ -65,7 +65,7 @@ func TestCreateRequestObject_CompactTypeValuesOnlyChangeWhatTheWalletIsSent(t *t
 	client := newSigningTestClient(t)
 	enableCompactTypeValues(client)
 
-	signed, err := client.CreateRequestObject(t.Context(), "session-compact", w3cTestDCQL(), "nonce", nil)
+	signed, err := client.CreateRequestObject(t.Context(), "session-compact", w3cTestDCQL(), "nonce", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, [][]string{{"VerifiableCredential", "IndividualIDCredential"}}, signedTypeValues(t, signed))
@@ -83,7 +83,7 @@ func TestVerificationRequestObject_CompactTypeValues(t *testing.T) {
 	client := newSigningTestClient(t)
 	enableCompactTypeValues(client)
 
-	_, err := client.CreateRequestObject(t.Context(), "session-verif", w3cTestDCQL(), "nonce", nil)
+	_, err := client.CreateRequestObject(t.Context(), "session-verif", w3cTestDCQL(), "nonce", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	signed, err := client.VerificationRequestObject(t.Context(), &VerificationRequestObjectRequest{ID: "session-verif"})
@@ -100,7 +100,7 @@ func TestVerificationRequestObject_DCAPIKeepsExpandedTypeValues(t *testing.T) {
 	client := newSigningTestClient(t)
 	enableCompactTypeValues(client)
 
-	_, err := client.CreateRequestObject(t.Context(), "session-dcapi", w3cTestDCQL(), "nonce", nil)
+	_, err := client.CreateRequestObject(t.Context(), "session-dcapi", w3cTestDCQL(), "nonce", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 	cached, err := client.GetRequestObject(t.Context(), "session-dcapi")
 	require.NoError(t, err)

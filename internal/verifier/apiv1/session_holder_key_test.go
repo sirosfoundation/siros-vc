@@ -141,6 +141,8 @@ func buildSessionPresentation(t *testing.T, issuerDID string, pdpAnswersForIssue
 		State:                    state,
 		Nonce:                    nonce,
 		ClientID:                 clientID,
+		RequestObjectClientID:    clientID,
+		RequestObjectNonce:       nonce,
 		Scopes:                   []string{scope},
 		EphemeralEncryptionKeyID: kid,
 		DCQLQuery: &openid4vp.DCQL{Credentials: []openid4vp.CredentialQuery{{

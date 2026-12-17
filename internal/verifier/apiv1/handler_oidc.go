@@ -716,8 +716,27 @@ func (c *Client) GetOIDCRequestObject(ctx context.Context, req *GetRequestObject
 		nonce = generated
 	}
 
+	// The identifier this session advertises. Authorize records it, so
+	// this is normally just a read; a session created before that did is
+	// settled here instead, once, and every later fetch and the response
+	// check all see the same value.
+	clientID := session.RequestObjectClientID
+	if clientID == "" {
+		settled, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
+		if err != nil {
+			c.log.Error(err, "Failed to determine verifier client_id")
+			return nil, ErrServerError
+		}
+		session.RequestObjectClientID = settled
+		if err := c.cacheService.AuthContext.Update(ctx, session); err != nil {
+			c.log.Error(err, "Failed to update session with client_id")
+			return nil, ErrServerError
+		}
+		clientID = settled
+	}
+
 	// Create and sign request object using DCQL from session
-	signedJWT, err := c.CreateRequestObject(ctx, session.SessionID, session.DCQLQuery, nonce, nil)
+	signedJWT, err := c.CreateRequestObject(ctx, session.SessionID, session.DCQLQuery, nonce, clientID, nil)
 	if err != nil {
 		c.log.Error(err, "Failed to create request object")
 		return nil, ErrServerError

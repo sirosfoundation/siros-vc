@@ -151,10 +151,16 @@ func TestVerificationDirectPostW3C(t *testing.T) {
 			// and notifies the browser over SSE instead, which is correct
 			// and left this test asserting on a field it had stopped
 			// populating.
-			WalletFollowsRedirect:    true,
-			State:                    state,
-			Nonce:                    "w3c-nonce",
-			ClientID:                 "x509_san_dns:verifier.example.com",
+			WalletFollowsRedirect: true,
+			State:                 state,
+			// Shaped as the OIDC path leaves a session: the relying
+			// party's client_id and the OIDC nonce are NOT what the wallet
+			// was given. Kept different on purpose - if they matched, this
+			// test would pass whichever pair the W3C branch read.
+			Nonce:                    "the-oidc-nonce",
+			ClientID:                 "w3c-relying-party",
+			RequestObjectNonce:       "w3c-nonce",
+			RequestObjectClientID:    "x509_san_dns:verifier.example.com",
 			Scopes:                   []string{scope},
 			EphemeralEncryptionKeyID: kid,
 			DCQLQuery: &openid4vp.DCQL{Credentials: []openid4vp.CredentialQuery{{

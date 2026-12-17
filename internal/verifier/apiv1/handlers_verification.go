@@ -1559,7 +1559,15 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 			// naming this verifier, says the holder is presenting it now.
 			requested, haveQuery := c.requestedQuery(authCtx, scopeQueryIDs, scope)
 			if !haveQuery || requested.RequiresCryptographicHolderBinding() {
-				vc20Opts = append(vc20Opts, openid4vp.WithVC20PresentationBinding(authCtx.Nonce, authCtx.ClientID))
+				// From the same place as the SD-JWT and mdoc branches:
+				// what this session's request object advertised, not the
+				// OIDC pair beside it.
+				boundClientID, boundNonce, err := c.requestObjectBinding(authCtx)
+				if err != nil {
+					c.log.Error(err, "cannot bind the W3C presentation to this session's request object", "scope", scope)
+					return nil, nil, nil, err
+				}
+				vc20Opts = append(vc20Opts, openid4vp.WithVC20PresentationBinding(boundNonce, boundClientID))
 			}
 
 			vc20Handler, err := openid4vp.NewVC20Handler(vc20Opts...)

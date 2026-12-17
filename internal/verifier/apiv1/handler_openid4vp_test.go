@@ -96,7 +96,7 @@ func TestCreateRequestObject(t *testing.T) {
 				}
 			}
 
-			signedJWT, err := client.CreateRequestObject(ctx, tt.sessionID, tt.dcqlQuery, tt.nonce, nil)
+			signedJWT, err := client.CreateRequestObject(ctx, tt.sessionID, tt.dcqlQuery, tt.nonce, testRequestObjectClientID, nil)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -156,7 +156,7 @@ func TestGetRequestObject(t *testing.T) {
 				key, err := rsa.GenerateKey(rand.Reader, 2048)
 				require.NoError(t, err)
 				require.NoError(t, client.SetSigningKeyForTesting(key))
-				_, err = client.CreateRequestObject(ctx, tt.sessionID, createTestDCQLForVP(t), "test-nonce", nil)
+				_, err = client.CreateRequestObject(ctx, tt.sessionID, createTestDCQLForVP(t), "test-nonce", testRequestObjectClientID, nil)
 				require.NoError(t, err)
 			}
 
@@ -305,7 +305,7 @@ func TestCreateRequestObject_LegacyJARMParamsAreOptIn(t *testing.T) {
 	}
 	client.cfg.Common.OpenID4VPCompat.SendLegacyJARMEncryptionParams = new(true)
 
-	_, err := client.CreateRequestObject(ctx, "session-legacy", createTestDCQLForVP(t), "nonce-legacy", nil)
+	_, err := client.CreateRequestObject(ctx, "session-legacy", createTestDCQLForVP(t), "nonce-legacy", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	cached, err := client.GetRequestObject(ctx, "session-legacy")
@@ -331,7 +331,7 @@ func TestCreateRequestObject_EncryptedModeCarriesAKey(t *testing.T) {
 
 	client.cfg.Verifier.DigitalCredentials.Enable = true // response_mode defaults to dc_api.jwt
 
-	_, err := client.CreateRequestObject(ctx, "session-enc", createTestDCQLForVP(t), "nonce-enc", nil)
+	_, err := client.CreateRequestObject(ctx, "session-enc", createTestDCQLForVP(t), "nonce-enc", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	cached, err := client.GetRequestObject(ctx, "session-enc")
@@ -374,7 +374,7 @@ func TestCreateRequestObject_UnencryptedModeSendsNoKey(t *testing.T) {
 
 	client.cfg.Verifier.DigitalCredentials.Enable = false
 
-	_, err := client.CreateRequestObject(ctx, "session-plain", createTestDCQLForVP(t), "nonce-plain", nil)
+	_, err := client.CreateRequestObject(ctx, "session-plain", createTestDCQLForVP(t), "nonce-plain", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 
 	cached, err := client.GetRequestObject(ctx, "session-plain")
@@ -422,12 +422,12 @@ func TestCreateRequestObject_ReusesTheSessionKey(t *testing.T) {
 		return cached.ClientMetadata.JWKS.Keys[0]
 	}
 
-	_, err := client.CreateRequestObject(ctx, "same-session", createTestDCQLForVP(t), "nonce-1", nil)
+	_, err := client.CreateRequestObject(ctx, "same-session", createTestDCQLForVP(t), "nonce-1", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 	before := firstKey(t, "same-session")
 
 	// Second fetch of the same session, as a wallet retry or reload would do.
-	_, err = client.CreateRequestObject(ctx, "same-session", createTestDCQLForVP(t), "nonce-2", nil)
+	_, err = client.CreateRequestObject(ctx, "same-session", createTestDCQLForVP(t), "nonce-2", testRequestObjectClientID, nil)
 	require.NoError(t, err)
 	after := firstKey(t, "same-session")
 
@@ -450,3 +450,9 @@ func TestCreateRequestObject_ReusesTheSessionKey(t *testing.T) {
 	assert.Equal(t, afterThumb, privThumb,
 		"the cached private key must be the pair of the advertised public key")
 }
+
+// testRequestObjectClientID is what CreateTestClientWithMock's verifier
+// advertises: PublicURL is https://verifier.example.com and the default
+// scheme is x509_san_dns. Spelled out rather than recomputed, so a test
+// that changes the scheme has to say so.
+const testRequestObjectClientID = "x509_san_dns:verifier.example.com"
