@@ -130,10 +130,10 @@ func VerifyKeyBinding(vpToken string, issuerClaims map[string]any, expected KeyB
 	if nonce, _ := claims["nonce"].(string); nonce != expected.Nonce {
 		return errors.New("key binding: the proof answers a different request")
 	}
-	// AudienceMatches, not a string compare: RFC 7519 section 4.1.3 allows
-	// aud to be an array, and reading it as a string alone refuses a legal
-	// proof (#122).
-	if !AudienceMatches(claims, expected.Audience) {
+	// RFC 9901 section 4.3 requires a single string here, so an array -
+	// legal on a general JWT under RFC 7519 section 4.1.3, not on this one
+	// - is a non-conforming proof and refused with the rest (#122).
+	if !KeyBindingAudienceMatches(claims, expected.Audience) {
 		return errors.New("key binding: the proof is addressed elsewhere")
 	}
 

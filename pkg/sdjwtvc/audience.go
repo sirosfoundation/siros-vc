@@ -1,120 +1,102 @@
 package sdjwtvc
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
-// audienceClaim is what the "aud" member of a JWT holds, read once so
+// keyBindingAudience is the "aud" claim of a Key Binding JWT, read once so
 // every caller agrees on it.
-type audienceClaim struct {
+//
+// RFC 9901 section 4.3 is narrower than RFC 7519 here, deliberately:
+//
+//	aud: REQUIRED. The value MUST be a single string that identifies
+//	the intended receiver of the Key Binding JWT.
+//
+// RFC 7519 section 4.1.3 lets a general JWT name an array of audiences,
+// and a receiver identifies itself with any member. A Key Binding JWT is
+// not a general JWT: it proves possession to ONE receiver for ONE
+// presentation, so there is one name and the Holder chose it.
+//
+// Which is why these helpers say keyBinding. Used on an access token they
+// would refuse a perfectly legal multi-audience value; used here, the
+// array form is a non-conforming proof and refusing it is the point.
+type keyBindingAudience struct {
 	// present is false only when there is no aud member at all.
 	present bool
-	// wellFormed is false when aud is there but is not a string or an
-	// array of strings, which RFC 7519 section 4.1.3 are the only two
-	// things it may be.
-	wellFormed bool
-	// names is what it names, empty unless wellFormed.
-	names []string
+	// conforming is false when aud is there but is not a single string:
+	// an array, a number, null, an object.
+	conforming bool
+	// name is the receiver it identifies, meaningful only if conforming.
+	name string
 }
 
-// readAudience reads the "aud" member in both the forms RFC 7519 section
-// 4.1.3 allows: a single StringOrURI, or an array of them.
-//
-// A malformed claim is reported as malformed rather than salvaged. An
-// array holding a non-string - [“verifier”, 42] - is not an aud claim,
-// and keeping the entries that happen to be strings would accept a token
-// whose audience this package cannot actually read. Nothing legitimate
-// produces one, so the only party it helps is the one probing for a
-// verifier that will meet it half way.
-func readAudience(claims map[string]any) audienceClaim {
+func readKeyBindingAudience(claims map[string]any) keyBindingAudience {
 	raw, present := claims["aud"]
 	if !present {
-		return audienceClaim{}
+		return keyBindingAudience{}
 	}
 
-	switch v := raw.(type) {
-	case string:
-		return audienceClaim{present: true, wellFormed: true, names: []string{v}}
-	case []string:
-		return audienceClaim{present: true, wellFormed: true, names: v}
-	case []any:
-		names := make([]string, 0, len(v))
-		for _, entry := range v {
-			name, ok := entry.(string)
-			if !ok {
-				return audienceClaim{present: true}
-			}
-			names = append(names, name)
-		}
-		return audienceClaim{present: true, wellFormed: true, names: names}
-	default:
-		return audienceClaim{present: true}
+	name, ok := raw.(string)
+	if !ok {
+		return keyBindingAudience{present: true}
 	}
+	return keyBindingAudience{present: true, conforming: true, name: name}
 }
 
-// AudienceValues returns the names the JWT "aud" claim carries, and
-// whether the claim was present at all.
-//
-// RFC 7519 section 4.1.3 defines aud as either a single StringOrURI or an
-// array of them. Reading it as a string alone refuses the array form,
-// which is a legal key binding JWT, and refuses it with an error saying
-// the audience is missing - sending the deployer to look at a value that
-// was there and correct.
-//
-// A present but malformed claim returns no names, so a caller comparing
-// against them refuses rather than matches.
-func AudienceValues(claims map[string]any) ([]string, bool) {
-	aud := readAudience(claims)
-	return aud.names, aud.present
-}
-
-// AudienceMatches reports whether the "aud" claim names expected.
-//
-// Membership, not equality, because that is what RFC 7519 section 4.1.3
-// asks: the receiving party has to identify itself with a value in the
-// claim. A token addressed to several parties is still addressed to each
-// of them.
+// KeyBindingAudienceMatches reports whether a Key Binding JWT's "aud"
+// claim names expected, in the shape RFC 9901 section 4.3 requires: a
+// single string, equal to the receiver.
 //
 // An empty expected audience never matches. Callers that mean "do not
 // check" must not call this at all - answering true would turn a skipped
 // check into a passed one.
-func AudienceMatches(claims map[string]any, expected string) bool {
+func KeyBindingAudienceMatches(claims map[string]any, expected string) bool {
 	if expected == "" {
 		return false
 	}
 
-	aud := readAudience(claims)
-	if !aud.wellFormed {
-		return false
-	}
-
-	for _, name := range aud.names {
-		if name == expected {
-			return true
-		}
-	}
-	return false
+	aud := readKeyBindingAudience(claims)
+	return aud.conforming && aud.name == expected
 }
 
-// DescribeAudience says what the "aud" claim holds, for a refusal.
+// DescribeKeyBindingAudience says what the "aud" claim holds, for a
+// refusal.
 //
-// Four cases, kept apart because they send the reader somewhere
-// different: no claim at all, a claim that is not a string or array of
-// strings, a well-formed claim naming nobody, and one naming other
-// parties. The string compare these helpers replaced collapsed all of
-// them into "got " followed by nothing, which reads as a bug in the
-// verifier rather than a fact about the token.
-func DescribeAudience(claims map[string]any) string {
-	aud := readAudience(claims)
+// Three cases, kept apart because they send the reader somewhere
+// different: no claim at all, a claim of the wrong JSON type, and a claim
+// naming another receiver. A plain string compare collapsed all three
+// into "got " followed by nothing, which reads as a bug in the verifier
+// rather than a fact about the proof - and in one caller the wrong-type
+// case was reported as the claim being absent, sending the deployer to
+// look for a value that was right there.
+func DescribeKeyBindingAudience(claims map[string]any) string {
+	aud := readKeyBindingAudience(claims)
 	switch {
 	case !aud.present:
 		return "but there is no aud claim"
-	case !aud.wellFormed:
-		return fmt.Sprintf("but the aud claim is %T, not a string or array of strings", claims["aud"])
-	case len(aud.names) == 0:
-		return "but the aud claim names nobody"
+	case !aud.conforming:
+		return fmt.Sprintf(
+			"but its aud claim is %s; RFC 9901 section 4.3 requires a single string",
+			jsonKindOf(claims["aud"]))
 	default:
-		return "got " + strings.Join(aud.names, ", ")
+		return "got " + aud.name
+	}
+}
+
+// jsonKindOf names a decoded JSON value the way the document spelled it,
+// not the way Go holds it: a deployer comparing against their own token
+// reads "an array", not "[]interface {}".
+func jsonKindOf(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "a boolean"
+	case float64, int, int64:
+		return "a number"
+	case []any, []string:
+		return "an array"
+	case map[string]any:
+		return "an object"
+	default:
+		return fmt.Sprintf("%T", v)
 	}
 }

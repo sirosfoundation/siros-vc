@@ -701,12 +701,10 @@ func keyBindingJWTWithAudience(t *testing.T, sdJWT, nonce string, aud any, holde
 	return kbJWT
 }
 
-// TestParseAndVerifyAcceptsAnAudienceArray is #122 at this call site.
-//
-// The string compare this replaced turned an array into "" and then
-// reported "audience mismatch: expected X, got " - naming neither the
-// problem nor the audience that was actually there.
-func TestParseAndVerifyAcceptsAnAudienceArray(t *testing.T) {
+// TestParseAndVerifyRefusesANonConformingAudience is #122 here: the array
+// stays refused, per RFC 9901 section 4.3, but the refusal now says what
+// the claim is instead of reporting a mismatch against an empty string.
+func TestParseAndVerifyRefusesANonConformingAudience(t *testing.T) {
 	issuerPrivateKey, holderPrivateKey, holderJWK := newIssuerAndHolder(t)
 
 	vctm := &VCTM{
@@ -739,34 +737,33 @@ func TestParseAndVerifyAcceptsAnAudienceArray(t *testing.T) {
 		return err
 	}
 
-	t.Run("array naming us alone", func(t *testing.T) {
-		require.NoError(t, verify(t, []any{audience}))
+	t.Run("a single string, as the RFC asks", func(t *testing.T) {
+		require.NoError(t, verify(t, audience))
 	})
 
-	t.Run("array naming us among others", func(t *testing.T) {
-		require.NoError(t, verify(t, []any{"https://other.example.com", audience}))
+	t.Run("an array naming us", func(t *testing.T) {
+		err := verify(t, []any{audience})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "is an array",
+			"the refusal names what the claim is, not an empty mismatch")
+		assert.Contains(t, err.Error(), "RFC 9901 section 4.3")
 	})
 
-	t.Run("array not naming us", func(t *testing.T) {
-		err := verify(t, []any{"https://other.example.com"})
+	t.Run("an array naming someone else", func(t *testing.T) {
+		require.Error(t, verify(t, []any{"https://other.example.com"}))
+	})
+
+	t.Run("a string naming someone else", func(t *testing.T) {
+		err := verify(t, "https://other.example.com")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "https://other.example.com",
-			"the refusal names the audience actually present, not an empty string")
+			"a conforming claim naming another receiver is reported as that")
 	})
 
-	t.Run("empty array", func(t *testing.T) {
-		require.Error(t, verify(t, []any{}))
-	})
-
-	t.Run("no aud at all", func(t *testing.T) {
-		kbJWT := keyBindingJWTWithAudience(t, sdJWT, nonce, nil, holderPrivateKey)
-		_, err := client.ParseAndVerify(sdJWT+kbJWT, &issuerPrivateKey.PublicKey, &VerificationOptions{
-			ExpectedNonce:    nonce,
-			ExpectedAudience: audience,
-		})
+	t.Run("null", func(t *testing.T) {
+		err := verify(t, nil)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not a string or array of strings",
-			"a null aud is present but is not an audience, which is not the same as absent")
+		assert.Contains(t, err.Error(), "is null")
 	})
 
 	t.Run("aud claim removed entirely", func(t *testing.T) {

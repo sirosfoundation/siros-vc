@@ -19,108 +19,102 @@ func claimsFromJSON(t *testing.T, payload string) map[string]any {
 	return claims
 }
 
-// TestAudienceMatchesTheArrayFormRFC7519Allows is the defect in #122.
+// TestKeyBindingAudienceMustBeASingleString pins RFC 9901 section 4.3:
 //
-// RFC 7519 section 4.1.3: "In the general case, the aud value is an array
-// of case-sensitive strings... In the special case when the JWT has one
-// audience, the aud value MAY be a single case-sensitive string."
-func TestAudienceMatchesTheArrayFormRFC7519Allows(t *testing.T) {
+//	aud: REQUIRED. The value MUST be a single string that identifies
+//	the intended receiver of the Key Binding JWT.
+//
+// RFC 7519 section 4.1.3 lets a general JWT's aud be an array, and a
+// receiver identify itself with any member. That is NOT the rule here,
+// and the difference is the whole reason these helpers are named for key
+// binding: a Key Binding JWT proves possession to one receiver for one
+// presentation.
+func TestKeyBindingAudienceMustBeASingleString(t *testing.T) {
 	const us = "x509_hash:abc123"
 
+	t.Run("the single string the RFC asks for", func(t *testing.T) {
+		assert.True(t, KeyBindingAudienceMatches(claimsFromJSON(t, `{"aud": "x509_hash:abc123"}`), us))
+	})
+
+	// Every array form, including the ones that name us. Legal on an
+	// access token; not on this.
 	for name, payload := range map[string]string{
-		"single string":       `{"aud": "x509_hash:abc123"}`,
-		"array of one":        `{"aud": ["x509_hash:abc123"]}`,
-		"array, we are first": `{"aud": ["x509_hash:abc123", "someone.else"]}`,
-		"array, we are last":  `{"aud": ["someone.else", "x509_hash:abc123"]}`,
+		"an array of one, naming us":   `{"aud": ["x509_hash:abc123"]}`,
+		"an array naming us first":     `{"aud": ["x509_hash:abc123", "someone.else"]}`,
+		"an array naming us last":      `{"aud": ["someone.else", "x509_hash:abc123"]}`,
+		"an empty array":               `{"aud": []}`,
+		"an array of one, naming them": `{"aud": ["someone.else"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.True(t, AudienceMatches(claimsFromJSON(t, payload), us))
+			assert.False(t, KeyBindingAudienceMatches(claimsFromJSON(t, payload), us),
+				"RFC 9901 section 4.3 requires a single string, so an array is a non-conforming proof")
 		})
 	}
 }
 
-// TestAudienceDoesNotMatchSomeoneElse: the fix widens which shapes are
-// read, not which values are accepted.
-func TestAudienceDoesNotMatchSomeoneElse(t *testing.T) {
+// TestKeyBindingAudienceDoesNotMatchSomeoneElse: the ordinary refusals,
+// which the type rule above must not quietly swallow.
+func TestKeyBindingAudienceDoesNotMatchSomeoneElse(t *testing.T) {
 	const us = "x509_hash:abc123"
 
 	for name, payload := range map[string]string{
 		"a different string":     `{"aud": "someone.else"}`,
-		"an array without us":    `{"aud": ["someone.else", "third.party"]}`,
-		"an empty array":         `{"aud": []}`,
 		"a prefix of our name":   `{"aud": "x509_hash:abc12"}`,
 		"our name with a suffix": `{"aud": "x509_hash:abc1234"}`,
 		"different case":         `{"aud": "X509_HASH:ABC123"}`,
 		"a number":               `{"aud": 42}`,
 		"an object":              `{"aud": {"id": "x509_hash:abc123"}}`,
-		"a nested array":         `{"aud": [["x509_hash:abc123"]]}`,
-		// Malformed: an array holding a non-string is not an aud claim.
-		// Keeping the entries that happen to be strings would accept a
-		// token whose audience this package cannot actually read.
-		"us beside a number":  `{"aud": ["x509_hash:abc123", 42]}`,
-		"us after a null":     `{"aud": [null, "x509_hash:abc123"]}`,
-		"us beside an object": `{"aud": ["x509_hash:abc123", {"id": "x"}]}`,
-		"null":                `{"aud": null}`,
-		"absent":              `{"nonce": "n"}`,
+		"null":                   `{"aud": null}`,
+		"absent":                 `{"nonce": "n"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.False(t, AudienceMatches(claimsFromJSON(t, payload), us))
+			assert.False(t, KeyBindingAudienceMatches(claimsFromJSON(t, payload), us))
 		})
 	}
 }
 
-// TestAudienceNeverMatchesAnEmptyExpectation. A caller that means "do not
-// check" must not call this; answering true would turn a skipped check
-// into a passed one, which is how an unchecked audience looks like a
-// verified one.
-func TestAudienceNeverMatchesAnEmptyExpectation(t *testing.T) {
-	assert.False(t, AudienceMatches(claimsFromJSON(t, `{"aud": ""}`), ""))
-	assert.False(t, AudienceMatches(claimsFromJSON(t, `{"aud": "anyone"}`), ""))
-	assert.False(t, AudienceMatches(claimsFromJSON(t, `{}`), ""))
+// TestKeyBindingAudienceNeverMatchesAnEmptyExpectation. A caller that
+// means "do not check" must not call this; answering true would turn a
+// skipped check into a passed one, which is how an unchecked audience
+// comes to look like a verified one.
+func TestKeyBindingAudienceNeverMatchesAnEmptyExpectation(t *testing.T) {
+	assert.False(t, KeyBindingAudienceMatches(claimsFromJSON(t, `{"aud": ""}`), ""))
+	assert.False(t, KeyBindingAudienceMatches(claimsFromJSON(t, `{"aud": "anyone"}`), ""))
+	assert.False(t, KeyBindingAudienceMatches(claimsFromJSON(t, `{}`), ""))
 }
 
-// TestAudienceValuesSeparatesAbsentFromUnreadable keeps the two apart, so
-// a refusal can say "named nobody" rather than "named someone else".
-func TestAudienceValuesSeparatesAbsentFromUnreadable(t *testing.T) {
-	names, present := AudienceValues(claimsFromJSON(t, `{"nonce": "n"}`))
-	assert.False(t, present, "absent")
-	assert.Empty(t, names)
-
-	names, present = AudienceValues(claimsFromJSON(t, `{"aud": 42}`))
-	assert.True(t, present, "present but not a name")
-	assert.Empty(t, names)
-
-	names, present = AudienceValues(claimsFromJSON(t, `{"aud": ["a", 42, "b"]}`))
-	assert.True(t, present, "a malformed array is still present")
-	assert.Empty(t, names,
-		"an array holding a non-string is not an aud claim, so none of it is read")
-}
-
-// TestAudienceValuesReadsAGoStringSlice covers the form a caller building
-// claims in Go produces, which encoding/json never does.
-func TestAudienceValuesReadsAGoStringSlice(t *testing.T) {
-	names, present := AudienceValues(map[string]any{"aud": []string{"a", "b"}})
-	assert.True(t, present)
-	assert.Equal(t, []string{"a", "b"}, names)
-	assert.True(t, AudienceMatches(map[string]any{"aud": []string{"a", "b"}}, "b"))
-}
-
-// TestDescribeAudienceNamesTheProblem. Each case sends the reader
-// somewhere different, so the refusal has to tell them apart - the string
-// compare these helpers replaced reported all of them as a mismatch
-// against an empty value.
-func TestDescribeAudienceNamesTheProblem(t *testing.T) {
+// TestDescribeKeyBindingAudienceNamesTheProblem is the half of #122 that
+// survived reading the spec.
+//
+// Refusing an array was always right; saying "audience not found in key
+// binding" about a claim that is present, or reporting a mismatch against
+// an empty string, was not. Each case now sends the reader somewhere
+// different, and the type case cites the rule it broke.
+func TestDescribeKeyBindingAudienceNamesTheProblem(t *testing.T) {
 	for payload, want := range map[string]string{
 		`{"nonce": "n"}`:          "no aud claim",
-		`{"aud": 42}`:             "not a string or array of strings",
-		`{"aud": null}`:           "not a string or array of strings",
-		`{"aud": ["ok", 42]}`:     "not a string or array of strings",
-		`{"aud": []}`:             "names nobody",
-		`{"aud": ["a", "b"]}`:     "got a, b",
+		`{"aud": ["a"]}`:          "is an array",
+		`{"aud": 42}`:             "is a number",
+		`{"aud": null}`:           "is null",
+		`{"aud": {"id": "a"}}`:    "is an object",
+		`{"aud": true}`:           "is a boolean",
 		`{"aud": "someone.else"}`: "got someone.else",
 	} {
 		t.Run(payload, func(t *testing.T) {
-			assert.Contains(t, DescribeAudience(claimsFromJSON(t, payload)), want)
+			assert.Contains(t, DescribeKeyBindingAudience(claimsFromJSON(t, payload)), want)
 		})
 	}
+
+	// The wrong-type cases cite the rule, so a deployer reading the log
+	// can check their own token against it rather than guess.
+	assert.Contains(t, DescribeKeyBindingAudience(claimsFromJSON(t, `{"aud": ["a"]}`)),
+		"RFC 9901 section 4.3 requires a single string")
+}
+
+// TestKeyBindingAudienceReadsAGoStringValue covers claims built in Go
+// rather than decoded from JSON, which is how some callers assemble them.
+func TestKeyBindingAudienceReadsAGoStringValue(t *testing.T) {
+	assert.True(t, KeyBindingAudienceMatches(map[string]any{"aud": "a"}, "a"))
+	assert.False(t, KeyBindingAudienceMatches(map[string]any{"aud": []string{"a", "b"}}, "a"),
+		"a Go string slice is still an array, and still not what the RFC asks for")
 }

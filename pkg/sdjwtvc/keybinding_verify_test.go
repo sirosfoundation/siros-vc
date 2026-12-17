@@ -419,13 +419,17 @@ func TestVerifyKeyBindingFreshnessWindowIsConfigurable(t *testing.T) {
 	}))
 }
 
-// TestVerifyKeyBindingAcceptsAnAudienceArray is #122 at this call site.
+// TestVerifyKeyBindingRefusesAnAudienceArray is #122 at this call site,
+// in the direction the spec actually points.
 //
-// RFC 7519 section 4.1.3 lets aud be an array. The string compare this
-// replaced read an array as "", compared that against the expected
-// audience, and refused the proof as "addressed elsewhere" - which is a
-// confusing thing to tell a holder who addressed it to exactly us.
-func TestVerifyKeyBindingAcceptsAnAudienceArray(t *testing.T) {
+// RFC 9901 section 4.3 requires the KB-JWT aud to be "a single string".
+// RFC 7519 section 4.1.3 allows an array on a general JWT, and a first
+// reading of this took that to mean a legal proof was being refused. It
+// is not: a Key Binding JWT names one receiver.
+//
+// So the array stays refused. What changes is that a wrong-typed claim is
+// no longer reported as a missing one.
+func TestVerifyKeyBindingRefusesAnAudienceArray(t *testing.T) {
 	holder, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
@@ -433,34 +437,27 @@ func TestVerifyKeyBindingAcceptsAnAudienceArray(t *testing.T) {
 	issuerClaims := issuerClaimsBinding(t, holder)
 	expected := KeyBindingExpectations{Nonce: kbTestNonce, Audience: kbTestAudience}
 
-	t.Run("array naming us alone", func(t *testing.T) {
-		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
-			c["aud"] = []any{kbTestAudience}
-		})
+	// The conforming shape still verifies - the fixture's default.
+	t.Run("a single string", func(t *testing.T) {
+		vpToken := presentation(t, disclosures, holder, nil)
 		require.NoError(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
 	})
 
-	t.Run("array naming us among others", func(t *testing.T) {
-		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
-			c["aud"] = []any{"someone.else", kbTestAudience}
+	for name, aud := range map[string]any{
+		"an array naming us":          []any{kbTestAudience},
+		"an array naming us and more": []any{"someone.else", kbTestAudience},
+		"an array naming others":      []any{"someone.else"},
+		"an empty array":              []any{},
+		"a number":                    42,
+		"null":                        nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
+				c["aud"] = aud
+			})
+			require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
 		})
-		require.NoError(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
-	})
-
-	// The widening is in which shapes are read, not which values pass.
-	t.Run("array not naming us", func(t *testing.T) {
-		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
-			c["aud"] = []any{"someone.else", "third.party"}
-		})
-		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
-	})
-
-	t.Run("empty array", func(t *testing.T) {
-		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
-			c["aud"] = []any{}
-		})
-		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
-	})
+	}
 
 	t.Run("no aud at all", func(t *testing.T) {
 		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {

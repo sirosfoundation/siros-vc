@@ -677,12 +677,13 @@ func (c *Client) verifyKeyBindingJWT(
 
 	// Verify audience (only if expected audience is provided)
 	//
-	// AudienceMatches reads both forms RFC 7519 section 4.1.3 allows. The
-	// string compare this replaced turned an array into "" and then
-	// reported a mismatch against an empty value, which named neither the
-	// problem nor the audience actually present (#122).
-	if opts.ExpectedAudience != "" && !AudienceMatches(kbClaims, opts.ExpectedAudience) {
-		return nil, fmt.Errorf("audience mismatch: expected %s, %s", opts.ExpectedAudience, DescribeAudience(kbClaims))
+	// Same rule as everywhere else - RFC 9901 section 4.3, one string -
+	// but said properly on refusal. The string compare this replaced
+	// turned a non-string into "" and reported a mismatch against an
+	// empty value, naming neither the problem nor what was there (#122).
+	if opts.ExpectedAudience != "" && !KeyBindingAudienceMatches(kbClaims, opts.ExpectedAudience) {
+		return nil, fmt.Errorf("audience mismatch: expected %s, %s",
+			opts.ExpectedAudience, DescribeKeyBindingAudience(kbClaims))
 	}
 
 	// Verify sd_hash

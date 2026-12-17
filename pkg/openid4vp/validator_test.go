@@ -470,7 +470,8 @@ func TestVPTokenValidator_ValidateAudience_MissingInKeyBinding(t *testing.T) {
 
 	err := validator.Validate(vpToken)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "audience not found")
+	assert.Contains(t, err.Error(), "there is no aud claim",
+		"absent stays distinguishable from present-but-not-a-string")
 }
 
 func TestVPTokenValidator_EmptyDCQLQuery(t *testing.T) {
@@ -658,13 +659,13 @@ func TestVPTokenValidator_TransactionData_MultipleEntries(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestVPTokenValidator_AudienceArray is #122 at this call site.
+// TestVPTokenValidator_NonConformingAudience is #122 at this call site.
 //
-// RFC 7519 section 4.1.3 lets aud be an array. Reading it as a string
-// alone refused a legal KB-JWT, and refused it with "audience not found
-// in key binding" - which sends the deployer looking for a claim that was
-// present and named us correctly.
-func TestVPTokenValidator_AudienceArray(t *testing.T) {
+// RFC 9901 section 4.3 requires a single string, so the array stays
+// refused. What was actually wrong here was the message: a present,
+// wrong-typed aud was reported as "audience not found in key binding",
+// which sends the deployer looking for a claim that is right there.
+func TestVPTokenValidator_NonConformingAudience(t *testing.T) {
 	const nonce = "test-nonce-123"
 	const clientID = "https://verifier.example.com"
 
@@ -688,40 +689,27 @@ func TestVPTokenValidator_AudienceArray(t *testing.T) {
 		}
 	}
 
-	t.Run("array naming us alone", func(t *testing.T) {
-		require.NoError(t, validator().Validate(presentWithAud(t, []any{clientID})))
+	t.Run("a single string, as the RFC asks", func(t *testing.T) {
+		require.NoError(t, validator().Validate(presentWithAud(t, clientID)))
 	})
 
-	t.Run("array naming us among others", func(t *testing.T) {
-		require.NoError(t, validator().Validate(presentWithAud(t, []any{"https://other.example.com", clientID})))
-	})
-
-	// Widened in shape, not in which values pass.
-	t.Run("array not naming us", func(t *testing.T) {
-		err := validator().Validate(presentWithAud(t, []any{"https://other.example.com"}))
+	t.Run("an array naming us", func(t *testing.T) {
+		err := validator().Validate(presentWithAud(t, []any{clientID}))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "audience mismatch")
-		assert.Contains(t, err.Error(), "https://other.example.com",
-			"the refusal names the audience actually present, not an empty string")
+		assert.Contains(t, err.Error(), "is an array")
+		assert.Contains(t, err.Error(), "RFC 9901 section 4.3")
+		assert.NotContains(t, err.Error(), "audience not found",
+			"the claim is present; reporting it missing sent deployers to the wrong place")
 	})
 
-	t.Run("empty array", func(t *testing.T) {
-		err := validator().Validate(presentWithAud(t, []any{}))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "names nobody",
-			"an empty array is well formed and names nobody, which is not the same as absent")
+	t.Run("an array naming someone else", func(t *testing.T) {
+		require.Error(t, validator().Validate(presentWithAud(t, []any{"https://other.example.com"})))
 	})
 
-	// Absent stays distinguishable from present-but-someone-else.
-	t.Run("no aud at all", func(t *testing.T) {
-		holder := testHolderKey(t)
-		credential := testCredentialNaming(t, holder, nil)
-		vpToken := testPresentation(t, credential, holder, map[string]any{
-			"nonce": nonce,
-			"iat":   time.Now().Unix(),
-		})
-		err := validator().Validate(vpToken)
+	t.Run("a string naming someone else", func(t *testing.T) {
+		err := validator().Validate(presentWithAud(t, "https://other.example.com"))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "audience not found")
+		assert.Contains(t, err.Error(), "https://other.example.com")
 	})
+
 }
