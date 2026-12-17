@@ -443,19 +443,29 @@ func TestVerifyKeyBindingRefusesAnAudienceArray(t *testing.T) {
 		require.NoError(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
 	})
 
-	for name, aud := range map[string]any{
-		"an array naming us":          []any{kbTestAudience},
-		"an array naming us and more": []any{"someone.else", kbTestAudience},
-		"an array naming others":      []any{"someone.else"},
-		"an empty array":              []any{},
-		"a number":                    42,
-		"null":                        nil,
+	// Refused, and each refusal says which of them it was - the whole
+	// point of #122. "Addressed elsewhere" about a proof with no aud, or
+	// with an array, sends the reader to compare audiences that are not
+	// the problem.
+	for name, tc := range map[string]struct {
+		aud  any
+		says string
+	}{
+		"an array naming us":          {[]any{kbTestAudience}, "is an array"},
+		"an array naming us and more": {[]any{"someone.else", kbTestAudience}, "is an array"},
+		"an array naming others":      {[]any{"someone.else"}, "is an array"},
+		"an empty array":              {[]any{}, "is an array"},
+		"a number":                    {42, "is a number"},
+		"null":                        {nil, "is null"},
+		"another receiver":            {"someone.else", "got someone.else"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
-				c["aud"] = aud
+				c["aud"] = tc.aud
 			})
-			require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+			err := VerifyKeyBinding(vpToken, issuerClaims, expected)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.says)
 		})
 	}
 
@@ -463,6 +473,8 @@ func TestVerifyKeyBindingRefusesAnAudienceArray(t *testing.T) {
 		vpToken := presentation(t, disclosures, holder, func(c jwt.MapClaims) {
 			delete(c, "aud")
 		})
-		require.Error(t, VerifyKeyBinding(vpToken, issuerClaims, expected))
+		err := VerifyKeyBinding(vpToken, issuerClaims, expected)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "there is no aud claim")
 	})
 }
