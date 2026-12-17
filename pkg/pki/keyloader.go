@@ -44,6 +44,19 @@ type KeyConfig struct {
 	// HSM-based configuration
 	PKCS11 *PKCS11Config `yaml:"pkcs11" validate:"required_without=PrivateKeyPath"` // PKCS#11 HSM config (optional)
 
+	// Algorithm names the JWS algorithm this key signs with, whichever
+	// source it comes from. Optional; empty means the key's natural
+	// choice (see naturalSigningMethod).
+	//
+	// It exists because the modulus stopped choosing the hash. A 3072-bit
+	// file key used to sign RS384 by inference, and when that inference
+	// went this was the only way left to ask for it - PKCS11.Algorithm
+	// reaches HSM keys only, so file-backed deployments had no way back.
+	//
+	// PKCS11.Algorithm wins over this one when both are set: the more
+	// specific setting names the key it is written beside.
+	Algorithm string `yaml:"algorithm,omitempty" validate:"omitempty,oneof=RS256 RS384 RS512 ES256 ES384 ES512" doc_example:"\"RS256\""`
+
 	// Source selection (determines which config to use)
 	// If empty, tries in order: File (if FilePath set), then HSM (if HSM set)
 	Source KeySource `yaml:"source"`
@@ -220,13 +233,20 @@ func (kl *KeyLoader) LoadKeyMaterial(config *KeyConfig) (*KeyMaterial, error) {
 			if !enableFile || config.PrivateKeyPath == "" {
 				continue
 			}
-			km, err = kl.loadKeyMaterialFromFile(config.PrivateKeyPath, config.ChainPath)
+			km, err = kl.loadKeyMaterialFromFile(config.PrivateKeyPath, config.ChainPath, config.Algorithm)
 
 		case KeySourceHSM:
 			if !enableHSM || config.PKCS11 == nil {
 				continue
 			}
-			km, err = kl.loadKeyMaterialFromHSMWithConfig(config.PKCS11)
+			// The HSM setting is the more specific one and wins, but a
+			// deployment that set only the source-independent one means
+			// it for this key too.
+			hsmConfig := *config.PKCS11
+			if hsmConfig.Algorithm == "" {
+				hsmConfig.Algorithm = config.Algorithm
+			}
+			km, err = kl.loadKeyMaterialFromHSMWithConfig(&hsmConfig)
 
 		default:
 			return nil, fmt.Errorf("unknown key source: %d", source)
@@ -245,14 +265,16 @@ func (kl *KeyLoader) LoadKeyMaterial(config *KeyConfig) (*KeyMaterial, error) {
 }
 
 // loadKeyMaterialFromFile loads key material from filesystem (internal implementation).
-func (kl *KeyLoader) loadKeyMaterialFromFile(keyPath string, chainPath string) (*KeyMaterial, error) {
+func (kl *KeyLoader) loadKeyMaterialFromFile(keyPath string, chainPath string, algorithm string) (*KeyMaterial, error) {
 	key, err := kl.LoadPrivateKey(keyPath)
 	if err != nil {
 		return nil, err
 	}
 
-	// Determine signing method from key type
-	signingMethod, err := getSigningMethod(key)
+	// The key's natural choice, or the configured one. A file key gets the
+	// same say an HSM key has: the modulus no longer names a hash, so
+	// without this a 3072-bit key could only ever sign RS256.
+	signingMethod, err := signingMethodForPrivateKey(key, algorithm)
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +344,26 @@ func getSigningMethod(key crypto.PrivateKey) (jwt.SigningMethod, error) {
 	default:
 		return nil, fmt.Errorf("unsupported key type: %T", key)
 	}
+}
+
+// signingMethodForPrivateKey is getSigningMethod with a configured
+// algorithm allowed to override it.
+//
+// SigningMethodForKey does the checking, and it takes a public key, so
+// this is only the unwrapping. An algorithm the key cannot produce is an
+// error rather than a silent fallback: a deployment that asked for RS512
+// and got RS256 would sign everything with the wrong hash and never hear
+// about it.
+func signingMethodForPrivateKey(key crypto.PrivateKey, algorithm string) (jwt.SigningMethod, error) {
+	if algorithm == "" {
+		return getSigningMethod(key)
+	}
+
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf("pki: cannot apply algorithm %q: key of type %T cannot sign", algorithm, key)
+	}
+	return SigningMethodForKey(signer.Public(), algorithm)
 }
 
 // getCurveBits normalizes curve identification by bit size

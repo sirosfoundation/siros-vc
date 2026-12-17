@@ -3,6 +3,8 @@
 package pki_test
 
 import (
+	"crypto"
+	"crypto/rsa"
 	"testing"
 
 	"github.com/sirosfoundation/siros-vc/pkg/pki"
@@ -41,7 +43,61 @@ func TestPKCS11SignerHonoursAConfiguredAlgorithm(t *testing.T) {
 
 			assert.Equal(t, alg, signer.Algorithm(),
 				"the signer reports the configured algorithm, not one derived from the key")
+
+			// And signs with it. Checking the reported name alone would
+			// pass a signer that announced RS512 and hashed with SHA-256,
+			// which is the failure worth catching: every verifier would
+			// reject those signatures, and nothing here would say why.
+			//
+			// Verified against the hash the NAME promises, taken from the
+			// name rather than from the signer, so the two have to agree.
+			payload := []byte("the bytes a relying party will verify")
+			signature, err := signer.Sign(t.Context(), payload)
+			require.NoError(t, err)
+
+			pub, ok := signer.PublicKey().(*rsa.PublicKey)
+			require.True(t, ok, "SoftHSM gave us an RSA key")
+
+			hash := hashForJWSName(t, alg)
+			digest := hash.New()
+			digest.Write(payload)
+			require.NoError(t,
+				rsa.VerifyPKCS1v15(pub, hash, digest.Sum(nil), signature),
+				"%s must be signed with the hash its name names", alg)
+
+			// The other two hashes must NOT verify it, so a signer that
+			// hashed with the wrong one cannot pass by coincidence.
+			for _, other := range []string{"RS256", "RS384", "RS512"} {
+				if other == alg {
+					continue
+				}
+				otherHash := hashForJWSName(t, other)
+				otherDigest := otherHash.New()
+				otherDigest.Write(payload)
+				assert.Error(t,
+					rsa.VerifyPKCS1v15(pub, otherHash, otherDigest.Sum(nil), signature),
+					"a %s signature must not verify as %s", alg, other)
+			}
 		})
+	}
+}
+
+// hashForJWSName maps the algorithm name to the hash RFC 7518 section 3.3
+// pairs it with. Deliberately a second, independent statement of that
+// pairing: asking the signer which hash it used would let a wrong answer
+// agree with itself.
+func hashForJWSName(t *testing.T, alg string) crypto.Hash {
+	t.Helper()
+	switch alg {
+	case "RS256":
+		return crypto.SHA256
+	case "RS384":
+		return crypto.SHA384
+	case "RS512":
+		return crypto.SHA512
+	default:
+		t.Fatalf("no hash known for %q", alg)
+		return 0
 	}
 }
 

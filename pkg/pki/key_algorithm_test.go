@@ -7,6 +7,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -223,4 +227,58 @@ func TestConfiguredECAlgorithmMayConfirmTheCurve(t *testing.T) {
 			assert.Equal(t, tc.alg, method.Alg())
 		})
 	}
+}
+
+// TestFileKeyHonoursAConfiguredAlgorithm is the half of algorithm agility
+// a file-backed deployment needs.
+//
+// When the modulus stopped choosing the hash, a 3072-bit file key stopped
+// signing RS384 - correctly, since the size never meant that. But
+// PKCS11Config.Algorithm reaches HSM keys only, so those deployments had
+// no way to ask for it back and would silently drop to RS256.
+// KeyConfig.Algorithm is the source-independent setting.
+func TestFileKeyHonoursAConfiguredAlgorithm(t *testing.T) {
+	// 3072 bits: the size that used to imply RS384 by itself. Nothing
+	// about the key decides it now, so each case must come from config.
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "signing.pem")
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(keyPath,
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600))
+
+	loader := NewKeyLoader()
+
+	t.Run("unset means the key's natural choice", func(t *testing.T) {
+		km, err := loader.LoadKeyMaterial(&KeyConfig{PrivateKeyPath: keyPath})
+		require.NoError(t, err)
+		assert.Equal(t, "RS256", km.SigningMethod.Alg(),
+			"the modulus does not name a hash, so 3072 bits is not RS384")
+	})
+
+	for _, alg := range []string{"RS256", "RS384", "RS512"} {
+		t.Run("configured "+alg, func(t *testing.T) {
+			km, err := loader.LoadKeyMaterial(&KeyConfig{
+				PrivateKeyPath: keyPath,
+				Algorithm:      alg,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, alg, km.SigningMethod.Alg(),
+				"a file key takes the configured algorithm, as an HSM key does")
+		})
+	}
+
+	// And refuses one it cannot produce, rather than falling back: a
+	// deployment that asked for ES384 and got RS256 would sign everything
+	// with the wrong algorithm and never hear about it.
+	t.Run("an algorithm this key cannot produce", func(t *testing.T) {
+		_, err := loader.LoadKeyMaterial(&KeyConfig{
+			PrivateKeyPath: keyPath,
+			Algorithm:      "ES384",
+		})
+		require.Error(t, err)
+	})
 }
