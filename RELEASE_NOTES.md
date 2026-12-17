@@ -4,6 +4,30 @@
      `release-notes:<tag>` markers; edit the prose inside a fence freely —
      regeneration only ever rewrites the fence it was asked to rewrite. -->
 
+<!-- release-notes:v1.0.0-pre.5:start -->
+## [v1.0.0-pre.5] - 2026-12-17
+
+### Added
+- The ephemeral ECDH-ES key curve for encrypted OpenID4VP responses is now configurable via `common.response_encryption.ephemeral_key_curve`, supporting P-256 (default), P-384, and P-521. This allows deployments to choose stronger curves while maintaining compatibility with wallets that only support P-256. (#114)
+- Same-device credential issuance over the W3C Digital Credentials API can now be disabled via `apigw.digital_credentials.enable` (defaults to `true`). When disabled, the polyfill is not loaded, leaving `navigator.credentials.create` untouched. (#117)
+- ECDH-ES credential encryption now supports P-384 and P-521 in addition to P-256, with HSM key agreement following the token encryption key's curve automatically. (#111, #112)
+- PKCS#11 test coverage is now collected in CI. (#112)
+
+### Fixed
+- **Breaking:** Presentations are now bound to the request object's client identifier and challenge, not the OIDC relying party's `client_id` and `nonce`. This fixes audience mismatches when using `client_id_scheme: "x509_hash"` and closes a replay vulnerability where sessions without a request-object challenge performed no key-binding nonce check. Sessions created before this release will fail closed for the remainder of their presentation timeout (default 300s). (#121)
+- **Breaking:** RSA signing method selection no longer derives the algorithm from key size. All RSA keys now default to RS256 regardless of modulus size. Deployments with 3072- or 4096-bit keys that rely on RS384 or RS512 must explicitly set `key_config.pkcs11.algorithm`. (#116)
+- RSA signatures from PKCS#11 HSMs are now correctly wrapped in PKCS#1 v1.5 DigestInfo structures and no longer double-hash the payload, fixing verification failures. (#102)
+- mdoc issuer signatures using ES384 and ES512 now work correctly; previously these curves could not sign at all. (#113)
+- Request object nonces now remain stable across re-fetches and replica serving, preventing spurious validation failures. (#100)
+- SD-JWT key binding validation now provides specific error messages for non-conforming `aud` claims (arrays, wrong JSON types) instead of reporting them as missing, clarifying that RFC 9901 §4.3 requires a single string value. (#123)
+- Removed contradictory documentation stating that suspended certificates become "Undetermined" when the code correctly treats them as revoked (fail-closed). Deleted unused `ErrInvalidStatusValue` export. (#109)
+
+### Changed
+- Upgraded go-cryptoutil from v0.9.1 to v0.11.0, incorporating `pkcs11pool` fixes for RSA signature wrapping, session health handling, and shared context borrowing. (#104)
+- Removed go-jose/v3 dependency, resolving three Dependabot security alerts. (#101)
+- Adopted the organization's `release-notes.yml` workflow for automated release note generation. (#119)
+<!-- release-notes:v1.0.0-pre.5:end -->
+
 <!-- release-notes:v1.0.0-pre.4:start -->
 ## [v1.0.0-pre.4] - 2026-12-14
 
