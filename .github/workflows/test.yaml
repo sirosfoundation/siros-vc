@@ -434,10 +434,17 @@ jobs:
       # Fail loudly rather than scan with no profile: a missing file is
       # reported by Sonar as 0% coverage, which is the state this
       # change exists to end.
+      # One `test` per line, not `test ... && head ...`: under bash -e a
+      # failing left side of && aborts nothing unless the list is the last
+      # command in the script, so chaining two of them would have let a
+      # missing coverage.out through whenever js-coverage.info existed -
+      # exactly the silent 0% this guard was added to stop.
       - name: The profiles must be there
         run: |
-          test -s coverage.out && head -1 coverage.out
-          test -s js-coverage.info && head -1 js-coverage.info
+          test -s coverage.out
+          test -s js-coverage.info
+          head -1 coverage.out
+          head -1 js-coverage.info
 
       # Pinned to a commit, as the org pins every third-party action. The
       # v5 tag is also within range of GHSA-5xq9-5g24-4g6f (argument
