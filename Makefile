@@ -353,6 +353,7 @@ test-pkg: bbs-native-lib-staged ## Test the shared packages under pkg/
 # -covermode=atomic is set so every profile merges under one mode
 # line; the default varies with -race.
 COVERAGE_PROFILE    := coverage.out
+JS_COVERAGE_PROFILE := js-coverage.info
 COVERAGE_DIR        := .coverage
 
 test-coverage: bbs-native-lib-staged ## Run `make test`'s Go suites with coverage, merged into coverage.out
@@ -383,6 +384,20 @@ test-coverage: bbs-native-lib-staged ## Run `make test`'s Go suites with coverag
 test-js: test-js-deps ## Run JS unit tests for staticembed helpers
 	$(info Running JS unit tests)
 	@node --test $(APIGW_STATIC)/tests/*.test.js $(VERIFIER_STATIC)/tests/*.test.js
+
+# The JS half of what Sonar reads. Without it every .js line counted as
+# uncovered, so a change with more JS than Go in it failed the quality
+# gate however well tested it was - sonar-project.properties named a Go
+# profile and nothing else.
+#
+# Two reporters: spec to the terminal so the target still reads like a
+# test run, lcov to the file Sonar is pointed at.
+test-js-coverage: test-js-deps ## Run the JS unit tests and write $(JS_COVERAGE_PROFILE)
+	$(info Running JS unit tests with coverage)
+	@node --test --experimental-test-coverage \
+		--test-reporter=spec --test-reporter-destination=stdout \
+		--test-reporter=lcov --test-reporter-destination=$(JS_COVERAGE_PROFILE) \
+		$(APIGW_STATIC)/tests/*.test.js $(VERIFIER_STATIC)/tests/*.test.js
 
 # node_modules is gitignored, so a clean checkout has none - and a test
 # that imports a dependency (req-schema.test.js needs valibot, the

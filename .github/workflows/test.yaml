@@ -62,8 +62,10 @@ jobs:
           LD_LIBRARY_PATH: ${{ github.workspace }}/third_party/zk-cred-bbs/lib
         run: make test-coverage
 
-      - name: Run JS unit tests
-        run: make test-js
+      # With coverage: sonar-project.properties points the JS sensor at
+      # js-coverage.info, and a missing one reads as 0% for every .js line.
+      - name: Run JS unit tests with coverage
+        run: make test-js-coverage
 
       # Covers the pkg/pki and pkg/jose SoftHSM integration tests gated by
       # //go:build pkcs11. BEFORE the upload, and with a profile: these
@@ -82,7 +84,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
-          path: coverage.out
+          path: |
+            coverage.out
+            js-coverage.info
           retention-days: 1
           if-no-files-found: error
 
@@ -430,8 +434,10 @@ jobs:
       # Fail loudly rather than scan with no profile: a missing file is
       # reported by Sonar as 0% coverage, which is the state this
       # change exists to end.
-      - name: The profile must be there
-        run: test -s coverage.out && head -1 coverage.out
+      - name: The profiles must be there
+        run: |
+          test -s coverage.out && head -1 coverage.out
+          test -s js-coverage.info && head -1 js-coverage.info
 
       # Pinned to a commit, as the org pins every third-party action. The
       # v5 tag is also within range of GHSA-5xq9-5g24-4g6f (argument
