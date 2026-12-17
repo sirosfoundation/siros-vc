@@ -10,11 +10,12 @@ import (
 // session has to answer: the Client Identifier the request object
 // advertised, and the challenge it carried.
 //
-// Neither is AuthorizationContext.ClientID or .Nonce, and that is the
-// point. On the OIDC path those hold the relying party's client_id and the
-// OIDC nonce - values the wallet never saw, kept for issuing the ID token
-// and checking redirect_uri. Binding a presentation to them refuses every
-// wallet that did exactly what OpenID4VP asked of it (#120):
+// Both are read from the session as they were stored when the request was
+// built. Neither is AuthorizationContext.ClientID or .Nonce, and that is
+// the point. On the OIDC path those hold the relying party's client_id
+// and the OIDC nonce - values the wallet never saw, kept for issuing the
+// ID token and checking redirect_uri. Binding a presentation to them
+// refuses every wallet that did exactly what OpenID4VP asked of it (#120):
 //
 //	audience mismatch: expected my-rp, got x509_hash:<...>
 //
@@ -23,39 +24,43 @@ import (
 // while a deployment may have many OIDC clients, so no assignment of
 // client ids makes the two equal for more than one of them.
 //
-// Fixed at the read site rather than by changing what the session stores:
-// AuthorizationContext.ClientID is legitimately the RP's client_id for the
-// OIDC machinery that follows, so it keeps that meaning.
+// Read from the session rather than recomputed, for two reasons.
+//
+// The challenge first, because it is the security-critical one.
+// AuthorizationContext.Nonce on the OIDC path is the caller's own nonce
+// parameter. Falling back to it would let a caller open a session quoting
+// a nonce from a presentation it captured, never fetch the request
+// object, and replay that presentation against the session it just made -
+// the audience would match, because it is the same verifier. So an
+// unfetched request object has no challenge and binding refuses, which is
+// right: a session whose wallet was never given a request object has no
+// presentation to check.
+//
+// The identifier second: deriving it from the certificate loaded now
+// would refuse a correct presentation whenever the certificate rotates
+// between request and response, or the response reaches a replica part
+// way through a rollout. What the wallet was told is a fact about this
+// session, so the session is where it is kept.
+//
+// Fixed at the read site, with the advertised values stored alongside:
+// AuthorizationContext.ClientID is legitimately the RP's client_id for
+// the OIDC machinery that follows, so it keeps that meaning.
 func (c *Client) requestObjectBinding(authCtx *cache.AuthorizationContext) (clientID, nonce string, err error) {
 	if authCtx == nil {
 		return "", "", fmt.Errorf("no session to bind the presentation against")
 	}
 
-	// What the request object advertised, built the same way the request
-	// object itself builds it - see handler_oidc.go and handler_openid4vp.go,
-	// which both pass this into the authorization request.
-	clientID, err = c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
-	if err != nil {
-		return "", "", fmt.Errorf("cannot determine this verifier's client id to bind the presentation against: %w", err)
-	}
-
-	// Which field holds the request object's challenge depends on how the
-	// session was started. The OpenID4VP and UI paths mint it as the
-	// session's Nonce and have no OIDC nonce to keep apart from it; the
-	// OIDC path keeps the RP's nonce in Nonce and the request object's own
-	// in RequestObjectNonce.
-	nonce = authCtx.RequestObjectNonce
-	if nonce == "" {
-		nonce = authCtx.Nonce
+	if authCtx.RequestObjectClientID == "" {
+		return "", "", fmt.Errorf("this session has no record of the client id it advertised, so a presentation cannot be bound to it")
 	}
 
 	// Fail closed. An empty expected nonce is not "no opinion": the
-	// validator skips the check entirely when it is empty, so returning one
-	// here would silently drop the presentation's freshness check rather
-	// than refuse the session.
-	if nonce == "" {
+	// validator skips the check entirely when it is empty, so returning
+	// one here would silently drop the presentation's freshness check
+	// rather than refuse the session.
+	if authCtx.RequestObjectNonce == "" {
 		return "", "", fmt.Errorf("this session carries no request-object challenge to bind the presentation against")
 	}
 
-	return clientID, nonce, nil
+	return authCtx.RequestObjectClientID, authCtx.RequestObjectNonce, nil
 }

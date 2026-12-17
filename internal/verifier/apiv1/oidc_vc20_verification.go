@@ -338,14 +338,14 @@ func (c *Client) vc20HandlerForOIDC(resolver trust.KeyResolver, session *cache.A
 	}
 
 	if requireBinding {
-		verifierClientID, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
+		// The same binding the SD-JWT path uses, from the same place: what
+		// this session's request object advertised, read off the session
+		// rather than recomputed from the certificate loaded now.
+		verifierClientID, nonce, err := c.requestObjectBinding(session)
 		if err != nil {
-			return nil, fmt.Errorf("cannot determine this verifier's client id to bind against: %w", err)
+			return nil, fmt.Errorf("holder binding is required but %w", err)
 		}
-		if session.RequestObjectNonce == "" {
-			return nil, fmt.Errorf("holder binding is required but this session has no request-object nonce to bind to")
-		}
-		opts = append(opts, openid4vp.WithVC20PresentationBinding(session.RequestObjectNonce, verifierClientID))
+		opts = append(opts, openid4vp.WithVC20PresentationBinding(nonce, verifierClientID))
 	}
 
 	handler, err := openid4vp.NewVC20Handler(opts...)

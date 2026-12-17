@@ -113,6 +113,8 @@ func TestADeclineDuringVerificationIsNotOverwritten(t *testing.T) {
 		State:                    state,
 		Nonce:                    nonce,
 		ClientID:                 clientID,
+		RequestObjectClientID:    clientID,
+		RequestObjectNonce:       nonce,
 		Scopes:                   []string{scope},
 		EphemeralEncryptionKeyID: kid,
 		Status:                   cache.SessionStatusAwaitingPresentation,

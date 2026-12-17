@@ -309,7 +309,10 @@ func w3cOIDCSession(holderBinding *bool) *cache.AuthorizationContext {
 		Nonce:              "the-clients-oidc-nonce",
 		RequestObjectNonce: "the-request-objects-nonce",
 		ClientID:           "relying-party-oauth-client-id",
-		Scopes:             []string{"openid", "pid"},
+		// What the request object advertised. The test fixture's
+		// VerifierClientID, since these tests present to that identifier.
+		RequestObjectClientID: "x509_san_dns:verifier.example.com",
+		Scopes:                []string{"openid", "pid"},
 		DCQLQuery: &openid4vp.DCQL{Credentials: []openid4vp.CredentialQuery{{
 			ID:     "eudi_pid",
 			Format: openid4vp.FormatLdpVCDCQL,
@@ -393,7 +396,7 @@ func TestVerifyVC20ForOIDCBindsToTheRequestObjectNonce(t *testing.T) {
 		token := present(t, "", domain)
 		err := client.verifyVC20ForOIDC(t.Context(), noNonce, envelope("eudi_pid", token))
 		require.Error(t, err, "binding to an empty challenge would accept anything")
-		require.Contains(t, err.Error(), "request-object nonce")
+		require.Contains(t, err.Error(), "request-object challenge")
 	})
 }
 

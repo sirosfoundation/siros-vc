@@ -8,82 +8,95 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRequestObjectBindingUsesTheAdvertisedClientID is the defect in #120.
+// oidcSession is the session an OIDC-initiated flow leaves behind: the
+// relying party's client_id and the OIDC nonce in ClientID and Nonce, and
+// what the request object advertised stored separately.
+func oidcSession() *cache.AuthorizationContext {
+	return &cache.AuthorizationContext{
+		ClientID:              "my-rp",
+		Nonce:                 "the-oidc-nonce",
+		RequestObjectClientID: "x509_hash:abc123",
+		RequestObjectNonce:    "the-request-object-challenge",
+	}
+}
+
+// TestRequestObjectBindingUsesTheAdvertisedValues is the defect in #120.
 //
-// The OIDC path stores the relying party's client_id in the session and
-// sends VerifierClientID to the wallet. Binding against the session's copy
-// refused every correct wallet with
-// "audience mismatch: expected my-rp, got x509_san_dns:...".
-func TestRequestObjectBindingUsesTheAdvertisedClientID(t *testing.T) {
+// The OIDC path stores the relying party's client_id and the caller's own
+// nonce parameter in the session, and advertises different values to the
+// wallet. Binding against the session's first pair refused every correct
+// wallet with "audience mismatch: expected my-rp, got x509_hash:...".
+func TestRequestObjectBindingUsesTheAdvertisedValues(t *testing.T) {
 	client, _ := CreateTestClientWithMock(t, nil)
 
-	advertised, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
-	require.NoError(t, err)
-	require.NotEmpty(t, advertised)
-
-	clientID, _, err := client.requestObjectBinding(&cache.AuthorizationContext{
-		ClientID:           "my-rp",
-		Nonce:              "oidc-nonce",
-		RequestObjectNonce: "request-object-challenge",
-	})
+	clientID, nonce, err := client.requestObjectBinding(oidcSession())
 	require.NoError(t, err)
 
-	assert.Equal(t, advertised, clientID,
-		"the presentation binds to what the request object advertised")
-	assert.NotEqual(t, "my-rp", clientID,
-		"the relying party's client_id is not what the wallet was given")
+	assert.Equal(t, "x509_hash:abc123", clientID)
+	assert.Equal(t, "the-request-object-challenge", nonce)
+	assert.NotEqual(t, "my-rp", clientID, "the RP's client_id is not what the wallet was given")
+	assert.NotEqual(t, "the-oidc-nonce", nonce, "the OIDC nonce is not what the wallet was given")
 }
 
-// TestRequestObjectBindingPrefersTheRequestObjectNonce: the OIDC nonce and
-// the request object's challenge are different values with different jobs,
-// and only the second one reached the wallet.
-func TestRequestObjectBindingPrefersTheRequestObjectNonce(t *testing.T) {
+// TestRequestObjectBindingDoesNotFallBackToTheCallerSuppliedNonce is the
+// replay this must not permit.
+//
+// The OIDC nonce parameter is supplied by whoever starts the session. If
+// an unfetched request object fell back to it, a caller could open a
+// session quoting the nonce from a presentation it captured, never fetch
+// the request object, and replay that presentation against its own
+// session - the audience matches, because it is the same verifier.
+//
+// So a session with no request-object challenge is refused, not bound to
+// something the caller chose.
+func TestRequestObjectBindingDoesNotFallBackToTheCallerSuppliedNonce(t *testing.T) {
 	client, _ := CreateTestClientWithMock(t, nil)
 
-	_, nonce, err := client.requestObjectBinding(&cache.AuthorizationContext{
-		ClientID:           "my-rp",
-		Nonce:              "oidc-nonce",
-		RequestObjectNonce: "request-object-challenge",
-	})
-	require.NoError(t, err)
+	captured := oidcSession()
+	captured.Nonce = "a-nonce-lifted-from-a-captured-presentation"
+	captured.RequestObjectNonce = "" // the request object was never fetched
 
-	assert.Equal(t, "request-object-challenge", nonce)
-}
-
-// TestRequestObjectBindingFallsBackForSessionsWithoutAnOIDCNonce covers the
-// OpenID4VP and UI paths, which mint the request object's challenge as the
-// session's Nonce and have no separate OIDC nonce to keep apart from it.
-// Reading RequestObjectNonce alone would leave those sessions with an empty
-// expected nonce, which the validator treats as "do not check".
-func TestRequestObjectBindingFallsBackForSessionsWithoutAnOIDCNonce(t *testing.T) {
-	client, _ := CreateTestClientWithMock(t, nil)
-
-	_, nonce, err := client.requestObjectBinding(&cache.AuthorizationContext{
-		ClientID: "x509_san_dns:verifier.example.com",
-		Nonce:    "the-only-nonce",
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, "the-only-nonce", nonce)
-}
-
-// TestRequestObjectBindingRefusesASessionWithNoChallenge fails closed. An
-// empty expected nonce is not "no opinion": VPTokenValidator skips the
-// nonce check entirely when it is empty, so returning one would drop the
-// freshness check instead of refusing the session.
-func TestRequestObjectBindingRefusesASessionWithNoChallenge(t *testing.T) {
-	client, _ := CreateTestClientWithMock(t, nil)
-
-	_, _, err := client.requestObjectBinding(&cache.AuthorizationContext{ClientID: "my-rp"})
+	_, nonce, err := client.requestObjectBinding(captured)
 	require.Error(t, err)
+	assert.Empty(t, nonce)
+	assert.NotEqual(t, "a-nonce-lifted-from-a-captured-presentation", nonce)
 	assert.Contains(t, err.Error(), "challenge")
 }
 
-// TestRequestObjectBindingRefusesNoSession keeps the nil case from reading
-// as a session with nothing configured.
-func TestRequestObjectBindingRefusesNoSession(t *testing.T) {
+// TestRequestObjectBindingRefusesASessionThatAdvertisedNothing. An empty
+// expected value is not "no opinion": the validator skips the audience
+// and nonce checks when it is given one, so returning an empty value
+// would drop the check rather than refuse the session.
+func TestRequestObjectBindingRefusesASessionThatAdvertisedNothing(t *testing.T) {
 	client, _ := CreateTestClientWithMock(t, nil)
 
-	_, _, err := client.requestObjectBinding(nil)
+	noClientID := oidcSession()
+	noClientID.RequestObjectClientID = ""
+	_, _, err := client.requestObjectBinding(noClientID)
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "client id")
+
+	_, _, err = client.requestObjectBinding(nil)
+	require.Error(t, err)
+}
+
+// TestRequestObjectBindingDoesNotRecomputeTheClientID covers the rotation
+// case: what the wallet was told is a fact about this session, so a
+// certificate change between request and response - or a response
+// reaching a replica part way through a rollout - must not move the value
+// a correct presentation is checked against.
+func TestRequestObjectBindingDoesNotRecomputeTheClientID(t *testing.T) {
+	client, _ := CreateTestClientWithMock(t, nil)
+
+	live, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	require.NoError(t, err)
+
+	session := oidcSession()
+	session.RequestObjectClientID = "x509_hash:the-certificate-that-was-live-then"
+	require.NotEqual(t, live, session.RequestObjectClientID)
+
+	clientID, _, err := client.requestObjectBinding(session)
+	require.NoError(t, err)
+	assert.Equal(t, session.RequestObjectClientID, clientID,
+		"the binding follows what this session advertised, not the certificate loaded now")
 }

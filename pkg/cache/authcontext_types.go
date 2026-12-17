@@ -282,6 +282,17 @@ type AuthorizationContext struct {
 	VerifierResponseCode     string          `json:"verifier_response_code,omitempty" bson:"verifier_response_code,omitempty" validate:"omitempty,max=128,printascii"`
 	RequestObjectID          string          `json:"request_object_id,omitempty" bson:"request_object_id,omitempty" validate:"omitempty,max=128,printascii"`
 	RequestObjectNonce       string          `json:"request_object_nonce,omitempty" bson:"request_object_nonce,omitempty" validate:"omitempty,max=128,printascii"`
+	// RequestObjectClientID is the Client Identifier this verifier
+	// advertised to the wallet, stored when the request was built.
+	//
+	// Not ClientID, and not recomputed when the presentation arrives. On
+	// the OIDC path ClientID is the relying party's, which the wallet
+	// never saw; and recomputing it would read the certificate loaded
+	// now, so a rotation between request and response - or a response
+	// reaching a replica mid-rollout - would refuse a correct
+	// presentation. 512 to match ClientID: an x509_hash identifier is
+	// short, but nothing here bounds a deployment's choice.
+	RequestObjectClientID string `json:"request_object_client_id,omitempty" bson:"request_object_client_id,omitempty" validate:"omitempty,max=512,printascii"`
 	DCQLQuery                *openid4vp.DCQL `json:"dcql_query,omitempty" bson:"dcql_query,omitempty"`
 	// TransactionData holds the transaction_data entries exactly as sent in
 	// the request: base64url strings, in request order. OpenID4VP 1.0

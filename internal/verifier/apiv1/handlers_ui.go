@@ -810,6 +810,13 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 		AuthenticSource:     "",
 		// Identity and Token are nil until wallet presents credentials
 		Nonce:                    nonce,
+		// What this session's request object advertises. The UI path has
+		// no OIDC nonce to keep apart from the challenge, so Nonce and
+		// RequestObjectNonce are the same value here - but the binding is
+		// read from these two, so they are set explicitly rather than
+		// inferred from the pair above.
+		RequestObjectNonce:       nonce,
+		RequestObjectClientID:    uiClientID,
 		EphemeralEncryptionKeyID: uuid.NewString(),
 		VerifierResponseCode:     "",
 		RequestObjectID:          requestObjectID,

@@ -168,6 +168,16 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		return nil, ErrServerError
 	}
 
+	// Before the session, so what is advertised can be stored on it. A
+	// presentation is bound to this value, and reading the certificate
+	// again when the response arrives would refuse a correct presentation
+	// across a rotation.
+	advertisedClientID, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
+	if err != nil {
+		c.log.Error(err, "Failed to determine verifier client_id")
+		return nil, ErrServerError
+	}
+
 	authCtx := &cache.AuthorizationContext{
 		SessionID: sessionID,
 		CreatedAt: time.Now(),
@@ -181,18 +191,26 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 		// presentation_timeout, the key named for this, was read nowhere at
 		// all (SUNET/vc#756). Both default to 300s, so the default
 		// behaviour is unchanged.
-		ExpiresAt:           time.Now().Add(c.cfg.Verifier.Inbound.OpenID4VP.GetPresentationTimeout()).Unix(),
-		Status:              cache.SessionStatusPending,
-		ClientID:            req.ClientID,
-		RedirectURI:         req.RedirectURI,
-		Scopes:              requestedScopes,
-		State:               req.State,
-		Nonce:               req.Nonce,
-		CodeChallenge:       req.CodeChallenge,
-		CodeChallengeMethod: req.CodeChallengeMethod,
-		ResponseType:        req.ResponseType,
-		ResponseMode:        req.ResponseMode,
-		DCQLQuery:           dcqlQuery,
+		ExpiresAt: time.Now().Add(c.cfg.Verifier.Inbound.OpenID4VP.GetPresentationTimeout()).Unix(),
+		Status:    cache.SessionStatusPending,
+		// The relying party's, for the ID token's aud and the redirect_uri
+		// check. What the wallet is told is RequestObjectClientID.
+		ClientID: req.ClientID,
+		// What this session's request object advertises. The challenge
+		// beside it, RequestObjectNonce, is minted when the request object
+		// is first fetched - a session whose wallet never fetched it has
+		// no presentation to check, and binding must refuse rather than
+		// fall back to Nonce, which is the caller's own OIDC parameter.
+		RequestObjectClientID: advertisedClientID,
+		RedirectURI:           req.RedirectURI,
+		Scopes:                requestedScopes,
+		State:                 req.State,
+		Nonce:                 req.Nonce,
+		CodeChallenge:         req.CodeChallenge,
+		CodeChallengeMethod:   req.CodeChallengeMethod,
+		ResponseType:          req.ResponseType,
+		ResponseMode:          req.ResponseMode,
+		DCQLQuery:             dcqlQuery,
 		// A wallet keys its vp_token by credential query id, and a template
 		// names its queries whatever its author chose, so
 		// VerificationDirectPost needs this to find a scope's response. Empty
@@ -212,12 +230,7 @@ func (c *Client) Authorize(ctx context.Context, req *AuthorizeRequest) (*Authori
 	}
 
 	// Generate OpenID4VP authorization request
-	clientID, err := c.cfg.Verifier.VerifierClientID(c.pkiSigningCert)
-	if err != nil {
-		c.log.Error(err, "Failed to determine verifier client_id")
-		return nil, ErrServerError
-	}
-	authzReqURL, authzParams, err := buildOpenID4VPAuthzRequest(c.cfg.Verifier.PublicURL, sessionID, clientID)
+	authzReqURL, authzParams, err := buildOpenID4VPAuthzRequest(c.cfg.Verifier.PublicURL, sessionID, advertisedClientID)
 	if err != nil {
 		c.log.Error(err, "Failed to build OpenID4VP authorization request")
 		return nil, ErrServerError

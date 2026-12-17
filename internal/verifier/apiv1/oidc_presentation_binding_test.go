@@ -35,6 +35,7 @@ func oidcShapedSession(t *testing.T, client *Client, kid string, audience, nonce
 		Nonce:    "the-oidc-nonce",
 		// What the request object actually carried.
 		RequestObjectNonce:       nonce,
+		RequestObjectClientID:    audience,
 		Scopes:                   []string{"pid"},
 		EphemeralEncryptionKeyID: kid,
 	}
@@ -135,8 +136,11 @@ func TestOIDCPresentationAddressedToTheRelyingPartyIsRefused(t *testing.T) {
 	_, ephemeralPubJWK, err := client.ephemeralEncryptionKey(ctx, kid)
 	require.NoError(t, err)
 
+	advertised, err := client.cfg.Verifier.VerifierClientID(client.pkiSigningCert)
+	require.NoError(t, err)
+
 	const requestObjectNonce = "the-request-object-challenge"
-	authCtx, _, _ := oidcShapedSession(t, client, kid, "unused", requestObjectNonce)
+	authCtx, _, _ := oidcShapedSession(t, client, kid, advertised, requestObjectNonce)
 	require.NoError(t, client.cacheService.AuthContext.Save(ctx, authCtx))
 
 	// Addressed to the relying party, which is exactly what the old code
