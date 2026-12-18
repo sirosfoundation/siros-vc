@@ -9,7 +9,6 @@ import (
 
 	"github.com/sirosfoundation/siros-vc/internal/configuration"
 	"github.com/sirosfoundation/siros-vc/internal/issuer/apiv1"
-	"github.com/sirosfoundation/siros-vc/internal/issuer/auditlog"
 	"github.com/sirosfoundation/siros-vc/internal/issuer/grpcserver"
 	"github.com/sirosfoundation/siros-vc/internal/issuer/httpserver"
 	"github.com/sirosfoundation/siros-vc/internal/legacyclaims"
@@ -53,16 +52,16 @@ func main() {
 		panic(err)
 	}
 
-	auditLogService, err := auditlog.New(ctx, cfg, log)
-	services["auditLogService"] = auditLogService
+	apiv1Client, err := apiv1.New(ctx, cfg, tracer, log)
 	if err != nil {
 		panic(err)
 	}
 
-	apiv1Client, err := apiv1.New(ctx, auditLogService, cfg, tracer, log)
-	if err != nil {
-		panic(err)
-	}
+	// The audit emitter is built inside apiv1 - it signs with the
+	// issuer's key, which does not exist until then - but its
+	// destination is a file handle or a socket this process owns, so it
+	// is registered here to be closed with everything else.
+	services["auditService"] = apiv1Client.AuditService()
 
 	httpService, err := httpserver.New(ctx, cfg, apiv1Client, tracer, log)
 	services["httpService"] = httpService
