@@ -575,3 +575,81 @@ func TestGoTrustEvaluator_ResolveKey_MethodNotFound(t *testing.T) {
 func containsSubstring(s, substr string) bool {
 	return strings.Contains(s, substr)
 }
+
+// TestADenialAlwaysCarriesAReason covers the gap a deployer hit on
+// v1.0.0-pre.5: the verifier logged `issuer not trusted: ` with an empty
+// reason, so there was nothing to act on and no way to tell a policy
+// refusal from a misconfigured chain.
+//
+// AuthZEN makes the response context optional, so every one of these
+// shapes is a conforming "no".
+func TestADenialAlwaysCarriesAReason(t *testing.T) {
+	for name, body := range map[string]string{
+		"no context at all":   `{"decision":false}`,
+		"context, no reason":  `{"decision":false,"context":{}}`,
+		"reason is empty":     `{"decision":false,"context":{"reason":{}}}`,
+		"reason has no user":  `{"decision":false,"context":{"reason":{"policy":"no anchor matched"}}}`,
+		"user reason is null": `{"decision":false,"context":{"reason":{"user":null}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+
+			ev := NewGoTrustEvaluatorWithClient(authzenclient.New(srv.URL))
+			decision, err := ev.Evaluate(context.Background(), &EvaluationRequest{
+				SubjectID:      "https://preprod.pid-provider.bundesdruckerei.de",
+				KeyType:        KeyTypeX5C,
+				Key:            []string{"MIIB"},
+				Role:           RoleCredentialIssuer,
+				CredentialType: "urn:eudi:pid:de:1",
+			})
+			if err != nil {
+				t.Fatalf("evaluate: %v", err)
+			}
+			if decision.Trusted {
+				t.Fatal("decision must be a denial")
+			}
+			if decision.Reason == "" {
+				t.Fatal("a denial with no reason is unactionable; it must say something")
+			}
+			t.Logf("reason: %s", decision.Reason)
+		})
+	}
+}
+
+// TestAPDPsOwnReasonIsNotDiscarded: only "user" and "admin" used to be
+// read, so a PDP explaining itself under any other key was reported as
+// no reason at all.
+func TestAPDPsOwnReasonIsNotDiscarded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"user wins":     {`{"decision":false,"context":{"reason":{"user":"u","admin":"a"}}}`, "u"},
+		"admin is next": {`{"decision":false,"context":{"reason":{"admin":"a"}}}`, "a"},
+		"other key":     {`{"decision":false,"context":{"reason":{"policy":"no anchor matched"}}}`, "policy=no anchor matched"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			ev := NewGoTrustEvaluatorWithClient(authzenclient.New(srv.URL))
+			decision, err := ev.Evaluate(context.Background(), &EvaluationRequest{
+				SubjectID: "iss", KeyType: KeyTypeX5C, Key: []string{"MIIB"},
+				Role: RoleCredentialIssuer, CredentialType: "urn:eudi:pid:de:1",
+			})
+			if err != nil {
+				t.Fatalf("evaluate: %v", err)
+			}
+			if decision.Reason != tc.want {
+				t.Errorf("reason = %q, want %q", decision.Reason, tc.want)
+			}
+		})
+	}
+}

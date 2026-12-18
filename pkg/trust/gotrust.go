@@ -7,6 +7,8 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/sirosfoundation/go-trust/pkg/authzen"
 	"github.com/sirosfoundation/go-trust/pkg/authzenclient"
@@ -85,13 +87,7 @@ func (e *GoTrustEvaluator) Evaluate(ctx context.Context, req *EvaluationRequest)
 
 	// Extract reason and metadata from response context
 	if resp.Context != nil {
-		if resp.Context.Reason != nil {
-			if userReason, ok := resp.Context.Reason["user"].(string); ok {
-				decision.Reason = userReason
-			} else if adminReason, ok := resp.Context.Reason["admin"].(string); ok {
-				decision.Reason = adminReason
-			}
-		}
+		decision.Reason = reasonFrom(resp.Context.Reason)
 		decision.Metadata = resp.Context.TrustMetadata
 
 		// Try to extract trust framework from metadata
@@ -102,7 +98,71 @@ func (e *GoTrustEvaluator) Evaluate(ctx context.Context, req *EvaluationRequest)
 		}
 	}
 
+	// A denial has to say something. AuthZEN makes the response context
+	// optional, so a conforming PDP may answer a plain false - and the
+	// caller then logs `issuer not trusted: ` and a deployer has nothing
+	// to work with. Report what we do know: that the PDP refused and
+	// volunteered nothing, and exactly what it was asked.
+	if !decision.Trusted && decision.Reason == "" {
+		decision.Reason = noReasonGiven(authzenReq)
+	}
+
 	return decision, nil
+}
+
+// reasonFrom picks a human-usable reason out of an AuthZEN reason object.
+//
+// The AuthZEN "user" and "admin" keys come first, as before. Anything
+// else in the map is used rather than dropped: a PDP that answers
+// {"reason":{"policy":"no anchor matched"}} is being perfectly
+// reasonable, and silently discarding it leaves an empty string where
+// the explanation was.
+func reasonFrom(reason map[string]any) string {
+	if reason == nil {
+		return ""
+	}
+	for _, key := range []string{"user", "admin"} {
+		if v, ok := reason[key].(string); ok && v != "" {
+			return v
+		}
+	}
+
+	keys := make([]string, 0, len(reason))
+	for k := range reason {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if v := fmt.Sprintf("%v", reason[k]); v != "" && v != "<nil>" {
+			parts = append(parts, fmt.Sprintf("%s=%s", k, v))
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// noReasonGiven describes a denial the PDP would not explain, in terms
+// of the question that was asked, so the next step is obvious: look at
+// the policy for that action, and at the PDP's own logs.
+func noReasonGiven(req *authzen.EvaluationRequest) string {
+	action := "(none)"
+	if req != nil && req.Action != nil && req.Action.Name != "" {
+		action = req.Action.Name
+	}
+	resourceType, subject := "(unknown)", "(unknown)"
+	if req != nil {
+		if req.Resource.Type != "" {
+			resourceType = req.Resource.Type
+		}
+		if req.Subject.ID != "" {
+			subject = req.Subject.ID
+		}
+	}
+	return fmt.Sprintf(
+		"the policy decision point denied action %q on %s %q and returned no reason; "+
+			"check that its policy defines that action and see its logs",
+		action, resourceType, subject)
 }
 
 // SupportsKeyType implements TrustEvaluator.
