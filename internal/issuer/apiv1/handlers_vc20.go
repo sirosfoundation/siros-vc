@@ -102,6 +102,9 @@ func (c *Client) MakeVC20(ctx context.Context, req *CreateVC20Request) (*CreateV
 
 	// Allocate status list entry for revocation support (if registry is configured)
 	var statusSection, statusIndex int64
+	// Kept beyond the block so the audit record can address the
+	// credential by the entry that was actually allocated.
+	var statusReply *apiv1_registry.TokenStatusListAddStatusReply
 	if c.registryClient != nil {
 		grpcReply, err := c.registryClient.TokenStatusListAddStatus(ctx, &apiv1_registry.TokenStatusListAddStatusRequest{
 			Status: 0, // VALID status for new credential
@@ -109,6 +112,7 @@ func (c *Client) MakeVC20(ctx context.Context, req *CreateVC20Request) (*CreateV
 		if err != nil {
 			c.log.Info("failed to allocate status list entry, issuing without revocation support", "error", err)
 		} else {
+			statusReply = grpcReply
 			statusSection = grpcReply.GetSection()
 			statusIndex = grpcReply.GetIndex()
 			c.log.Debug("status list entry allocated for vc20", "section", statusSection, "index", statusIndex)
@@ -144,6 +148,19 @@ func (c *Client) MakeVC20(ctx context.Context, req *CreateVC20Request) (*CreateV
 	signedJSON, err := signedCred.ToCompactJSON()
 	if err != nil {
 		return nil, fmt.Errorf("failed to serialize signed credential: %w", err)
+	}
+
+	// As with mdoc, a VC 2.0 credential may be issued with no status
+	// entry when no registry is configured; there is then nothing for a
+	// revocation backend to address, and fail_closed turns that into a
+	// refusal.
+	if err := c.recordIssuance(issuedCredential{
+		Format:       "ldp_vc",
+		Type:         vc20Type(req.CredentialTypes),
+		Scope:        req.Scope,
+		DocumentData: req.DocumentData,
+	}, statusReply); err != nil {
+		return nil, err
 	}
 
 	reply := &CreateVC20Reply{
