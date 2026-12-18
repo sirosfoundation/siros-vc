@@ -4,6 +4,14 @@
      `release-notes:<tag>` markers; edit the prose inside a fence freely —
      regeneration only ever rewrites the fence it was asked to rewrite. -->
 
+<!-- release-notes:v1.0.0-pre.6:start -->
+## [v1.0.0-pre.6] - 2026-12-18
+
+### Fixed
+
+- Trust evaluation now provides actionable error messages when a policy decision point denies an issuer without explanation. Previously, reasonless denials logged `issuer not trusted: ` with an empty reason, making it impossible to distinguish policy refusals from broken certificate chains. The error now names the denied action and resource, guiding operators to check whether their policy defines that action. (#128)
+<!-- release-notes:v1.0.0-pre.6:end -->
+
 <!-- release-notes:v1.0.0-pre.5:start -->
 ## [v1.0.0-pre.5] - 2026-12-17
 
