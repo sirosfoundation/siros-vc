@@ -181,6 +181,15 @@ func (c *Client) MakeJWP(ctx context.Context, req *CreateJWPRequest) (*CreateJWP
 		}
 	}
 
+	if err := c.recordIssuance(issuedCredential{
+		Format:       "jwp",
+		Type:         req.VCT,
+		Scope:        req.Scope,
+		DocumentData: req.DocumentData,
+	}, statusEntry); err != nil {
+		return nil, grpcstatus.Error(codes.Internal, err.Error())
+	}
+
 	return &CreateJWPReply{
 		Data: []*apiv1_issuer.Credential{
 			{

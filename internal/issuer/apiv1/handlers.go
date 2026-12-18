@@ -103,12 +103,15 @@ func (c *Client) MakeSDJWT(ctx context.Context, req *CreateCredentialRequest) (*
 	// After signing, deliberately: a record saying a credential was
 	// issued when it was not is worse than a missing one. Before the
 	// reply, equally deliberately, so fail_closed can still refuse.
-	if err := c.auditCredentialIssued(req, grpcReply); err != nil {
-		c.log.Error(err, "failed to record credential issuance in the audit log",
-			"scope", req.Scope, "fail_closed", c.audit.FailClosed())
-		if c.audit.FailClosed() {
-			return nil, fmt.Errorf("the credential could not be recorded in the audit log: %w", err)
-		}
+	// vctm is the one parsed above, before the status entry was
+	// allocated: the record names the same type the credential carries.
+	if err := c.recordIssuance(issuedCredential{
+		Format:       "dc+sd-jwt",
+		Type:         vctm.VCT,
+		Scope:        req.Scope,
+		DocumentData: req.DocumentData,
+	}, grpcReply); err != nil {
+		return nil, err
 	}
 
 	reply := &CreateCredentialReply{
@@ -211,6 +214,9 @@ func (c *Client) MakeMDoc(ctx context.Context, req *CreateMDocRequest) (*CreateM
 	// Allocate status list entry for revocation support (if registry is configured)
 	var statusSection, statusIndex int64
 	var msoStatus *mdoc.MSOStatusList
+	// Kept beyond the block so the audit record can address the
+	// credential by the entry that was actually allocated.
+	var statusReply *apiv1_registry.TokenStatusListAddStatusReply
 	if c.registryClient != nil {
 		grpcReply, err := c.registryClient.TokenStatusListAddStatus(ctx, &apiv1_registry.TokenStatusListAddStatusRequest{
 			Status: 0, // VALID status for new credential
@@ -218,6 +224,7 @@ func (c *Client) MakeMDoc(ctx context.Context, req *CreateMDocRequest) (*CreateM
 		if err != nil {
 			c.log.Info("failed to allocate status list entry, issuing without revocation support", "error", err)
 		} else {
+			statusReply = grpcReply
 			statusSection = grpcReply.GetSection()
 			statusIndex = grpcReply.GetIndex()
 			if statusIndex >= 0 && grpcReply.GetStatusListUri() != "" {
@@ -239,6 +246,21 @@ func (c *Client) MakeMDoc(ctx context.Context, req *CreateMDocRequest) (*CreateM
 	if err != nil {
 		c.log.Error(err, "failed to issue mdoc")
 		return nil, fmt.Errorf("failed to issue mdoc: %w", err)
+	}
+
+	// An mdoc may be issued with no status entry at all, when no registry
+	// is configured or the allocation failed above. There is then nothing
+	// for a revocation backend to address, so the record cannot be made -
+	// which fail_closed turns into a refusal, since a deployment that
+	// requires an audit trail does not want an unrevocable credential
+	// either.
+	if err := c.recordIssuance(issuedCredential{
+		Format:       "mso_mdoc",
+		Type:         schema.DocType,
+		Scope:        req.Scope,
+		DocumentData: req.DocumentData,
+	}, statusReply); err != nil {
+		return nil, err
 	}
 
 	// Encode the document to CBOR
