@@ -10,7 +10,6 @@ import (
 
 	"github.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registry"
 	"github.com/sirosfoundation/siros-vc/internal/gen/status/apiv1_status"
-	"github.com/sirosfoundation/siros-vc/internal/issuer/auditlog"
 	"github.com/sirosfoundation/siros-vc/internal/trace"
 	"github.com/sirosfoundation/siros-vc/pkg/logger"
 	"github.com/sirosfoundation/siros-vc/pkg/model"
@@ -81,10 +80,7 @@ func mockNewClient(ctx context.Context, t *testing.T, keyType string, log *logge
 	tracer, err := trace.NewForTesting(ctx, "test", log.New("trace"))
 	assert.NoError(t, err)
 
-	audit, err := auditlog.New(ctx, cfg, log.New("audit"))
-	assert.NoError(t, err)
-
-	client, err := New(ctx, audit, cfg, tracer, log.New("apiv1"))
+	client, err := New(ctx, cfg, tracer, log.New("apiv1"))
 	assert.NoError(t, err)
 
 	// Inject mock registry client for Token Status List allocation
