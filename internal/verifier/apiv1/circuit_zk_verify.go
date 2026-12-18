@@ -15,8 +15,8 @@ import (
 	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
-// ErrCircuitZkNotBuilt is what every build without the "zknative" tag
-// returns for a circuit_zk presentation.
+// ErrCircuitZkNotBuilt reports a request for Longfellow v1 or Vega
+// in a build without the zknative tag.
 //
 // A refusal and not a pass. Everything upstream - the request's own
 // checks, the response's shape, its binding to the offer - is real and
@@ -120,18 +120,8 @@ func (c *Client) circuitZkTolerance() (skew, maxAge time.Duration) {
 // intended reading: a circuit this verifier never named is not one it
 // can decide it trusts after seeing a proof from it.
 //
-// From the SESSION where it recorded what it offered, and from
-// verifier.preferred_vp_formats.zkp_req only when it did not. The
-// configuration is what the node holds NOW; a presentation answers
-// what the request object said THEN. On a rolling deployment those
-// differ, and reading the live config would refuse a wallet that
-// proved with exactly the circuit it was offered - reported as a
-// wallet problem, by the node that changed its mind.
-//
-// The fallback is not a safety valve but a migration: a session opened
-// before the field existed has nothing recorded, and the behaviour it
-// had is the behaviour it keeps. See
-// AuthorizationContext.OfferedZkpReqSystemIDs.
+// Bind to the original offer. Sessions predating offer snapshots can only
+// use the configurable systems available before content-addressed circuits.
 func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query openid4vp.CredentialQuery) openid4vp.ZkpReqRequest {
 	request := openid4vp.ZkpReqRequest{
 		QueryID:  query.ID,
@@ -142,13 +132,18 @@ func (c *Client) circuitZkRequestFor(authCtx *cache.AuthorizationContext, query 
 		// MSO validity period.
 		SourceFormat: query.Meta.SourceFormat,
 	}
+	ids, backends := c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems()
 	if authCtx != nil && authCtx.OfferedZkpReqSystemIDs != nil {
-		request.OfferedSystemIDs = offeredZkpReqIntersection(
-			authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems, request.SourceFormat)
-		return request
+		ids, backends = authCtx.OfferedZkpReqSystemIDs, authCtx.OfferedZkpReqProofSystems
 	}
-	request.OfferedSystemIDs = offeredZkpReqIntersection(
-		c.offeredZkpReqSystemIDs(), c.offeredZkpReqProofSystems(), request.SourceFormat)
+	offered := offeredZkpReqIntersection(ids, backends, request.SourceFormat)
+	// An updated policy can revoke a pinned circuit, never add one. Older
+	// sessions without a snapshot predate these systems and cannot enable them.
+	request.OfferedSystemIDs = slices.DeleteFunc(slices.Clone(offered), func(id string) bool {
+		backend, pinned := nymauth.PinnedBackend(id)
+		return pinned && (authCtx == nil || authCtx.OfferedZkpReqSystemIDs == nil || backends == nil ||
+			!slices.Contains(c.offeredZkpReqSystemIDs(), id) || !slices.Contains(c.offeredZkpReqProofSystems(), backend))
+	})
 	return request
 }
 
@@ -249,7 +244,7 @@ func (c *Client) offeredZkpReqProofSystems() []string {
 	if formats == nil || formats.ZkpReq == nil {
 		return nil
 	}
-	return formats.ZkpReq.ProofSystemValues
+	return formats.ZkpReq.Backends()
 }
 
 // circuitZkRawToken returns the whole vp_token ENVELOPE, as it
@@ -346,7 +341,11 @@ func (c *Client) circuitZkSessionFor(authCtx *cache.AuthorizationContext, channe
 		return circuitZkSession{}, fmt.Errorf("zkp_req: %w", err)
 	}
 
-	verifierInput, err := verifier.VerifierInput(c.cfg.Verifier.NymAuth.VerifierID)
+	id := c.cfg.Verifier.NymAuth.VerifierID
+	if id == "" && c.cfg.Verifier.NymAuth.V2 != nil {
+		id = clientID
+	}
+	verifierInput, err := verifier.VerifierInput(id)
 	if err != nil {
 		return circuitZkSession{}, fmt.Errorf("zkp_req: verifier.nym_auth.verifier_id: %w", err)
 	}

@@ -1,6 +1,10 @@
 package nymauth
 
-import "fmt"
+import (
+	"fmt"
+
+	nymv2 "github.com/sirosfoundation/siros-wallet-core/proving/nymauth"
+)
 
 // Proof systems a nym_auth circuit build can belong to, named by the
 // system_id a presentation states.
@@ -20,8 +24,8 @@ const (
 	SystemVegaNymAuth       = "urn:circuits:vega:nym_auth:v1"
 )
 
-// Systems names every proof system this package knows a system_id for,
-// in a stable order.
+// Systems lists the configurable circuit builds. Content-addressed builds
+// register separately from the wallet-core catalogue.
 func Systems() []string {
 	return []string{SystemLongfellowNymAuth, SystemVegaNymAuth}
 }
@@ -72,11 +76,17 @@ func ProofSystem(systemID string) (string, bool) {
 	case SystemVegaNymAuth:
 		return ProofSystemVega, true
 	default:
-		return "", false
+		return PinnedBackend(systemID)
 	}
 }
 
-// ProofSystems names every proof system this package knows, in the
+// PinnedBackend resolves the content-addressed systems supplied by wallet-core.
+func PinnedBackend(systemID string) (string, bool) {
+	c, ok := nymv2.Lookup(systemID)
+	return c.Backend, ok
+}
+
+// ProofSystems names every configurable proof system this package knows, in the
 // same order as Systems().
 func ProofSystems() []string {
 	return []string{ProofSystemLongfellow, ProofSystemVega}
@@ -99,12 +109,10 @@ const SourceFormatMsoMdoc = "mso_mdoc"
 // one of these - which is what the false second result is for at the
 // call site.
 func SourceFormat(systemID string) (string, bool) {
-	switch systemID {
-	case SystemLongfellowNymAuth, SystemVegaNymAuth:
+	if _, ok := ProofSystem(systemID); ok {
 		return SourceFormatMsoMdoc, true
-	default:
-		return "", false
 	}
+	return "", false
 }
 
 // Claim names a verified nym_auth presentation is published under,

@@ -1,5 +1,7 @@
 # Verifying nym_auth pseudonym proofs
 
+For the experimental 0.7 wallet and age-only proofs, see [Longfellow v2 verification](NYM_AUTH_V2.md). This guide covers Longfellow v1 and Vega. A single build can also enable the wallet-core backend.
+
 A `zkp_req` presentation carries **no credential**. It carries a
 zero-knowledge proof that some credential, signed by some issuer, satisfies
 the predicates this verifier asked for — and, where the request asked for

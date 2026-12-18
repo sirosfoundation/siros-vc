@@ -105,7 +105,11 @@ type ReqItem struct {
 	// results map. The rulebook requires it to be unique within the
 	// credential query; nothing here enforces that, because a duplicate
 	// is a thing a wallet should be tested against.
-	Return string `json:"return" yaml:"return"`
+	Return string `json:"return,omitempty" yaml:"return,omitempty"`
+
+	// EmptyReturn preserves an explicitly empty handle for conformance
+	// tests. An omitted handle is valid for v2 age_check assertions.
+	EmptyReturn bool `json:"-" yaml:"-"`
 
 	// Params are the function's parameters, passed through unchanged.
 	Params map[string]any `json:"params,omitempty" yaml:"params,omitempty"`
@@ -119,6 +123,12 @@ type ReqItem struct {
 // MarshalJSON flattens Extra alongside the known members.
 func (r ReqItem) MarshalJSON() ([]byte, error) {
 	type plain ReqItem // no methods, so no recursion
+	if r.Return == "" && (r.EmptyReturn || r.FnID != FunctionAgeCheck) {
+		return marshalWithExtra(struct {
+			plain
+			Return string `json:"return"`
+		}{plain: plain(r)}, r.Extra, "_req item")
+	}
 	return marshalWithExtra(plain(r), r.Extra, "_req item")
 }
 
@@ -134,6 +144,15 @@ func (r *ReqItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = ReqItem(known)
+	if r.FnID == FunctionAgeCheck && r.Return == "" {
+		var handle struct {
+			Return *string `json:"return"`
+		}
+		if err := json.Unmarshal(knownObject, &handle); err != nil {
+			return err
+		}
+		r.EmptyReturn = handle.Return != nil
+	}
 	r.Extra = extra
 	return nil
 }
@@ -148,7 +167,7 @@ func (r *ReqItem) UnmarshalJSON(data []byte) error {
 // both - so an operator talking to a wallet generation that wants the
 // envelope has to be able to send it without waiting for a release here.
 type ZkpReqFormat struct {
-	// omitzero, not omitempty, on both arrays below.
+	// omitzero, not omitempty, on the arrays below.
 	//
 	// The matcher's contract distinguishes an EMPTY list - a filter that
 	// nothing matches - from an ABSENT one, which is no filter at all.
@@ -162,6 +181,9 @@ type ZkpReqFormat struct {
 	// made this distinction by hand (it tests != nil), so only the JSON
 	// path was losing it.
 
+	// ProofBackendValues is the 0.7 spelling of the backend filter.
+	ProofBackendValues []string `json:"proof_backend_values,omitzero" yaml:"proof_backend_values,omitempty" doc_example:"[\"longfellow-libzk-v2-experimental\"]"`
+
 	// ProofSystemValues lists acceptable proof systems.
 	ProofSystemValues []string `json:"proof_system_values,omitzero" yaml:"proof_system_values,omitempty" doc_example:"[\"longfellow-libzk-v1\"]"`
 
@@ -169,9 +191,17 @@ type ZkpReqFormat struct {
 	// circuit catalog.
 	SystemIDValues []string `json:"system_id_values,omitzero" yaml:"system_id_values,omitempty" doc_example:"[\"urn:circuits:longfellow:nym_auth:v1\"]"`
 
-	// Extra carries any other member, flattened alongside the two above -
+	// Extra carries any other member, flattened alongside the filters above -
 	// including the envelope form's fn_id and input.
 	Extra map[string]any `json:"-" yaml:"-"`
+}
+
+// Backends returns the backend filter with the same precedence as the wallet.
+func (c ZkpReqFormat) Backends() []string {
+	if c.ProofBackendValues != nil {
+		return c.ProofBackendValues
+	}
+	return c.ProofSystemValues
 }
 
 // MarshalJSON flattens Extra alongside the known members.
@@ -259,10 +289,10 @@ func refuseNullFiltersYAML(unmarshal func(any) error, what string, names ...stri
 // UnmarshalJSON collects unknown members into Extra.
 func (c *ZkpReqFormat) UnmarshalJSON(data []byte) error {
 	if err := refuseNullFiltersJSON(data, "zkp_req client metadata",
-		"proof_system_values", "system_id_values"); err != nil {
+		"proof_backend_values", "proof_system_values", "system_id_values"); err != nil {
 		return err
 	}
-	knownObject, extra, err := splitMembers(data, "zkp_req client metadata", "proof_system_values", "system_id_values")
+	knownObject, extra, err := splitMembers(data, "zkp_req client metadata", "proof_backend_values", "proof_system_values", "system_id_values")
 	if err != nil {
 		return err
 	}
@@ -584,7 +614,10 @@ func isJSONNumber(literal string) bool {
 
 // MarshalYAML flattens Extra alongside the known members.
 func (r ReqItem) MarshalYAML() (any, error) {
-	m := map[string]any{"id": r.FnID, "return": r.Return}
+	m := map[string]any{"fn_id": r.FnID}
+	if r.Return != "" || r.EmptyReturn || r.FnID != FunctionAgeCheck {
+		m["return"] = r.Return
+	}
 	if r.Params != nil {
 		m["params"] = r.Params
 	}
@@ -609,10 +642,12 @@ func (r *ReqItem) UnmarshalYAML(unmarshal func(any) error) error {
 	// place the configured precision still exists.
 	var lexemes struct {
 		Params yamlValue `yaml:"params"`
+		Return *string   `yaml:"return"`
 	}
 	if err := unmarshal(&lexemes); err != nil {
 		return err
 	}
+	r.EmptyReturn = r.FnID == FunctionAgeCheck && r.Return == "" && lexemes.Return != nil
 	if lexemes.Params.value != nil {
 		if params, ok := lexemes.Params.value.(map[any]any); ok {
 			r.Params = nil
@@ -664,6 +699,9 @@ func (r *ReqItem) UnmarshalYAML(unmarshal func(any) error) error {
 // MarshalYAML flattens Extra alongside the known members.
 func (c ZkpReqFormat) MarshalYAML() (any, error) {
 	m := map[string]any{}
+	if c.ProofBackendValues != nil {
+		m["proof_backend_values"] = c.ProofBackendValues
+	}
 	if c.ProofSystemValues != nil {
 		m["proof_system_values"] = c.ProofSystemValues
 	}
@@ -681,7 +719,7 @@ func (c *ZkpReqFormat) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 	if err := refuseNullFiltersYAML(unmarshal, "zkp_req client metadata",
-		"proof_system_values", "system_id_values"); err != nil {
+		"proof_backend_values", "proof_system_values", "system_id_values"); err != nil {
 		return err
 	}
 	type plain ZkpReqFormat
@@ -692,7 +730,7 @@ func (c *ZkpReqFormat) UnmarshalYAML(unmarshal func(any) error) error {
 	*c = ZkpReqFormat(known)
 
 	extra, err := yamlExtra(unmarshal, "zkp_req client metadata",
-		"proof_system_values", "system_id_values")
+		"proof_backend_values", "proof_system_values", "system_id_values")
 	if err != nil {
 		return err
 	}

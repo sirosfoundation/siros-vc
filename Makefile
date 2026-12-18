@@ -211,7 +211,9 @@ help: ## Show this help message
 	$(info   make test-zknative            - Run the zknative tests (pkg/mdoc, internal/nymauth)   (requires zk-native-lib zk-native-lib-vega))
 	$(info )
 	$(info Local dev binaries (native ZK, produced outside the Docker image):)
-	$(info   make build-verifier-zknative  - Build the verifier binary with zknative to ./bin (dynamic-libc, needs LD_LIBRARY_PATH))
+	$(info   make test-nymv2               - Test the staged wallet-core bundle (see docs/verifier/NYM_AUTH_V2.md))
+	$(info   make build-verifier-nymv2     - Build with wallet-core alone, NYMV2_BUNDLE=0 for external circuits)
+	$(info   make build-verifier-zknative  - Build with Longfellow and Vega, add WITH_NYMV2=1 for wallet-core)
 	$(info   make build-zkvegaverifyworker - Build the isolated Vega ZK-verify subprocess worker to ./bin)
 	$(info )
 	$(info OpenID Conformance Suite:)
@@ -675,7 +677,7 @@ test-zknative: bbs-native-lib-staged zk-native-lib-staged zk-native-lib-vega-sta
 	@# without its proof being looked at - the stub refuses everything,
 	@# so no default-build test can reach that code.
 	CGO_ENABLED=1 LD_LIBRARY_PATH=$(ZKNATIVE_LD_PATH) \
-		go test -tags $(ZKNATIVE_TAG),$(BBSNATIVE_TAG) -v ./pkg/mdoc/... ./internal/nymauth/... ./internal/verifier/...
+		go test -tags $(ZKNATIVE_TAG),$(BBSNATIVE_TAG) -v ./pkg/mdoc/... ./internal/nymauth/... ./internal/verifier/... ./internal/configuration
 
 # DIDComm v2.1 Test targets
 test-didcomm: ## Test DIDComm v2.1 implementation
@@ -1038,10 +1040,38 @@ build-verifier-zknative: bbs-native-lib-ensure zk-native-lib-ensure zk-native-li
 	$(info Building verifier with native ZK/PPID proof verification)
 	$(CGO_ENABLED_DYNAMIC) GOOS=$(BUILD_OS) GOARCH=$(BUILD_ARCH) \
 		CGO_CFLAGS="-I$(CURDIR)/$(ZK_CRED_LONGFELLOW_STAGE)/include" \
-		CGO_LDFLAGS="-L$(CURDIR)/$(ZK_CRED_LONGFELLOW_STAGE)/lib -lzk_cred_longfellow" \
+		CGO_LDFLAGS="$(CGO_LDFLAGS) -L$(CURDIR)/$(ZK_CRED_LONGFELLOW_STAGE)/lib -lzk_cred_longfellow" \
 		go build -tags $(ZKNATIVE_TAG),$(BBSNATIVE_TAG) $(BUILD_FLAGS) -o ./bin/$(NAME)_verifier-zknative \
 		$(LDFLAGS_DYNAMIC) ./cmd/verifier/
 	@echo "Run with: LD_LIBRARY_PATH=$(ZKNATIVE_LD_PATH) ./bin/$(NAME)_verifier-zknative"
+
+# wallet-core supplies one host-native bundle. The Go import is pinned in go.mod.
+ZKP_GO_BUNDLE ?= $(CURDIR)/third_party/siros-zkp-go-ffi
+override ZKP_GO_BUNDLE := $(abspath $(ZKP_GO_BUNDLE))
+NYMV2_BUNDLE ?= 1
+export ZKP_GO_BUNDLE NYMV2_BUNDLE
+comma := ,
+NYMV2_TAGS = nymv2$(if $(filter 1,$(NYMV2_BUNDLE)),$(comma)nymv2bundle)
+NYMV2_LINK = -L$(ZKP_GO_BUNDLE)/lib
+.PHONY: zk-native-lib-v2-staged build-verifier-nymv2 test-nymv2
+
+zk-native-lib-v2-staged: _check-native-host
+	@test -f "$(ZKP_GO_BUNDLE)/lib/libsiros_zkp_go_ffi.a" || { echo "Set ZKP_GO_BUNDLE to the wallet-core go-cabi directory" >&2; exit 1; }
+	@version=$$(go list -m -f '{{.Version}}' github.com/sirosfoundation/siros-wallet-core/proving) && \
+		test "$${version##*-}" = "$$(cut -c1-12 "$(ZKP_GO_BUNDLE)/REVISION")" || { echo "wallet-core bundle differs from go.mod" >&2; exit 1; }
+	@cd "$(ZKP_GO_BUNDLE)" && { if command -v sha256sum >/dev/null; then sha256sum --check --quiet SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi; }
+
+build-verifier-nymv2: zk-native-lib-v2-staged ## Build with only the wallet-core ZK backend
+	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go build -tags "$(NYMV2_TAGS)" $(LDFLAGS_DYNAMIC) -o bin/$(NAME)_verifier-nymv2 ./cmd/verifier/
+
+test-nymv2: zk-native-lib-v2-staged ## Check Wasm presentations through the service
+	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go test -count=1 -tags "$(NYMV2_TAGS)" ./internal/nymauth/... ./internal/verifier/apiv1 ./internal/configuration ./pkg/openid4vp
+
+ifeq ($(WITH_NYMV2),1)
+test-zknative build-verifier-zknative: zk-native-lib-v2-staged
+test-zknative build-verifier-zknative: ZKNATIVE_TAG = zknative,$(NYMV2_TAGS)
+test-zknative build-verifier-zknative: export CGO_LDFLAGS += $(NYMV2_LINK)
+endif
 
 build-zkvegaverifyworker: bbs-native-lib-ensure zk-native-lib-vega-ensure ## Build the isolated Vega ZK-verify subprocess worker
 	$(info Building zkvegaverifyworker)
@@ -1059,15 +1089,14 @@ build-zkvegaverifyworker: bbs-native-lib-ensure zk-native-lib-vega-ensure ## Bui
 
 docker-build: $(addprefix docker-build-,$(SERVICES)) ## Build all Docker images
 
-# The Dockerfile itself fetches and builds the native libraries inside the
-# builder stage (see dockerfiles/worker), so no host-side staging prereq
-# fires here. Verifier picks up Longfellow + Vega via the runtime-verifier
-# stage; other workers use the plain runtime stage.
+# The verifier builds Longfellow and Vega inside the builder. WITH_NYMV2=1
+# also links the core bundle staged in third_party for the target platform.
 define DOCKER_BUILD_WORKER_TEMPLATE
 docker-build-$(1): _check-reserved-tag $$(GOBUILD_PREREQ) ## Build Docker image for $(1)
 	$$(info Docker Building $(1) with tag: $$(VERSION))
 	docker build --build-arg SERVICE_NAME=$(1) \
 		--target $$(if $$(filter verifier,$(1)),runtime-verifier,runtime) \
+		$$(if $$(filter verifier,$(1)),--build-arg WITH_NYMV2=$$(WITH_NYMV2)) \
 		$$(if $$(filter apigw,$(1)),--build-arg BUILDTAG=$$(VERSION)) \
 		--build-arg GOBUILD_IMAGE=$$(GOBUILD_IMAGE) \
 		--tag $$(call docker-tag,$(1),$$(VERSION)) \

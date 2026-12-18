@@ -14,6 +14,9 @@ package verifier
 // stub that returned a nil error would be handing that work back as a
 // successful verification of a proof nothing looked at.
 
+// NativeAvailable reports whether the configurable Longfellow and Vega backends are linked.
+const NativeAvailable = false
+
 // NativeVerifier is the no-native-library build's stand-in. It holds
 // nothing, because a build without the tag can never construct one.
 type NativeVerifier struct{}

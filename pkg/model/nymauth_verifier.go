@@ -1,6 +1,6 @@
 package model
 
-// NymAuthVerifier configures verification of nym_auth pseudonym proofs.
+// NymAuthVerifier configures verification of nym_auth proofs.
 //
 // Separate from zk_circuits, which is the mdoc ZK path: that one
 // resolves a circuit by the zkSystemId a presented document names,
@@ -17,7 +17,8 @@ type NymAuthVerifier struct {
 	// SHA-256 of it is verifier_input - the value that scopes every
 	// pseudonym to this Verifier.
 	//
-	// CONFIGURED, and never derived from client_id. Rulebook v0.4
+	// For v2 this is an optional additional pin on the signed request's client_id.
+	// Longfellow v1 and Vega require a configured value. Rulebook v0.4
 	// defines exactly two forms and the whole string is hashed,
 	// prefix included:
 	//
@@ -32,7 +33,11 @@ type NymAuthVerifier struct {
 	// about a person rather than an error anyone sees.
 	//
 	// See pkg/nymauth.CheckVerifierID.
-	VerifierID string `yaml:"verifier_id,omitempty" validate:"required_if=Enable true" doc_example:"\"x509_san_dns:verifier.example\""`
+	VerifierID string `yaml:"verifier_id,omitempty" doc_example:"\"x509_san_dns:verifier.example\""`
+
+	// V2 opts in to the nym_auth 0.7 wire format and the pinned v2 catalogue.
+	// The system IDs in preferred_vp_formats.zkp_req are its allowlist.
+	V2 *NymAuthV2 `yaml:"v2,omitempty"`
 
 	// Circuits is where the circuit builds this Verifier will load
 	// come from.
@@ -41,7 +46,7 @@ type NymAuthVerifier struct {
 	// ProofTimeSkewSeconds is how far into the future of this
 	// verifier's clock a presentation's proof_time may be.
 	//
-	// T is the PROVER'S: the circuit binds all 20 bytes of it into
+	// The prover supplies T. The circuit binds the UTC second into
 	// its public inputs, so only the prover knows which second it
 	// proved at. This window, with ProofTimeMaxAgeSeconds, is what
 	// makes accepting its value safe - without one a holder could
@@ -62,6 +67,13 @@ type NymAuthVerifier struct {
 	// refused, never clamped. Zero means the shared recommendation of
 	// 600 seconds.
 	ProofTimeMaxAgeSeconds int `yaml:"proof_time_max_age_seconds,omitempty" validate:"gte=0" doc_example:"600"`
+}
+
+// NymAuthV2 selects the source for the pinned Longfellow v2 circuits.
+type NymAuthV2 struct {
+	// CircuitDir is a local directory containing the compressed LFC3 archives.
+	// An empty directory name selects the nymv2bundle build's embedded archives.
+	CircuitDir string `yaml:"circuit_dir,omitempty" doc_example:"/etc/vc/nym-v2"`
 }
 
 // NymAuthCircuits configures which circuit builds may be loaded, and

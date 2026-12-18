@@ -144,6 +144,40 @@ type ZkpPresentation struct {
 // vpToken is the RAW TEXT, because a repeated JSON member cannot be
 // seen after decoding: Go's decoder silently keeps the last.
 func ValidateZkpReqResponse(vpToken []byte, request ZkpReqRequest) ([]ZkpPresentation, error) {
+	elements, err := ReadZkpReqResponse(vpToken, request)
+	if err != nil {
+		return nil, err
+	}
+	presentations := make([]ZkpPresentation, 0, len(elements))
+	for _, element := range elements {
+		presentation, err := element.Validate(request)
+		if err != nil {
+			return nil, err
+		}
+		presentations = append(presentations, presentation)
+	}
+	return presentations, nil
+}
+
+// EncodedZkpPresentation holds one unverified presentation for backend dispatch.
+// The selected backend must bind it to the original request before releasing claims.
+type EncodedZkpPresentation struct {
+	CBOR    []byte
+	members map[string]cbor.RawMessage
+}
+
+// SystemID is an untrusted routing hint. A malformed ID cannot select a backend.
+func (p EncodedZkpPresentation) SystemID() string {
+	var id string
+	if cborInto(p.members["system_id"], &id) != nil {
+		return ""
+	}
+	return id
+}
+
+// ReadZkpReqResponse enforces the common JSON and CBOR envelope once, keeping the
+// exact CBOR for backends that verify the complete presentation.
+func ReadZkpReqResponse(vpToken []byte, request ZkpReqRequest) ([]EncodedZkpPresentation, error) {
 	if err := refuseDuplicateJSONMembers(vpToken); err != nil {
 		return nil, err
 	}
@@ -177,15 +211,23 @@ func ValidateZkpReqResponse(vpToken []byte, request ZkpReqRequest) ([]ZkpPresent
 			"%d presentations for a query that did not set multiple", len(elements))
 	}
 
-	presentations := make([]ZkpPresentation, 0, len(elements))
+	out := make([]EncodedZkpPresentation, 0, len(elements))
 	for _, element := range elements {
-		presentation, err := validateZkpPresentation(element, request)
+		var encoded string
+		if err := strictDecode(element, &encoded); err != nil {
+			return nil, refuse(ReasonPresentationNotString, "a presentation is not a JSON string")
+		}
+		decoded, err := decodeCanonicalBase64URL(encoded)
+		if err != nil {
+			return nil, refuse(ReasonPresentationNotBase64URL, "%v", err)
+		}
+		members, err := decodeZkpPresentationCBOR(decoded)
 		if err != nil {
 			return nil, err
 		}
-		presentations = append(presentations, presentation)
+		out = append(out, EncodedZkpPresentation{decoded, members})
 	}
-	return presentations, nil
+	return out, nil
 }
 
 // presentationMembers are the only members a presentation may carry.
@@ -195,21 +237,9 @@ var presentationMembers = []string{"system_id", "proof", "issuer_key_set", "proo
 // proof_time is required only for mso_mdoc, which rule 8 handles.
 var requiredPresentationMembers = []string{"system_id", "proof", "issuer_key_set", "results"}
 
-func validateZkpPresentation(element json.RawMessage, request ZkpReqRequest) (ZkpPresentation, error) {
-	var encoded string
-	if err := strictDecode(element, &encoded); err != nil {
-		return ZkpPresentation{}, refuse(ReasonPresentationNotString, "a presentation is not a JSON string")
-	}
-	decoded, err := decodeCanonicalBase64URL(encoded)
-	if err != nil {
-		return ZkpPresentation{}, refuse(ReasonPresentationNotBase64URL, "%v", err)
-	}
-
-	members, cborErr := decodeZkpPresentationCBOR(decoded)
-	if cborErr != nil {
-		return ZkpPresentation{}, cborErr
-	}
-
+// Validate binds a Longfellow v1 or Vega presentation to its request.
+func (p EncodedZkpPresentation) Validate(request ZkpReqRequest) (ZkpPresentation, error) {
+	members := p.members
 	for name := range members {
 		if !slices.Contains(presentationMembers, name) {
 			return ZkpPresentation{}, refuse(ReasonPresentationUnknownMember, "unknown member %q", name)

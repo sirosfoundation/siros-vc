@@ -177,7 +177,7 @@ func TestTheModelProducesEveryAcceptedShape(t *testing.T) {
 func TestShapesWithNoTypedRepresentationSurviveAnyway(t *testing.T) {
 	for _, tc := range []struct{ name, in string }{
 		{"an item with no id", `{"id":"q","format":"zkp_req","meta":{},"_req":[{"return":"h"}]}`},
-		{"an item with no return", `{"id":"q","format":"zkp_req","meta":{},"_req":[{"fn_id":"age_check"}]}`},
+		{"a pseudonym with no return", `{"id":"q","format":"zkp_req","meta":{},"_req":[{"fn_id":"pseudonym"}]}`},
 		{"an empty req array", `{"id":"q","format":"zkp_req","meta":{},"_req":[]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -369,7 +369,7 @@ func TestBadRequestsAreEmittedUnchanged(t *testing.T) {
 		{
 			name: "an empty req, and an empty handle",
 			query: CredentialQuery{ID: "q", Format: FormatZkpReq, Meta: MetaQuery{DoctypeValue: "d"},
-				Req: []ReqItem{{FnID: FunctionAgeCheck, Return: ""}}},
+				Req: []ReqItem{{FnID: FunctionAgeCheck, EmptyReturn: true}}},
 			want: `{"id":"q","format":"zkp_req","meta":{"doctype_value":"d"},"_req":[{"fn_id":"age_check","return":""}]}`,
 		},
 	} {

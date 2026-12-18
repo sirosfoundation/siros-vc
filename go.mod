@@ -54,6 +54,7 @@ require (
 	github.com/sirosfoundation/go-spocp v0.1.0
 	github.com/sirosfoundation/go-trust v0.34.0
 	github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0
+	github.com/sirosfoundation/siros-wallet-core/proving v0.0.0-20261218144529-9409fbdbd323
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/stretchr/testify v1.12.1
 	github.com/swaggo/files/v2 v2.0.2

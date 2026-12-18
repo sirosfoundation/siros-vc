@@ -9,6 +9,9 @@ import (
 	"github.com/sirosfoundation/siros-vc/internal/nymauth/verifier/zknative"
 )
 
+// NativeAvailable reports whether the configurable Longfellow and Vega backends are linked.
+const NativeAvailable = true
+
 // NativeVerifier checks nym_auth proofs through zk-cred-longfellow's C
 // ABI. Real in a build with the "zknative" tag; see native_stub.go for
 // what every other build gets, and internal/nymauth/verifier/zknative for

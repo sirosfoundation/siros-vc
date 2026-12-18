@@ -172,6 +172,29 @@ jobs:
             echo "::error::docs/CONFIGURATION.md is out of date. Run 'make gen-config-docs' and commit the result."
             exit 1
           fi
+
+  wallet-core:
+    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@9409fbdbd32333531471e7761f0ab6168ed0d7b2
+    permissions:
+      contents: read
+    with:
+      revision: 9409fbdbd32333531471e7761f0ab6168ed0d7b2
+
+  wallet-core-arm64:
+    needs: wallet-core
+    name: Wallet-core proof verification (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: siros-zkp-go-linux-arm64
+          path: third_party/siros-zkp-go-ffi
+      - run: make test-nymv2
+
   # The zknative build tag gates pkg/mdoc's cgo path onto
   # zk-cred-longfellow's C ABI. Until this job existed, neither that cgo
   # code nor any of its four tagged test files was ever compiled by CI —
@@ -182,6 +205,7 @@ jobs:
   # https://zk-circuits.fly.dev is unreachable (6fe7e96a and its sibling
   # guard), so a catalog outage cannot redden this job.
   zknative:
+    needs: wallet-core
     name: Native ZK verification (cgo)
     runs-on: ubuntu-latest
     steps:
@@ -287,14 +311,20 @@ jobs:
           make zk-native-lib
           make zk-native-lib-vega
 
-      - name: Run the zknative-tagged tests
-        run: make test-zknative
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: siros-zkp-go-linux-amd64
+          path: third_party/siros-zkp-go-ffi
+      - name: Verify the wallet-core backend with external circuits
+        run: make test-nymv2 NYMV2_BUNDLE=0
+      - name: Test Longfellow, Vega and wallet-core together with embedded circuits
+        run: make test-zknative WITH_NYMV2=1
 
       # Compiling the tests is not the same as compiling the binary that
       # ships: build-verifier-zknative exercises the link step the tests
       # never reach.
       - name: Build the verifier with the tag
-        run: make build-verifier-zknative
+        run: make build-verifier-zknative WITH_NYMV2=1
 
       # The Vega path runs in a separate process, so the verifier binary
       # above links none of it - this is the only step that compiles and

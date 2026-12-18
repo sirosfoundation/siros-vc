@@ -487,6 +487,7 @@ func TestCircuitZkRedirectResponseModeIsEnforcedByTheHandler(t *testing.T) {
 		// before any circuit is loaded, and this is about reaching it.
 		client.nymAuthCircuits, err = circuits.NewAllowlist(model.NymAuthCircuits{})
 		require.NoError(t, err)
+		client.registerCircuitBackends()
 		client.cfg.Verifier.NymAuth.VerifierID = "verifier.example"
 		client.cfg.Verifier.PreferredVPFormats = &openid4vp.VPFormatsSupported{
 			ZkpReq: &openid4vp.ZkpReqFormat{

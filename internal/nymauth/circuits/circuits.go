@@ -1,17 +1,8 @@
 // Package circuits resolves which nym_auth circuit build a verifier
 // may load, and produces its bytes.
 //
-// Everything here is cgo-free and has no opinion about proofs: it
-// decides WHICH artifact, checks that the artifact is the one the
-// operator allowed, and hands over the bytes. Loading them into a
-// verifier handle needs the native library and lives behind the
-// zknative build tag.
-//
-// The split is deliberate. The ways to get this wrong - an entry
-// naming the wrong system or configuration, an artifact that is not
-// the one allowed, two entries claiming one of each - are all decidable
-// without a circuit, and a package that needs a 1 MB artifact and a C
-// toolchain to test is one that gets tested less.
+// Configurable builds resolve to pinned artifact bytes. Wallet-core systems
+// provide a ready-to-use verifier for each allowed content-addressed circuit.
 package circuits
 
 import (
@@ -28,6 +19,7 @@ import (
 
 	"github.com/sirosfoundation/siros-vc/internal/nymauth"
 	"github.com/sirosfoundation/siros-vc/pkg/model"
+	nymv2 "github.com/sirosfoundation/siros-wallet-core/proving/nymauth"
 )
 
 // ErrNoSuchCircuit is returned when nothing in the allowlist implements
@@ -130,7 +122,8 @@ func (s selector) String() string { return s.systemID + " " + s.config + " " + s
 // Allowlist is the set of builds a Verifier may load, by proof system
 // and configuration.
 type Allowlist struct {
-	byKey map[circuitKey]Entry
+	pinned map[string]*nymv2.Verifier
+	byKey  map[circuitKey]Entry
 
 	// bySelector is what a presentation resolves through: the three
 	// parts of a key that a presentation and the resolved issuer key
@@ -440,6 +433,9 @@ func (a *Allowlist) Allowed() []string {
 	out := make([]string, 0, len(a.byKey))
 	for key := range a.byKey {
 		out = append(out, key.String())
+	}
+	for id := range a.pinned {
+		out = append(out, id)
 	}
 	sort.Strings(out)
 	return out

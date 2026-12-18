@@ -45,12 +45,13 @@ export const reqSchema = v.pipe(
                     typeof item === "object" &&
                     !Array.isArray(item) &&
                     typeof item.fn_id === "string" &&
-                    typeof item.return === "string" &&
+                    (typeof item.return === "string" ||
+                        (item.fn_id === "age_check" && item.return === undefined)) &&
                     (item.params === undefined ||
                         (typeof item.params === "object" &&
                             item.params !== null &&
                             !Array.isArray(item.params))),
             ),
-        "req must be an array of {fn_id, return, params?} items",
+        "req items require fn_id and a return handle unless they assert age_check",
     ),
 );

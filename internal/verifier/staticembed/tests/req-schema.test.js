@@ -60,6 +60,13 @@ describe("reqSchema", () => {
         assert.equal(result.output[0].params, req[0].params);
     });
 
+    it("keeps an age-only assertion without adding a result handle", () => {
+        const age = [{ fn_id: "age_check", params: { range: "16+" } }];
+        const result = v.safeParse(reqSchema, age);
+        assert.equal(result.success, true);
+        assert.deepEqual(result.output, age);
+    });
+
     // Validating without rebuilding must not become validating nothing.
     it("still refuses a req that is not an array of well-formed items", () => {
         for (const bad of [
@@ -68,6 +75,7 @@ describe("reqSchema", () => {
             [null],
             ["a string item"],
             [{ return: "h" }],                          // no fn_id
+            [{ fn_id: "age_check", return: null }],
             [{ fn_id: "f" }],                           // no return
             [{ fn_id: 7, return: "h" }],                // fn_id not a string
             [{ fn_id: "f", return: 7 }],                // return not a string

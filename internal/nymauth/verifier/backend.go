@@ -1,12 +1,42 @@
 package verifier
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
-// Backend is one proof system's nym_auth verifier.
+// PresentationBackend checks one full proof using the verifier's own session.
+// Longfellow v1 and Vega use the per-pseudonym Backend below. Other systems
+// may verify all predicates in one call, including proofs with no pseudonym.
+type PresentationBackend func(context.Context, PresentationRequest, openid4vp.EncodedZkpPresentation) (VerifiedPresentation, error)
+
+type PresentationRequest struct {
+	Query         openid4vp.CredentialQuery
+	Offer         openid4vp.ZkpReqRequest
+	ClientID      string
+	Transcript    []byte
+	VerifierInput [32]byte
+	Now           time.Time
+}
+
+// VerifiedPresentation contains only claims the caller may publish.
+type VerifiedPresentation struct {
+	SystemID, ProofTime string
+	Satisfied           []string
+	Pseudonyms          map[string][]byte
+	ReqSet              *int
+}
+
+type IssuerTrust func(ctx context.Context, der []byte, docType string, now time.Time) error
+
+var ErrProofRejected = errors.New("nymauth: proof did not verify")
+
+// Backend is one proof system's per-pseudonym verifier.
 //
 // Both systems answer the same question - does this proof hold for the
 // statement this Verifier named, and what pseudonym does it reveal -

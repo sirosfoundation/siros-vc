@@ -394,6 +394,14 @@ For convenience all services can be built inside a Docker container.
 
 Set the image version with `VERSION=x.x.x` (default: `latest`).
 
+### Wallet-core proof backend
+
+[Longfellow v2 for `zkp_req`](docs/verifier/NYM_AUTH_V2.md) supports experimental
+fixed-layout, item and age-only proofs. The verifier image workflow links the
+wallet-core bundle alongside Longfellow v1 and Vega. Enable only the intended
+systems in `verifier.nym_auth` and the advertised offer. For a local binary,
+stage the core bundle and run `make build-verifier-zknative WITH_NYMV2=1`.
+
 ### Native ZK/PPID proof verification
 
 vc-verifier can verify "mso_mdoc_zk" presentations natively for **two**

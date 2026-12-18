@@ -93,12 +93,18 @@ RUN if [ "$SERVICE_NAME" = "verifier" ]; then \
 # an empty GOARCH makes Go target the native host arch. A hardcoded amd64
 # default silently cross-targets amd64 on arm64 and fails on the aarch64 gcc.
 ARG TARGETARCH
+ARG WITH_NYMV2=0
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     if [ "$SERVICE_NAME" = "verifier" ]; then \
         TAGS="$BUILD_TAGS,zknative"; \
         export CGO_CFLAGS="-I/go/src/app/third_party/zk-cred-longfellow/include"; \
         export CGO_LDFLAGS="-L/go/src/app/third_party/zk-cred-longfellow/lib -lzk_cred_longfellow"; \
+        if [ "$WITH_NYMV2" = 1 ]; then \
+            make zk-native-lib-v2-staged || exit 1; \
+            TAGS="$TAGS,nymv2,nymv2bundle"; \
+            export CGO_LDFLAGS="$CGO_LDFLAGS -L$PWD/third_party/siros-zkp-go-ffi/lib"; \
+        fi; \
     else \
         TAGS="$BUILD_TAGS"; \
     fi && \

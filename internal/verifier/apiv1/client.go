@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
+
 	"errors"
 	"fmt"
 	"github.com/sirosfoundation/siros-vc/pkg/claimpath"
@@ -32,6 +33,7 @@ import (
 	"github.com/sirosfoundation/siros-vc/pkg/jose"
 	"github.com/sirosfoundation/siros-vc/pkg/logger"
 	"github.com/sirosfoundation/siros-vc/pkg/model"
+
 	"github.com/sirosfoundation/siros-vc/pkg/oauth2"
 	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 	"github.com/sirosfoundation/siros-vc/pkg/pki"
@@ -68,6 +70,7 @@ type Client struct {
 	// circuit_zk presentation is refused without it: nothing outside
 	// the allowlist is ever loaded.
 	nymAuthCircuits *circuits.Allowlist
+	zkBackends      map[string]circuitZkBackend
 
 	// nymAuthVerifiers caches one loaded circuit per build - proof
 	// system, pseudonym configuration AND issuer algorithm, which is
@@ -175,10 +178,11 @@ func New(ctx context.Context, db *db.Service, notify *notify.Service, cacheServi
 	// about the configuration. Config load already checks the same
 	// thing; this is where the resolved value is kept.
 	if c.cfg.Verifier.NymAuth.Enable {
-		c.nymAuthCircuits, err = circuits.NewAllowlist(c.cfg.Verifier.NymAuth.Circuits)
+		c.nymAuthCircuits, err = circuits.NewVerifierAllowlist(ctx, c.cfg.Verifier)
 		if err != nil {
 			return nil, err
 		}
+		c.registerCircuitBackends()
 		c.log.Info("nym_auth verification enabled", "allowed", c.nymAuthCircuits.Allowed())
 	}
 
@@ -963,8 +967,12 @@ func (c *Client) mapVerifiedOIDCClaims(authCtx *cache.AuthorizationContext, scop
 		if scopeFormats[scope] == FormatMDoc || scopeFormats[scope] == FormatMDocZK {
 			shape = claimpath.MDocQualified()
 		}
+		var queryID string
+		if scopeFormats[scope] == FormatZkpReq {
+			queryID = queryIDForScopeIn(authCtx.ScopeQueryIDs, scope)
+		}
 		for _, cc := range scopeCredentials[scope] {
-			presentations = append(presentations, openid4vp.Presentation{Shape: shape, Claims: cc.Credential})
+			presentations = append(presentations, openid4vp.Presentation{QueryID: queryID, Shape: shape, Claims: cc.Credential})
 		}
 	}
 

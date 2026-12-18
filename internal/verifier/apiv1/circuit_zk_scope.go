@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirosfoundation/siros-vc/internal/helpers"
 	"github.com/sirosfoundation/siros-vc/internal/nymauth"
+	"github.com/sirosfoundation/siros-vc/internal/nymauth/verifier"
 	"github.com/sirosfoundation/siros-vc/internal/verifier/cache"
 	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 	"github.com/sirosfoundation/siros-vc/pkg/sdjwtvc"
@@ -110,31 +111,30 @@ func (c *Client) verifyCircuitZkScope(
 	query openid4vp.CredentialQuery,
 	dcAPI bool,
 	responseURI string,
-) ([]sdjwtvc.CredentialCache, error) {
-	if c.nymAuthCircuits == nil {
+) ([]sdjwtvc.CredentialCache, CredentialFormat, error) {
+	if c.zkBackends == nil {
 		// Advertised as a circuit_zk verifier by its own request and
 		// unable to check one. Refused rather than passed, because
 		// everything upstream is real and returning no error would
 		// hand it back as a verified presentation.
-		return nil, c.zkpReqError(scope, "scope was requested as zkp_req but verifier.nym_auth is not enabled",
+		return nil, "", c.zkpReqError(scope, "scope was requested as zkp_req but verifier.nym_auth is not enabled",
 			fmt.Errorf("verifier.nym_auth is not enabled"))
 	}
 
 	raw, err := circuitZkRawToken(vpResponse, query.ID)
 	if err != nil {
-		return nil, c.zkpReqError(scope, "no zkp_req presentation for scope", err, "query_id", query.ID)
+		return nil, "", c.zkpReqError(scope, "no zkp_req presentation for scope", err, "query_id", query.ID)
 	}
 
-	// Shape, and binding to what THIS request offered. Nothing here
-	// is a verified fact yet; a pseudonym is the holder's claim.
-	presentations, err := openid4vp.ValidateZkpReqResponse(raw, c.circuitZkRequestFor(authCtx, query))
+	request := c.circuitZkRequestFor(authCtx, query)
+	presentations, err := openid4vp.ReadZkpReqResponse(raw, request)
 	if err != nil {
-		return nil, c.zkpReqError(scope, "zkp_req presentation refused", err, "query_id", query.ID)
+		return nil, "", c.zkpReqError(scope, "zkp_req presentation refused", err, "query_id", query.ID)
 	}
 
 	channel := circuitZkChannelFor(dcAPI)
 	if err := checkCircuitZkResponseMode(channel, authCtx); err != nil {
-		return nil, c.zkpReqError(scope, "zkp_req response mode refused", err, "channel", channel)
+		return nil, "", c.zkpReqError(scope, "zkp_req response mode refused", err, "channel", channel)
 	}
 
 	// Through zkpReqError, not returned raw: a raw error leaves the
@@ -145,90 +145,112 @@ func (c *Client) verifyCircuitZkScope(
 	// the way.
 	thumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
 	if err != nil {
-		return nil, c.zkpReqError(scope, "no reader key thumbprint for the zkp_req session transcript", err)
+		return nil, "", c.zkpReqError(scope, "no reader key thumbprint for the zkp_req session transcript", err)
 	}
 	origin := ""
 	if dcAPI {
 		if origin, err = c.dcAPIOriginFor(authCtx); err != nil {
-			return nil, c.zkpReqError(scope, "cannot determine the DC API origin for the zkp_req session transcript", err)
+			return nil, "", c.zkpReqError(scope, "cannot determine the DC API origin for the zkp_req session transcript", err)
 		}
 	}
 
 	session, err := c.circuitZkSessionFor(authCtx, channel, origin, authCtx.ClientID, authCtx.Nonce,
 		responseURI, query.Meta.DoctypeValue, thumbprint)
 	if err != nil {
-		return nil, c.zkpReqError(scope, "cannot build the zkp_req session transcript", err, "dc_api", dcAPI)
+		return nil, "", c.zkpReqError(scope, "cannot build the zkp_req session transcript", err, "dc_api", dcAPI)
 	}
 
+	input := verifier.PresentationRequest{
+		Query: query, Offer: request, ClientID: authCtx.ClientID,
+		Transcript: session.Transcript, VerifierInput: session.VerifierInput, Now: time.Now(),
+	}
+	return c.verifyCircuitProofs(ctx, scope, input, presentations)
+}
+
+type circuitZkBackend struct {
+	format CredentialFormat
+	verify verifier.PresentationBackend
+}
+
+func (c *Client) authorizeDocumentSigner(ctx context.Context, der []byte, docType string, now time.Time) error {
+	_, err := c.circuitZkIssuerKey(ctx, openid4vp.ZkpPresentation{IssuerKeySet: [][]byte{der}}, docType, now)
+	return err
+}
+
+func (c *Client) registerCircuitBackends() {
+	c.zkBackends = make(map[string]circuitZkBackend)
+	for _, entry := range c.cfg.Verifier.NymAuth.Circuits.Allow {
+		c.zkBackends[entry.SystemID] = circuitZkBackend{FormatMDocZK, c.verifyNativeCircuit}
+	}
+	skew, maxAge := c.circuitZkTolerance()
+	for id, backend := range c.nymAuthCircuits.Pinned() {
+		c.zkBackends[id] = circuitZkBackend{FormatZkpReq, verifier.NewLongfellowV2(backend, c.cfg.Verifier.NymAuth.VerifierID, skew, maxAge, c.authorizeDocumentSigner)}
+	}
+}
+
+func (c *Client) verifyCircuitProofs(ctx context.Context, scope string, input verifier.PresentationRequest, presentations []openid4vp.EncodedZkpPresentation) ([]sdjwtvc.CredentialCache, CredentialFormat, error) {
 	credentials := make([]sdjwtvc.CredentialCache, 0, len(presentations))
-	for _, presentation := range presentations {
-		// Q comes from the presentation's own issuer chain, and the
-		// chain is evaluated by the trust layer before the key is
-		// looked at. The circuit proves the credential was signed by
-		// Q; the PDP vouches that Q belongs to a trusted issuer.
-		// See circuitZkIssuerKey for why neither half is enough.
-		//
-		// Per presentation, not once per response: a response may
-		// carry presentations from different issuers, and verifying
-		// the second against the first's key would be verifying it
-		// against a key its issuer never held.
-		//
-		// session.DocType is the REQUEST's docType - the response
-		// does not get to choose the trust policy it is judged under.
-		// T first: it is the prover's, and a presentation whose T is
-		// outside this verifier's window is refused before any work
-		// is done on its behalf.
-		proofTime, err := c.circuitZkProofTime(presentation, time.Now())
-		if err != nil {
-			return nil, c.zkpReqError(scope, "zkp_req proof_time refused", err,
-				"system_id", presentation.SystemID, "proof_time", presentation.ProofTimeText)
+	var format CredentialFormat
+	for _, proof := range presentations {
+		id := proof.SystemID()
+		backend, ok := c.zkBackends[id]
+		if !ok || !slices.Contains(input.Offer.OfferedSystemIDs, id) || (format != "" && format != backend.format) {
+			err := &openid4vp.ZkpReqResponseError{Reason: openid4vp.ReasonSystemIDNotOffered, Detail: "presentation has no matching offered backend"}
+			return nil, "", c.zkpReqError(scope, "zkp_req presentation refused", err)
 		}
-		presentationSession := session
-		presentationSession.Now = proofTime
-		presentationSession.NowSource = proofTimeSource
-
-		// T and where it came from, before the proof is checked. A
-		// time-binding mismatch is otherwise indistinguishable from a
-		// bad proof, and this line is what tells the two apart in a
-		// log.
-		//
-		// Here rather than once per response, because T is the
-		// PROVER's: circuitZkSessionFor deliberately leaves Now unset,
-		// so logging it before this loop printed 0001-01-01T00:00:00Z
-		// and an empty source for every response - the one line meant
-		// to explain a time-binding failure, saying nothing about the
-		// time anything was bound to.
-		c.log.Debug("zkp_req proof time", "scope", scope, "system_id", presentation.SystemID,
-			"t", presentationSession.Now.UTC().Format(openid4vp.ProofTimeLayout),
-			"t_source", presentationSession.NowSource)
-
-		issuerKey, err := c.circuitZkIssuerKey(ctx, presentation, presentationSession.DocType, time.Now())
-		if err != nil {
-			return nil, c.zkpReqError(scope, "no trusted issuer key for the zkp_req presentation", err,
-				"doc_type", session.DocType, "system_id", presentation.SystemID)
+		result, err := backend.verify(ctx, input, proof)
+		if errors.Is(err, verifier.ErrProofRejected) {
+			err = refuseZkpReq(CodeZkpReqProofDidNotVerify, "the nym_auth presentation was refused", err)
 		}
-
-		verified, err := c.verifyCircuitZkPresentation(ctx, presentation, presentationSession, query.Req, issuerKey)
 		if err != nil {
-			return nil, c.zkpReqError(scope, "zkp_req proof did not verify", err,
-				"system_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey),
-				"t", presentationSession.Now.UTC().Format(openid4vp.ProofTimeLayout),
-				"t_source", presentationSession.NowSource)
+			return nil, "", c.zkpReqError(scope, "zkp_req proof did not verify", err, "system_id", id)
 		}
-		c.log.Info("zkp_req proof verified", "scope", scope,
-			"system_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(issuerKey))
-
-		credential, err := circuitZkCredential(scope, presentation, verified)
+		if result.SystemID != id {
+			return nil, "", c.zkpReqError(scope, "zkp_req backend mismatch", errors.New("verified a different system"))
+		}
+		credential, err := circuitZkCredential(scope, openid4vp.ZkpPresentation{
+			SystemID: id, HasProofTime: result.ProofTime != "", ProofTimeText: result.ProofTime, Satisfied: result.Satisfied,
+		}, result.Pseudonyms)
 		if err != nil {
-			return nil, c.zkpReqError(scope, "the zkp_req request names a handle this verifier publishes itself", err,
-				"system_id", presentation.SystemID)
+			return nil, "", c.zkpReqError(scope, "invalid zkp_req claim mapping", err)
+		}
+		if result.ReqSet != nil {
+			if _, collision := credential.Credential["req_set"]; collision {
+				return nil, "", c.zkpReqError(scope, "invalid zkp_req claim mapping", errors.New("reserved req_set"))
+			}
+			credential.Credential["req_set"] = *result.ReqSet
+			credential.Claims = mapToDisclosers(credential.Credential)
 		}
 		credentials = append(credentials, credential)
+		format = backend.format
 	}
+	c.log.Info("zkp_req presentation verified", "scope", scope, "presentations", len(presentations), "doc_type", input.Query.Meta.DoctypeValue)
+	return credentials, format, nil
+}
 
-	c.log.Info("zkp_req presentation verified", "scope", scope,
-		"presentations", len(presentations), "doc_type", session.DocType)
-	return credentials, nil
+func (c *Client) verifyNativeCircuit(ctx context.Context, in verifier.PresentationRequest, proof openid4vp.EncodedZkpPresentation) (verifier.VerifiedPresentation, error) {
+	var empty verifier.VerifiedPresentation
+	presentation, err := proof.Validate(in.Offer)
+	if err != nil {
+		return empty, err
+	}
+	session := circuitZkSession{Transcript: in.Transcript, DocType: in.Query.Meta.DoctypeValue, VerifierInput: in.VerifierInput}
+	session.Now, err = c.circuitZkProofTime(presentation, in.Now)
+	if err != nil {
+		return empty, err
+	}
+	session.NowSource = proofTimeSource
+	key, err := c.circuitZkIssuerKey(ctx, presentation, session.DocType, in.Now)
+	if err != nil {
+		return empty, err
+	}
+	verified, err := c.verifyCircuitZkPresentation(ctx, presentation, session, in.Query.Req, key)
+	if err != nil {
+		return empty, err
+	}
+	c.log.Info("zkp_req proof verified", "system_id", presentation.SystemID, "issuer_key", issuerKeyThumbprint(key),
+		"t", session.Now.UTC().Format(openid4vp.ProofTimeLayout), "t_source", session.NowSource)
+	return verifier.VerifiedPresentation{SystemID: presentation.SystemID, ProofTime: presentation.ProofTimeText, Satisfied: presentation.Satisfied, Pseudonyms: verified}, nil
 }
 
 // checkCircuitZkResponseMode refuses a redirect presentation whose

@@ -81,8 +81,15 @@ jobs:
           echo "longfellow_sha=$(resolve zk-cred-longfellow https://github.com/sirosfoundation/zk-cred-longfellow.git "$LONGFELLOW_REF")" >> "$GITHUB_OUTPUT"
           echo "vega_sha=$(resolve zk-cred-vega https://github.com/sirosfoundation/zk-cred-vega.git "$VEGA_REF")" >> "$GITHUB_OUTPUT"
 
+  wallet-core:
+    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@9409fbdbd32333531471e7761f0ab6168ed0d7b2
+    permissions:
+      contents: read
+    with:
+      revision: 9409fbdbd32333531471e7761f0ab6168ed0d7b2
+
   build:
-    needs: resolve-refs
+    needs: [resolve-refs, wallet-core]
     permissions:
       contents: read
       packages: write
@@ -160,6 +167,13 @@ jobs:
           echo "tags=${{ steps.image.outputs.name }}:${SAFE_TAG}-${ARCH}" >> "$GITHUB_OUTPUT"
           echo "version=${SAFE_TAG}" >> "$GITHUB_OUTPUT"
 
+      - name: Stage the matching wallet-core verifier
+        if: matrix.service == 'verifier'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: siros-zkp-go-linux-${{ matrix.arch }}
+          path: third_party/siros-zkp-go-ffi
+
       - name: Build and push (${{ matrix.arch }})
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -175,6 +189,7 @@ jobs:
           build-args: |
             SERVICE_NAME=${{ matrix.service }}
             TARGETARCH=${{ matrix.arch }}
+            WITH_NYMV2=${{ matrix.service == 'verifier' && '1' || '0' }}
             BUILDTAG=${{ steps.custom-tag.outputs.version || steps.meta.outputs.version }}
             ZK_CRED_BBS_REF=${{ needs.resolve-refs.outputs.bbs_sha }}
             ZK_CRED_LONGFELLOW_REF=${{ needs.resolve-refs.outputs.longfellow_sha }}
