@@ -1015,17 +1015,57 @@ type SignMetadataRateLimitConfig struct {
 	Burst int `yaml:"burst" default:"20" validate:"gt=0"`
 }
 
-// AuditLog holds audit log configuration for multiple destinations
+// AuditLog holds audit log configuration.
+//
+// Records are RFC 8417 security event tokens, each signed with the
+// service's key and carrying the hash of the one before it, so a reader
+// can tell whether anything was removed or reordered. The Go and Rust
+// sides of the stack emit the same format, and one collector verifies
+// both.
 type AuditLog struct {
 	// Enable enables audit logging
 	Enable bool `yaml:"enable" default:"false"`
-	// Destinations is the list of log destinations (console/stdout, file path, or HTTP URL)
-	Destinations []string `yaml:"destinations" validate:"required_if=Enable true,min=1" doc_example:"[\"stdout\", \"/var/log/audit.log\", \"https://audit.sunet.se/webhook\"]"`
-	// FileSyncInterval controls fsync behavior for file destinations.
-	// 0 = fsync after every write (strict durability, lower throughput).
-	// >0 = periodic batched fsync at the given interval (better throughput, bounded data-loss window).
-	// Has no effect on console or webhook destinations.
-	FileSyncInterval time.Duration `yaml:"file_sync_interval" default:"5s"`
+	// Destination is where records go, in go-siros-set's grammar:
+	// stderr, stdout, file:///path (optionally ?fsync=always or
+	// ?fsync=interval:30s), unix:///path/to.sock, or https://collector.
+	// It is validated and connected at startup, so a deployment that
+	// named something unusable finds out then rather than at the first
+	// audited operation.
+	Destination string `yaml:"destination" validate:"required_if=Enable true" doc_example:"file:///var/log/siros/audit-set.log?fsync=interval:30s"`
+	// FailClosed refuses an operation whose audit record could not be
+	// written. Off by default: for most deployments an unaudited
+	// issuance beats a refused one. Turn it on where the audit trail is
+	// a requirement rather than a diagnostic.
+	FailClosed bool `yaml:"fail_closed" default:"false"`
+	// Claims controls which matched identity claims enter a
+	// credential:issued record, and in what form.
+	Claims *AuditClaims `yaml:"claims" validate:"omitempty"`
+}
+
+// AuditClaims decides how the identity an issuer matched is written into
+// the audit record.
+//
+// These records are signed and hash-chained. A value written here stays
+// readable for as long as the chain does, and cannot be taken out
+// afterwards without destroying the evidence that nothing was taken out
+// - so this is a deployment decision, not a call-site one.
+type AuditClaims struct {
+	// Include is an allowlist of claim names. Empty means every claim
+	// the issuer matched on.
+	Include []string `yaml:"include" doc_example:"[\"personal_number\", \"birth_date\"]"`
+	// Hash writes the SHA-256 digest of each value instead of the
+	// value. On by default: the same identity still hashes to the same
+	// digest, so a revocation backend can match a subject it already
+	// knows, without the log holding the value in the clear.
+	//
+	// A pointer, so that turning it off is distinguishable from leaving
+	// it unset. A plain bool defaulting to true can never be set to
+	// false - read through model.BoolVal.
+	Hash *bool `yaml:"hash" default:"true"`
+	// Salt is mixed into those digests. Required whenever Hash is on: a
+	// personal number is a small search space, and an unsalted digest
+	// of one is barely a secret.
+	Salt string `yaml:"salt"`
 }
 
 // MDocConfig holds mDL (ISO 18013-5) issuer configuration

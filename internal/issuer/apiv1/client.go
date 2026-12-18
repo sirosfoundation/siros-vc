@@ -17,7 +17,7 @@ import (
 	"github.com/sirosfoundation/siros-vc/internal/gen/issuer/apiv1_issuer"
 	"github.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registry"
 	"github.com/sirosfoundation/siros-vc/internal/grpchelpers"
-	"github.com/sirosfoundation/siros-vc/internal/issuer/auditlog"
+	"github.com/sirosfoundation/siros-vc/internal/issuer/audit"
 	"github.com/sirosfoundation/siros-vc/internal/status"
 	"github.com/sirosfoundation/siros-vc/internal/trace"
 	"github.com/sirosfoundation/siros-vc/pkg/logger"
@@ -38,7 +38,7 @@ type Client struct {
 	cfg         *model.Cfg
 	log         *logger.Log
 	tracer      *trace.Tracer
-	auditLog    *auditlog.Service
+	audit       *audit.Service
 	signer      pki.Signer
 	signerChain []string // Base64-encoded DER x5c certificate chain (optional)
 	// metadataSigner and metadataChain sign Credential Issuer Metadata. They
@@ -81,12 +81,11 @@ type bbsKeyPair struct {
 }
 
 // New creates a new instance of the public api
-func New(ctx context.Context, auditLog *auditlog.Service, cfg *model.Cfg, tracer *trace.Tracer, log *logger.Log) (*Client, error) {
+func New(ctx context.Context, cfg *model.Cfg, tracer *trace.Tracer, log *logger.Log) (*Client, error) {
 	c := &Client{
 		cfg:            cfg,
 		log:            log.New("apiv1"),
 		tracer:         tracer,
-		auditLog:       auditLog,
 		jwkProto:       &apiv1_issuer.Jwk{},
 		signMetadataRL: rate.NewLimiter(rate.Limit(cfg.Issuer.SignMetadataRateLimit.RequestsPerSecond), cfg.Issuer.SignMetadataRateLimit.Burst),
 		zkResolver:     newZkCircuitResolver(cfg.Issuer.ZkCircuits.Sources, cfg.Issuer.ZkCircuits.CacheTTL),
@@ -95,6 +94,16 @@ func New(ctx context.Context, auditLog *auditlog.Service, cfg *model.Cfg, tracer
 	if err := c.initSigner(ctx); err != nil {
 		return nil, err
 	}
+
+	// After the signer: audit records are signed with the issuer's key,
+	// so there is nothing to build until it exists. Built here rather
+	// than in main for that reason, and because a destination that
+	// cannot be opened should stop startup, not the first issuance.
+	auditService, err := audit.New(cfg, c.signer, cfg.Issuer.JWTAttribute.Issuer, log)
+	if err != nil {
+		return nil, fmt.Errorf("audit log: %w", err)
+	}
+	c.audit = auditService
 
 	if err := c.initAccessCertificate(ctx); err != nil {
 		return nil, err
@@ -344,6 +353,13 @@ func (c *Client) Close() error {
 		return c.registryConn.Close()
 	}
 	return nil
+}
+
+// AuditService returns the audit emitter, so the process that owns this
+// client can close its destination on shutdown. Never nil: a disabled
+// audit log is a service whose methods do nothing.
+func (c *Client) AuditService() *audit.Service {
+	return c.audit
 }
 
 // RegistryClient returns the registry gRPC client, may be nil if not configured

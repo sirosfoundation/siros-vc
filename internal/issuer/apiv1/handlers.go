@@ -94,7 +94,22 @@ func (c *Client) MakeSDJWT(ctx context.Context, req *CreateCredentialRequest) (*
 		return nil, err
 	}
 
-	//c.auditLog.AddAuditLog(ctx, "create_credential", signedCredential.PresentationFlat())
+	// The credential has left the issuer, so it is now a thing someone
+	// may later have to revoke. The record carries the status list entry
+	// that addresses it and the identity it was issued against, which is
+	// what lets a revocation backend decide that a later event - a death
+	// notice, a withdrawn entitlement - applies to this credential.
+	//
+	// After signing, deliberately: a record saying a credential was
+	// issued when it was not is worse than a missing one. Before the
+	// reply, equally deliberately, so fail_closed can still refuse.
+	if err := c.auditCredentialIssued(req, grpcReply); err != nil {
+		c.log.Error(err, "failed to record credential issuance in the audit log",
+			"scope", req.Scope, "fail_closed", c.audit.FailClosed())
+		if c.audit.FailClosed() {
+			return nil, fmt.Errorf("the credential could not be recorded in the audit log: %w", err)
+		}
+	}
 
 	reply := &CreateCredentialReply{
 		Data: []*apiv1_issuer.Credential{
