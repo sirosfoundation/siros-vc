@@ -123,10 +123,18 @@ func newEncryptionSetup(t *testing.T, requestRequired, responseRequired, keyless
 	if metadata := s.credentialEncryption.RequestMetadata(); metadata != nil {
 		set, err := jwk.Parse(metadata.JWKS)
 		require.NoError(t, err)
-		require.Equal(t, 1, set.Len())
-		key, ok := set.Key(0)
-		require.True(t, ok)
-		setup.issuerKey = key
+		// One entry per accepted algorithm, all for the same key. These
+		// tests drive the key-wrap variant; the direct-agreement entry is
+		// covered in pkg/openid4vci.
+		require.Equal(t, len(openid4vci.RequestEncryptionAlgValuesSupported), set.Len())
+		for i := range set.Len() {
+			k, ok := set.Key(i)
+			require.True(t, ok)
+			if alg, ok := k.Algorithm(); ok && alg.String() == openid4vci.AlgECDHESA256KW {
+				setup.issuerKey = k
+			}
+		}
+		require.NotNil(t, setup.issuerKey, "the key-wrap entry must be published")
 	}
 
 	setup.walletPriv, setup.walletPub = newWalletKey(t)

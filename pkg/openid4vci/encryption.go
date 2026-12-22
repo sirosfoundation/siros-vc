@@ -81,6 +81,21 @@ const (
 )
 
 var (
+	// RequestEncryptionAlgValuesSupported is the set of JWE key management
+	// algorithms a wallet may encrypt a Credential Request with. It has no
+	// metadata member of its own: §12.2.4 gives credential_request_encryption
+	// a jwks and no alg_values_supported, so each published JWK carries one
+	// of these in its own alg, and this is also the set DecryptRequest
+	// admits.
+	//
+	// ECDH-ES is here because response encryption is reachable only through
+	// it. §8.2 requires an encrypted request whenever
+	// credential_response_encryption is present, so an issuer that requires
+	// an encrypted response requires an encrypted request in practice, and a
+	// wallet that cannot perform the key wrap could not be issued to at all
+	// - the response-side offer alone would be unreachable.
+	RequestEncryptionAlgValuesSupported = []string{AlgECDHESA256KW, AlgECDHES}
+
 	// RequestEncryptionEncValuesSupported is what a wallet may use to encrypt
 	// a Credential Request to this issuer.
 	RequestEncryptionEncValuesSupported = []string{EncA256GCM}
@@ -199,11 +214,24 @@ func NewCredentialEncryption(keys []crypto.PrivateKey, requestRequired, response
 		}
 		agreement[kid] = key
 
-		if err := setKeyMetadata(pub, kid); err != nil {
-			return nil, fmt.Errorf("credential encryption key %d: %w", i, err)
-		}
-		if err := public.AddKey(pub); err != nil {
-			return nil, fmt.Errorf("credential encryption key %d: %w", i, err)
+		// One entry per algorithm this issuer will decrypt a request with.
+		// §10 requires the JWE alg to equal the chosen JWK's alg, and a JWK
+		// carries exactly one, so "either algorithm against this key" can
+		// only be said with one entry each. They share a kid: the RFC 7638
+		// thumbprint covers kty/crv/x/y and not alg, so the same key gives
+		// the same number both times, and the kid still resolves to one key
+		// while the header's alg says which agreement was used.
+		for _, alg := range RequestEncryptionAlgValuesSupported {
+			entry, err := pub.Clone()
+			if err != nil {
+				return nil, fmt.Errorf("credential encryption key %d: %w", i, err)
+			}
+			if err := setKeyMetadata(entry, kid, alg); err != nil {
+				return nil, fmt.Errorf("credential encryption key %d: %w", i, err)
+			}
+			if err := public.AddKey(entry); err != nil {
+				return nil, fmt.Errorf("credential encryption key %d: %w", i, err)
+			}
 		}
 	}
 
@@ -224,11 +252,11 @@ func NewCredentialEncryption(keys []crypto.PrivateKey, requestRequired, response
 // this key and know what to do with it. §8.3: "The alg parameter MUST be
 // present. The JWE alg algorithm used MUST be equal to the alg value of the
 // chosen JWK."
-func setKeyMetadata(key jwk.Key, kid string) error {
+func setKeyMetadata(key jwk.Key, kid, alg string) error {
 	if err := key.Set(jwk.KeyIDKey, kid); err != nil {
 		return err
 	}
-	if err := key.Set(jwk.AlgorithmKey, AlgECDHESA256KW); err != nil {
+	if err := key.Set(jwk.AlgorithmKey, alg); err != nil {
 		return err
 	}
 	return key.Set(jwk.KeyUsageKey, "enc")
@@ -319,10 +347,10 @@ func (e *CredentialEncryption) DecryptRequest(body []byte) ([]byte, error) {
 
 	headers := msg.ProtectedHeaders()
 
-	if alg, ok := headers.Algorithm(); !ok || alg.String() != AlgECDHESA256KW {
+	if alg, ok := headers.Algorithm(); !ok || !contains(RequestEncryptionAlgValuesSupported, alg.String()) {
 		return nil, &Error{
 			Err:              ErrInvalidEncryptionParameters,
-			ErrorDescription: fmt.Sprintf("unsupported request encryption alg; this Credential Issuer accepts %s", AlgECDHESA256KW),
+			ErrorDescription: fmt.Sprintf("unsupported request encryption alg; this Credential Issuer accepts %v", RequestEncryptionAlgValuesSupported),
 		}
 	}
 	if enc, ok := headers.ContentEncryption(); !ok || !contains(RequestEncryptionEncValuesSupported, enc.String()) {
@@ -445,16 +473,39 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 		return nil, refuse()
 	}
 
-	// RFC 7518 §4.6.2: for a key-wrapping variant the AlgorithmID is the
-	// "alg" value and the key length is the wrapping key's, not the content
-	// encryption key's.
-	kek := concatKDF(crypto.SHA256, z, []byte(AlgECDHESA256KW), apu, apv, a256kwKeySize)
-
-	// RFC 3394 key unwrap, which also authenticates: a KEK derived from the
-	// wrong Z fails here rather than producing a wrong CEK.
-	cek, err := jwebb.KeyDecryptAESKW(nil, encryptedKey, AlgECDHESA256KW, kek)
-	if err != nil {
+	alg, ok := headers.Algorithm()
+	if !ok {
 		return nil, refuse()
+	}
+
+	var cek []byte
+	if alg.String() == AlgECDHES {
+		// RFC 7518 §4.6.2, Direct Key Agreement: the agreed key IS the
+		// content encryption key, so the AlgorithmID is the "enc" value and
+		// the length is the CEK's. No wrap happens, and §4.6.1 requires the
+		// JWE Encrypted Key to be absent - a value there would mean the
+		// sender wrapped something this branch is about to ignore, so it is
+		// refused rather than skipped.
+		if len(encryptedKey) != 0 {
+			return nil, refuse()
+		}
+		enc, ok := headers.ContentEncryption()
+		if !ok {
+			return nil, refuse()
+		}
+		cek = concatKDF(crypto.SHA256, z, []byte(enc.String()), apu, apv, a256gcmKeySize)
+	} else {
+		// RFC 7518 §4.6.2: for a key-wrapping variant the AlgorithmID is the
+		// "alg" value and the key length is the wrapping key's, not the
+		// content encryption key's.
+		kek := concatKDF(crypto.SHA256, z, []byte(AlgECDHESA256KW), apu, apv, a256kwKeySize)
+
+		// RFC 3394 key unwrap, which also authenticates: a KEK derived from
+		// the wrong Z fails here rather than producing a wrong CEK.
+		cek, err = jwebb.KeyDecryptAESKW(nil, encryptedKey, AlgECDHESA256KW, kek)
+		if err != nil {
+			return nil, refuse()
+		}
 	}
 	// The unwrapped key is as long as whatever was wrapped, and aes.NewCipher
 	// would accept 16 or 24 bytes as happily as 32 - decrypting with AES-128

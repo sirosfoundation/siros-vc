@@ -440,13 +440,22 @@ func TestIssuerMetadata_Generate_CredentialEncryption(t *testing.T) {
 			Keys []map[string]any `json:"keys"`
 		}
 		require.NoError(t, json.Unmarshal(req.JWKS, &jwks))
-		require.Len(t, jwks.Keys, 1)
-		assert.Equal(t, "EC", jwks.Keys[0]["kty"])
-		assert.Equal(t, "P-256", jwks.Keys[0]["crv"])
-		assert.Equal(t, openid4vci.AlgECDHESA256KW, jwks.Keys[0]["alg"])
-		assert.Equal(t, "enc", jwks.Keys[0]["use"])
-		assert.NotEmpty(t, jwks.Keys[0]["kid"], "§12.2.4: each JWK MUST have a kid")
-		assert.NotContains(t, jwks.Keys[0], "d", "the private scalar must never be published")
+		// One entry per algorithm the issuer will decrypt a request with:
+		// §10 ties the JWE alg to the chosen JWK's alg and a JWK names one,
+		// so offering two algorithms takes two entries for the one key.
+		require.Len(t, jwks.Keys, len(openid4vci.RequestEncryptionAlgValuesSupported))
+		algs := make([]string, 0, len(jwks.Keys))
+		for _, k := range jwks.Keys {
+			assert.Equal(t, "EC", k["kty"])
+			assert.Equal(t, "P-256", k["crv"])
+			assert.Equal(t, "enc", k["use"])
+			assert.NotEmpty(t, k["kid"], "§12.2.4: each JWK MUST have a kid")
+			assert.NotContains(t, k, "d", "the private scalar must never be published")
+			assert.Equal(t, jwks.Keys[0]["kid"], k["kid"], "the entries describe one key")
+			alg, _ := k["alg"].(string)
+			algs = append(algs, alg)
+		}
+		assert.ElementsMatch(t, openid4vci.RequestEncryptionAlgValuesSupported, algs)
 
 		resp := metadata.CredentialResponseEncryption
 		require.NotNil(t, resp)
