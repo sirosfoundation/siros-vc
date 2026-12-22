@@ -57,19 +57,21 @@ func TestARequestEncryptedWithEitherAlgorithmIsDecrypted(t *testing.T) {
 	payload := []byte(`{"credential_configuration_id":"pid"}`)
 
 	for _, alg := range RequestEncryptionAlgValuesSupported {
-		t.Run(alg, func(t *testing.T) {
-			e, set := requestEncryption(t)
-			published := publishedKeyFor(t, set, alg)
+		for _, enc := range RequestEncryptionEncValuesSupported {
+			t.Run(alg+"/"+enc, func(t *testing.T) {
+				e, set := requestEncryption(t)
+				published := publishedKeyFor(t, set, alg)
 
-			encrypted, err := jwe.Encrypt(payload,
-				jwe.WithKey(jwa.NewKeyEncryptionAlgorithm(alg), published),
-				jwe.WithContentEncryption(jwa.A256GCM()))
-			require.NoError(t, err)
+				encrypted, err := jwe.Encrypt(payload,
+					jwe.WithKey(jwa.NewKeyEncryptionAlgorithm(alg), published),
+					jwe.WithContentEncryption(jwa.NewContentEncryptionAlgorithm(enc)))
+				require.NoError(t, err)
 
-			got, err := e.DecryptRequest(encrypted)
-			require.NoError(t, err)
-			assert.Equal(t, payload, got)
-		})
+				got, err := e.DecryptRequest(encrypted)
+				require.NoError(t, err)
+				assert.Equal(t, payload, got)
+			})
+		}
 	}
 }
 
@@ -198,4 +200,34 @@ func TestAWalletWithOnlyDirectAgreementCompletesBothHalves(t *testing.T) {
 func TestDirectKeyAgreementIsAcceptedForTheRequest(t *testing.T) {
 	assert.Contains(t, RequestEncryptionAlgValuesSupported, AlgECDHES)
 	assert.Contains(t, RequestEncryptionAlgValuesSupported, AlgECDHESA256KW)
+}
+
+// TestTheRequestAcceptsEveryContentEncryptionTheResponseOffers closes the
+// same gap one layer down. §8.2 makes an encrypted request the only route
+// to response encryption, so a content encryption algorithm offered for
+// the response and refused for the request is offered to nobody: a wallet
+// that performs only that algorithm cannot encrypt the request that would
+// carry the offer.
+func TestTheRequestAcceptsEveryContentEncryptionTheResponseOffers(t *testing.T) {
+	for _, enc := range ResponseEncryptionEncValuesSupported {
+		assert.Contains(t, RequestEncryptionEncValuesSupported, enc,
+			"a response-only content encryption algorithm cannot be reached")
+	}
+}
+
+// TestAnAgreedKeyIsTheLengthItsHeaderNames pins the refusal that keeps a
+// derived or unwrapped key honest: A128GCM takes a 16-byte key and A256GCM
+// a 32-byte one, and accepting the wrong length means decrypting under a
+// weaker cipher than the header claims.
+func TestAnAgreedKeyIsTheLengthItsHeaderNames(t *testing.T) {
+	for _, tc := range []struct {
+		enc  string
+		want int
+	}{{EncA256GCM, 32}, {EncA128GCM, 16}} {
+		got, ok := contentEncryptionKeySize(tc.enc)
+		require.True(t, ok, "%s is offered, so its key length must be known", tc.enc)
+		assert.Equal(t, tc.want, got)
+	}
+	_, ok := contentEncryptionKeySize("A192GCM")
+	assert.False(t, ok, "an algorithm this issuer does not perform has no length here")
 }

@@ -78,6 +78,9 @@ const (
 	// a256gcmKeySize is the length in bytes of the content encryption key
 	// EncA256GCM takes.
 	a256gcmKeySize = 32
+
+	// a128gcmKeySize is the same for EncA128GCM.
+	a128gcmKeySize = 16
 )
 
 var (
@@ -97,8 +100,12 @@ var (
 	RequestEncryptionAlgValuesSupported = []string{AlgECDHESA256KW, AlgECDHES}
 
 	// RequestEncryptionEncValuesSupported is what a wallet may use to encrypt
-	// a Credential Request to this issuer.
-	RequestEncryptionEncValuesSupported = []string{EncA256GCM}
+	// a Credential Request to this issuer. It carries A128GCM for the same
+	// reason the request algorithms carry ECDH-ES: §8.2 makes an encrypted
+	// request the only way to reach response encryption, so offering a
+	// response under A128GCM while refusing a request under it would offer
+	// something unreachable.
+	RequestEncryptionEncValuesSupported = []string{EncA256GCM, EncA128GCM}
 
 	// RequestEncryptionZipValuesSupported is empty on purpose, and §12.2.4
 	// reads an absent zip_values_supported as "no compression algorithms are
@@ -392,6 +399,22 @@ func (e *CredentialEncryption) DecryptRequest(body []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
+// contentEncryptionKeySize is the content encryption key length, in bytes,
+// that a JWE "enc" value takes. Only the algorithms this issuer performs
+// are named: an unknown value is a refusal rather than a guess, because
+// guessing a length here means decrypting under a weaker cipher than the
+// header claims.
+func contentEncryptionKeySize(enc string) (int, bool) {
+	switch enc {
+	case EncA256GCM:
+		return a256gcmKeySize, true
+	case EncA128GCM:
+		return a128gcmKeySize, true
+	default:
+		return 0, false
+	}
+}
+
 // decryptECDHES performs the ECDH-ES+A256KW / A256GCM decryption of a
 // compact JWE, given its already-validated protected headers.
 //
@@ -477,6 +500,11 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 	if !ok {
 		return nil, refuse()
 	}
+	encHeader, ok := headers.ContentEncryption()
+	if !ok {
+		return nil, refuse()
+	}
+	encName := encHeader.String()
 
 	var cek []byte
 	if alg.String() == AlgECDHES {
@@ -489,11 +517,11 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 		if len(encryptedKey) != 0 {
 			return nil, refuse()
 		}
-		enc, ok := headers.ContentEncryption()
+		cekLen, ok := contentEncryptionKeySize(encName)
 		if !ok {
 			return nil, refuse()
 		}
-		cek = concatKDF(crypto.SHA256, z, []byte(enc.String()), apu, apv, a256gcmKeySize)
+		cek = concatKDF(crypto.SHA256, z, []byte(encName), apu, apv, cekLen)
 	} else {
 		// RFC 7518 §4.6.2: for a key-wrapping variant the AlgorithmID is the
 		// "alg" value and the key length is the wrapping key's, not the
@@ -510,8 +538,10 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 	// The unwrapped key is as long as whatever was wrapped, and aes.NewCipher
 	// would accept 16 or 24 bytes as happily as 32 - decrypting with AES-128
 	// under a header that says A256GCM. The header has already been checked
-	// against EncA256GCM, so the key has to match it.
-	if len(cek) != a256gcmKeySize {
+	// against the supported set, so the key has to match the length that
+	// header names.
+	wantLen, ok := contentEncryptionKeySize(encName)
+	if !ok || len(cek) != wantLen {
 		return nil, refuse()
 	}
 
