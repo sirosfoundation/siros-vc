@@ -1,0 +1,205 @@
+package apiv1
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/sirosfoundation/go-siros-set/set"
+
+	apiv1_registry "github.com/sirosfoundation/siros-vc/internal/gen/registry/apiv1_registry"
+)
+
+// TestEveryIssuancePathRecordsItsCredential is the guard against a
+// format being quietly unaudited.
+//
+// The issuer makes credentials in four shapes and every one of them
+// allocates a status list entry, which is to say every one is revocable
+// and so every one has to be accounted for. When the first version of
+// this work landed, only MakeSDJWT emitted a record; the other three
+// issued revocable credentials that the audit log never mentioned.
+//
+// This reads the source rather than driving the handlers, because the
+// thing worth asserting is that no issuance path exists without a call
+// - which a test of the paths it knows about cannot tell you.
+func TestEveryIssuancePathRecordsItsCredential(t *testing.T) {
+	for _, h := range []struct{ file, fn string }{
+		{"handlers.go", "MakeSDJWT"},
+		{"handlers.go", "MakeMDoc"},
+		{"handlers_bbs.go", "MakeJWP"},
+		{"handlers_vc20.go", "MakeVC20"},
+	} {
+		t.Run(h.fn, func(t *testing.T) {
+			body := functionBody(t, h.file, h.fn)
+			if !strings.Contains(body, "recordIssuance") {
+				t.Errorf("%s issues a revocable credential but never calls recordIssuance; "+
+					"it would be absent from the audit log", h.fn)
+			}
+		})
+	}
+}
+
+// TestAStatuslessCredentialIsNotRecordedAsIfItHadOne. The record exists
+// so a revocation backend can address the credential; without an entry
+// there is nothing to address, and a record implying otherwise is worse
+// than none.
+func TestAStatuslessCredentialIsNotRecordedAsIfItHadOne(t *testing.T) {
+	c := &Client{audit: enabledTestAudit(t)}
+	err := c.auditCredentialIssued(issuedCredential{Format: "mso_mdoc", Type: "org.iso.18013.5.1.mDL"}, nil)
+	if err == nil {
+		t.Fatal("a credential with no status entry must not be recorded as if it had one")
+	}
+	if !strings.Contains(err.Error(), "status list entry") {
+		t.Errorf("the error should name the missing entry, got: %v", err)
+	}
+}
+
+// TestAnOutOfRangeStatusIndexIsRefused: the index is a JSON number a
+// consumer uses to index a bitstring.
+func TestAnOutOfRangeStatusIndexIsRefused(t *testing.T) {
+	c := &Client{audit: enabledTestAudit(t)}
+	reply := &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         1 << 40,
+		StatusListUri: "https://status.example/l/1",
+	}
+	if err := c.auditCredentialIssued(issuedCredential{Format: "dc+sd-jwt"}, reply); err == nil {
+		t.Fatal("an index that cannot address a bitstring position must be refused")
+	}
+}
+
+// TestTheSpecificW3CTypeIsRecorded, not the base type every W3C
+// credential carries.
+func TestTheSpecificW3CTypeIsRecorded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   []string
+		want string
+	}{
+		"specific after base": {[]string{"VerifiableCredential", "DiplomaCredential"}, "DiplomaCredential"},
+		"specific first":      {[]string{"DiplomaCredential", "VerifiableCredential"}, "DiplomaCredential"},
+		"base only":           {[]string{"VerifiableCredential"}, "VerifiableCredential"},
+		"empty":               {nil, ""},
+		"blank entries":       {[]string{"", "VerifiableCredential", "X"}, "X"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := vc20Type(tc.in); got != tc.want {
+				t.Errorf("vc20Type(%v) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAnIssuedCredentialReachesTheLogWithItsStatusEntry. The tests above
+// show what the record refuses; this one shows what it carries. The
+// event exists so a consumer can drive a revocation backend from the
+// audit stream alone, which it can only do if the entry the registry
+// allocated, the type, the format and the scope the issuer matched all
+// survive the trip into the signed record.
+func TestAnIssuedCredentialReachesTheLogWithItsStatusEntry(t *testing.T) {
+	a, read := recordingTestAudit(t)
+	c := &Client{audit: a, log: testLogger(t)}
+
+	err := c.auditCredentialIssued(issuedCredential{
+		Format:       "mso_mdoc",
+		Type:         "org.iso.18013.5.1.mDL",
+		Scope:        "pid",
+		DocumentData: []byte(`{"given_name":"Ada"}`),
+	}, &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         42,
+		StatusListUri: "https://status.example/lists/7",
+	})
+	if err != nil {
+		t.Fatalf("auditCredentialIssued: %v", err)
+	}
+
+	recs := read(t)
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want 1", len(recs))
+	}
+	ev, ok := recs[0].Events[set.EventCredentialIssued]
+	if !ok {
+		t.Fatalf("the record is not a credential-issued event: %v", recs[0].Events)
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got set.CredentialIssued
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("the event body is not a CredentialIssued: %v", err)
+	}
+
+	if got.Type != "org.iso.18013.5.1.mDL" {
+		t.Errorf("type = %q", got.Type)
+	}
+	if got.Format != "mso_mdoc" {
+		t.Errorf("format = %q", got.Format)
+	}
+	if got.Status == nil {
+		t.Fatalf("the record carries no status entry, so nothing can revoke the credential: %s", raw)
+	}
+	if got.Status.StatusList.URI != "https://status.example/lists/7" {
+		t.Errorf("status list uri = %q", got.Status.StatusList.URI)
+	}
+	if got.Status.StatusList.Index != 42 {
+		t.Errorf("status list index = %d, want 42", got.Status.StatusList.Index)
+	}
+	if got.Identity == nil || got.Identity.Source != "pid" {
+		t.Errorf("the record does not name the scope the issuer matched: %s", raw)
+	}
+	if got.Identity != nil && got.Identity.Claims["given_name"] != "Ada" {
+		t.Errorf("the matched claims did not reach the record: %s", raw)
+	}
+}
+
+// TestDocumentDataThatCannotBeReadIsRefused, rather than recorded as an
+// issuance that matched on nothing. The matched identity is how a
+// consumer decides a later event applies to this credential; a record
+// that silently drops it is signed, permanent and useless for that.
+func TestDocumentDataThatCannotBeReadIsRefused(t *testing.T) {
+	c := &Client{audit: enabledTestAudit(t)}
+	err := c.auditCredentialIssued(issuedCredential{
+		Format:       "dc+sd-jwt",
+		DocumentData: []byte("not json at all"),
+	}, &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         1,
+		StatusListUri: "https://status.example/l/1",
+	})
+	if err == nil {
+		t.Fatal("document data that cannot be read must not be recorded as an issuance with no claims")
+	}
+	if !strings.Contains(err.Error(), "document data") {
+		t.Errorf("the error should name the document data, got: %v", err)
+	}
+}
+
+// TestAnUnauditedIssuanceIsRefusedOnlyWhenFailClosed. Whether a
+// credential may leave the issuer unaudited is the deployment's call: a
+// pilot would rather issue than stop, an issuer under an audit
+// obligation would rather stop. Both have to work, and getting the sense
+// of the setting backwards would either strand a pilot or quietly issue
+// unaudited credentials at the deployment that asked for the opposite.
+func TestAnUnauditedIssuanceIsRefusedOnlyWhenFailClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failClosed bool
+		wantErr    bool
+	}{
+		"fail open lets the issuance through": {false, false},
+		"fail closed refuses the issuance":    {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Client{audit: failClosedTestAudit(t, tc.failClosed), log: testLogger(t)}
+
+			// A nil reply is the failure under test: with no status
+			// entry there is nothing for the record to address, so
+			// auditCredentialIssued cannot write one.
+			err := c.recordIssuance(issuedCredential{Format: "dc+sd-jwt", Scope: "pid"}, nil)
+
+			if tc.wantErr && err == nil {
+				t.Fatal("fail_closed is on, so an issuance that could not be audited must be refused")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("fail_closed is off, so the issuance must proceed: %v", err)
+			}
+		})
+	}
+}
