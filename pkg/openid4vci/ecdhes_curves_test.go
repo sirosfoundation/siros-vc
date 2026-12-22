@@ -3,6 +3,7 @@ package openid4vci
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
@@ -246,5 +247,42 @@ func TestRecipientKeyRefusesAKeyItCannotEncryptTo(t *testing.T) {
 		_, _, err := params.recipientKey()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ECDH-ES+A128KW")
+	})
+
+	// An Ed25519 key parses and validates as a JWK and carries an alg, so
+	// it reaches the type assertion rather than any earlier refusal. ECDH
+	// needs a key on a curve with a shared-secret operation, which OKP
+	// signing keys do not have.
+	t.Run("not an EC key", func(t *testing.T) {
+		public, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		key, err := jwk.Import(public)
+		require.NoError(t, err)
+		require.NoError(t, key.Set(jwk.AlgorithmKey, AlgECDHESA256KW))
+		serialized, err := json.Marshal(key)
+		require.NoError(t, err)
+
+		params := &CredentialResponseEncryption{JWK: serialized}
+		_, _, err = params.recipientKey()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must be an EC public key")
+	})
+
+	// RFC 7517 §4.3: key_ops states what the key may be used for, so a key
+	// that names operations and omits key agreement says it is not for
+	// this. Refusing here rather than encrypting anyway keeps the wallet's
+	// own declaration authoritative.
+	t.Run("key_ops that do not permit key agreement", func(t *testing.T) {
+		key, err := jwk.Import(&wallet.PublicKey)
+		require.NoError(t, err)
+		require.NoError(t, key.Set(jwk.AlgorithmKey, AlgECDHESA256KW))
+		require.NoError(t, key.Set(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpSign, jwk.KeyOpVerify}))
+		serialized, err := json.Marshal(key)
+		require.NoError(t, err)
+
+		params := &CredentialResponseEncryption{JWK: serialized}
+		_, _, err = params.recipientKey()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "key_ops")
 	})
 }

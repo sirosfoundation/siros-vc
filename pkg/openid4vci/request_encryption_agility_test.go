@@ -128,6 +128,37 @@ func TestADirectAgreementCarryingAWrappedKeyIsRefused(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestATamperedWrappedKeyIsRefused covers the other half of that rule: the
+// key-wrap branch must not hand a forged key through to AES-GCM.
+//
+// RFC 3394 key unwrap authenticates as well as decrypts, so a wrapped key
+// that was altered in transit - or one wrapped under a KEK derived from a
+// different Z - fails at the unwrap rather than yielding a wrong content
+// encryption key that the decryption would then fail on obscurely. The
+// refusal is the same either way, which is the point: nothing about which
+// step objected reaches the wallet.
+func TestATamperedWrappedKeyIsRefused(t *testing.T) {
+	e, set := requestEncryption(t)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
+
+	encrypted, err := jwe.Encrypt([]byte(`{"x":1}`),
+		jwe.WithKey(jwa.ECDH_ES_A256KW(), published),
+		jwe.WithContentEncryption(jwa.A256GCM()))
+	require.NoError(t, err)
+
+	segments := strings.Split(string(encrypted), ".")
+	require.Len(t, segments, 5)
+	require.NotEmpty(t, segments[1], "the key wrap encrypts a key")
+
+	wrapped, err := base64.RawURLEncoding.DecodeString(segments[1])
+	require.NoError(t, err)
+	wrapped[0] ^= 0xFF
+	segments[1] = base64.RawURLEncoding.EncodeToString(wrapped)
+
+	_, err = e.DecryptRequest([]byte(strings.Join(segments, ".")))
+	require.Error(t, err)
+}
+
 // TestARequestUnderAnAlgorithmThisIssuerDoesNotPerformIsRefused checks that
 // accepting a second algorithm did not turn the gate into "any ECDH-ES
 // variant".

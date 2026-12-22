@@ -496,6 +496,12 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 		return nil, refuse()
 	}
 
+	// DecryptRequest has already checked both headers against the sets this
+	// issuer accepts, so neither absence is reachable from a wallet and
+	// there is no test for either. They are kept because this function
+	// takes its headers as an argument: a second caller, or a reordering
+	// that moves the gate, makes them live again, and the fail-closed
+	// answer has to already be here when that happens.
 	alg, ok := headers.Algorithm()
 	if !ok {
 		return nil, refuse()
@@ -517,6 +523,10 @@ func (e *CredentialEncryption) decryptECDHES(body []byte, headers jwe.Headers) (
 		if len(encryptedKey) != 0 {
 			return nil, refuse()
 		}
+		// Unreachable for the same reason, and kept for the same one: the
+		// gate admits only enc values this issuer performs, and every one
+		// of those has a length here. Deriving a key of a guessed length
+		// would be the one outcome worse than refusing.
 		cekLen, ok := contentEncryptionKeySize(encName)
 		if !ok {
 			return nil, refuse()
