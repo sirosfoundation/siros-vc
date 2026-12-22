@@ -262,3 +262,76 @@ func TestAnAgreedKeyIsTheLengthItsHeaderNames(t *testing.T) {
 	_, ok := contentEncryptionKeySize("A192GCM")
 	assert.False(t, ok, "an algorithm this issuer does not perform has no length here")
 }
+
+// TestTheHeaderChecksInsideTheDecrypterRefuse exercises decryptECDHES
+// directly, because DecryptRequest's gate has already checked alg and enc
+// by the time it is called and no wallet can reach these branches through
+// it.
+//
+// They are worth pinning anyway: decryptECDHES takes its headers as an
+// argument rather than reading them from the body it decrypts, so a second
+// caller, or a reordering that moves the gate, reaches them with whatever
+// the wire supplied. Each must refuse rather than carry on with a zero
+// value - an absent alg must not fall through to the key-wrap branch, and
+// an enc with no known key length must not produce a guessed one.
+func TestTheHeaderChecksInsideTheDecrypterRefuse(t *testing.T) {
+	e, set := requestEncryption(t)
+
+	// headersFor returns the real kid and epk of a JWE this issuer can
+	// decrypt, so these tests fail at the check under test rather than
+	// earlier.
+	headersFor := func(t *testing.T, alg string, encrypt jwe.EncryptOption) ([]byte, jwk.Key, jwe.Headers) {
+		t.Helper()
+		published := publishedKeyFor(t, set, alg)
+		body, err := jwe.Encrypt([]byte(`{"x":1}`),
+			jwe.WithKey(jwa.NewKeyEncryptionAlgorithm(alg), published), encrypt)
+		require.NoError(t, err)
+
+		msg, err := jwe.Parse(body)
+		require.NoError(t, err)
+		kid, ok := msg.ProtectedHeaders().KeyID()
+		require.True(t, ok)
+		epk, ok := msg.ProtectedHeaders().EphemeralPublicKey()
+		require.True(t, ok)
+
+		h := jwe.NewHeaders()
+		require.NoError(t, h.Set(jwe.KeyIDKey, kid))
+		require.NoError(t, h.Set(jwe.EphemeralPublicKeyKey, epk))
+		return body, published, h
+	}
+
+	t.Run("no alg", func(t *testing.T) {
+		body, _, h := headersFor(t, AlgECDHESA256KW, jwe.WithContentEncryption(jwa.A256GCM()))
+		require.NoError(t, h.Set(jwe.ContentEncryptionKey, jwa.A256GCM()))
+
+		_, err := e.decryptECDHES(body, h)
+		require.Error(t, err)
+	})
+
+	t.Run("no enc", func(t *testing.T) {
+		body, _, h := headersFor(t, AlgECDHESA256KW, jwe.WithContentEncryption(jwa.A256GCM()))
+		require.NoError(t, h.Set(jwe.AlgorithmKey, jwa.ECDH_ES_A256KW()))
+
+		_, err := e.decryptECDHES(body, h)
+		require.Error(t, err)
+	})
+
+	// Direct agreement derives the content encryption key itself, so it
+	// needs the key length the enc names. A192GCM is a real JWE algorithm
+	// this issuer does not perform, which is exactly the case that must
+	// refuse instead of deriving some default length.
+	//
+	// This one pins the outcome rather than the branch: the same unknown
+	// enc is caught again by the length check after the agreement, so
+	// removing either refusal on its own leaves this passing. Both are
+	// kept - the second cannot assume the first ran, because the key-wrap
+	// path reaches it without passing through the first.
+	t.Run("an enc with no known key length", func(t *testing.T) {
+		body, _, h := headersFor(t, AlgECDHES, jwe.WithContentEncryption(jwa.A256GCM()))
+		require.NoError(t, h.Set(jwe.AlgorithmKey, jwa.ECDH_ES()))
+		require.NoError(t, h.Set(jwe.ContentEncryptionKey, jwa.A192GCM()))
+
+		_, err := e.decryptECDHES(body, h)
+		require.Error(t, err)
+	})
+}
