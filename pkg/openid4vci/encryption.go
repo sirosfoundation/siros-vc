@@ -35,14 +35,36 @@ const (
 	// from a plain JSON one.
 	MediaTypeJWT = "application/jwt"
 
-	// AlgECDHESA256KW is the only JWE key management algorithm vc performs.
-	// ECDH-ES with an AES-256 key wrap: it is what EUDI wallets
-	// send, it is what the verifier already uses for JARM, and the key is
-	// small enough to live in an HSM slot.
+	// AlgECDHESA256KW is ECDH-ES with an AES-256 key wrap: it is what EUDI
+	// wallets send, it is what the verifier already uses for JARM, and the
+	// key is small enough to live in an HSM slot. It is the only key
+	// management algorithm vc performs for an INCOMING request, whose key
+	// is this issuer's own and may live in an HSM.
 	AlgECDHESA256KW = "ECDH-ES+A256KW"
 
-	// EncA256GCM is the only JWE content encryption algorithm vc performs.
+	// AlgECDHES is ECDH-ES in Direct Key Agreement mode: the agreed secret
+	// is the content encryption key, with no key wrap. vc performs it for
+	// an OUTGOING response only, where the key is the wallet's and is an
+	// ordinary in-memory public key, so jwe.Encrypt does the work.
+	//
+	// It is offered because it is the one key management algorithm a
+	// conforming wallet is certain to hold: HAIP §5 requires ECDH-ES over
+	// P-256 for OpenID4VP responses, while neither OpenID4VCI nor HAIP
+	// names any mandatory-to-implement algorithm for a Credential
+	// Response. Offering ECDH-ES+A256KW alone refuses such a wallet, and
+	// with encryption_required set that refusal ends issuance rather than
+	// downgrading it.
+	AlgECDHES = "ECDH-ES"
+
+	// EncA256GCM is the JWE content encryption algorithm vc prefers, and the
+	// only one it performs for an incoming request.
 	EncA256GCM = "A256GCM"
+
+	// EncA128GCM is accepted for a response for the same reason as
+	// AlgECDHES: HAIP §5 lets a wallet support A128GCM or A256GCM "or
+	// both", so a wallet holding only A128GCM is conforming and must not
+	// be refused.
+	EncA128GCM = "A128GCM"
 
 	// ZipDeflate is the only JWE compression algorithm vc performs, and only
 	// when compressing a response. See RequestEncryptionZipValuesSupported.
@@ -75,11 +97,13 @@ var (
 	// algorithms vc can use for the wallet's key. §8.3 requires that key to
 	// carry an alg and that the JWE use it, so this is also the set of alg
 	// values a wallet's jwk may name.
-	ResponseEncryptionAlgValuesSupported = []string{AlgECDHESA256KW}
+	ResponseEncryptionAlgValuesSupported = []string{AlgECDHESA256KW, AlgECDHES}
 
 	// ResponseEncryptionEncValuesSupported is the set of content encryption
 	// algorithms a wallet may ask for in credential_response_encryption.enc.
-	ResponseEncryptionEncValuesSupported = []string{EncA256GCM}
+	// Listed strongest first: the order is this issuer's preference, but the
+	// wallet chooses, so both are accepted on equal terms.
+	ResponseEncryptionEncValuesSupported = []string{EncA256GCM, EncA128GCM}
 
 	// ResponseEncryptionZipValuesSupported is the set of compression
 	// algorithms a wallet may ask for in credential_response_encryption.zip.
@@ -639,7 +663,7 @@ func (p *CredentialResponseEncryption) recipientKey() (jwk.Key, jwa.KeyEncryptio
 	if !ok {
 		return nil, empty, &Error{
 			Err:              ErrInvalidEncryptionParameters,
-			ErrorDescription: fmt.Sprintf("credential_response_encryption.jwk must be an EC public key for %s, got kty %q", AlgECDHESA256KW, key.KeyType()),
+			ErrorDescription: fmt.Sprintf("credential_response_encryption.jwk must be an EC public key for ECDH-ES key agreement, got kty %q", key.KeyType()),
 		}
 	}
 	// jwx will not build an EC key whose crv is outside P-256, P-384 and
@@ -679,7 +703,7 @@ func (p *CredentialResponseEncryption) recipientKey() (jwk.Key, jwa.KeyEncryptio
 	if ops, ok := key.KeyOps(); ok && len(ops) > 0 && !admitsKeyAgreement(ops) {
 		return nil, empty, &Error{
 			Err:              ErrInvalidEncryptionParameters,
-			ErrorDescription: fmt.Sprintf("credential_response_encryption.jwk declares key_ops %v, none of which permit %s; it must admit one of %v, or be absent", ops, AlgECDHESA256KW, keyAgreementKeyOps),
+			ErrorDescription: fmt.Sprintf("credential_response_encryption.jwk declares key_ops %v, none of which permit ECDH-ES key agreement; it must admit one of %v, or be absent", ops, keyAgreementKeyOps),
 		}
 	}
 

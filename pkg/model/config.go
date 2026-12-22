@@ -2366,8 +2366,9 @@ type CredentialEncryption struct {
 	// Each key is a P-256 key held either in a PEM file or in a PKCS#11
 	// token. The type is deliberately narrower than pki.KeyConfig: this is
 	// a key-agreement key, not a signing key, so the curve is fixed by the
-	// one algorithm pair §8.3 is implemented for here (ECDH-ES+A256KW with
-	// A256GCM).
+	// one algorithm pair an incoming request is decrypted with
+	// (ECDH-ES+A256KW with A256GCM). A Credential Response is encrypted to
+	// the wallet's key rather than to this one, and accepts a wider set.
 	Keys []CredentialEncryptionKey `yaml:"keys" validate:"omitempty,dive"`
 
 	// RequestEncryptionRequired publishes
