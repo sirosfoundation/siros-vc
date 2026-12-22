@@ -134,8 +134,7 @@ func TestDecryptRequest_HSMShapedKey(t *testing.T) {
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 
 	payload := []byte(`{"credential_configuration_id":"hsm"}`)
 	encrypted, err := jwe.Encrypt(payload,
@@ -201,8 +200,7 @@ func TestDecryptRequest_BadEphemeralKeyIsRefused(t *testing.T) {
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 
 	encrypted, err := jwe.Encrypt([]byte(`{"x":1}`),
 		jwe.WithKey(jwa.ECDH_ES_A256KW(), published),
@@ -302,8 +300,7 @@ func TestDecryptRequest_ContentKeyMustMatchTheEnc(t *testing.T) {
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 	kid, ok := published.KeyID()
 	require.True(t, ok)
 
@@ -393,8 +390,7 @@ func TestDecryptRequest_CriticalHeaderIsRefused(t *testing.T) {
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 
 	payload := []byte(`{"credential_configuration_id":"crit"}`)
 	encrypted, err := jwe.Encrypt(payload,
@@ -483,8 +479,7 @@ func TestDecryptRequest_EverySupportedCurve(t *testing.T) {
 
 			set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 			require.NoError(t, err)
-			published, ok := set.Key(0)
-			require.True(t, ok)
+			published := publishedKeyFor(t, set, AlgECDHESA256KW)
 
 			// The published crv has to be the key's own, or a wallet reading
 			// the metadata would encrypt to the wrong curve.
@@ -516,8 +511,7 @@ func TestDecryptRequest_HSMShapedKeyOnP384(t *testing.T) {
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 
 	payload := []byte(`{"credential_configuration_id":"hsm-p384"}`)
 	encrypted, err := jwe.Encrypt(payload,
@@ -555,8 +549,7 @@ func TestDecryptRequest_SupportedButMismatchedCurveNeverReachesTheKey(t *testing
 
 	set, err := jwk.Parse(enc.RequestMetadata().JWKS)
 	require.NoError(t, err)
-	published, ok := set.Key(0)
-	require.True(t, ok)
+	published := publishedKeyFor(t, set, AlgECDHESA256KW)
 	kid, ok := published.KeyID()
 	require.True(t, ok)
 	require.NoError(t, otherJWK.Set(jwk.KeyIDKey, kid))

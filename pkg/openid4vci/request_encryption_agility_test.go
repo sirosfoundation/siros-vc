@@ -184,3 +184,18 @@ func TestAWalletWithOnlyDirectAgreementCompletesBothHalves(t *testing.T) {
 	require.NoError(t, json.Unmarshal(opened, &body))
 	assert.Contains(t, body, "credentials")
 }
+
+// TestDirectKeyAgreementIsAcceptedForTheRequest pins the interoperability
+// decision itself, which the tests above cannot: they loop over
+// RequestEncryptionAlgValuesSupported, so removing an entry removes the
+// case rather than failing it. The assertion that would catch that has to
+// name the algorithm.
+//
+// §8.2 makes this the load-bearing half: an encrypted request is required
+// whenever credential_response_encryption is present, so dropping ECDH-ES
+// here puts this issuer out of reach of a wallet that performs no key
+// wrap, whatever the response metadata offers.
+func TestDirectKeyAgreementIsAcceptedForTheRequest(t *testing.T) {
+	assert.Contains(t, RequestEncryptionAlgValuesSupported, AlgECDHES)
+	assert.Contains(t, RequestEncryptionAlgValuesSupported, AlgECDHESA256KW)
+}

@@ -349,9 +349,19 @@ func TestCredentialEncryption_SoftHSMRoundTrip(t *testing.T) {
 	require.NotNil(t, metadata)
 	set, err := jwk.Parse(metadata.JWKS)
 	require.NoError(t, err)
-	require.Equal(t, 1, set.Len())
-	issuerKey, ok := set.Key(0)
-	require.True(t, ok)
+	// One entry per algorithm the issuer decrypts a request with, all for
+	// this one token-held key. This test drives the key-wrap variant, so it
+	// picks that entry by name rather than by position.
+	require.Equal(t, len(openid4vci.RequestEncryptionAlgValuesSupported), set.Len())
+	var issuerKey jwk.Key
+	for i := range set.Len() {
+		k, ok := set.Key(i)
+		require.True(t, ok)
+		if alg, ok := k.Algorithm(); ok && alg.String() == openid4vci.AlgECDHESA256KW {
+			issuerKey = k
+		}
+	}
+	require.NotNil(t, issuerKey, "the key-wrap entry must be published")
 
 	kid, ok := issuerKey.KeyID()
 	require.True(t, ok)
