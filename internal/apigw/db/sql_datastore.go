@@ -801,27 +801,159 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:sweepExpired")
 	defer span.End()
 
-	query := c.dialect.Rebind(`DELETE FROM datastore
-		WHERE (authentic_source, scope, document_id) IN (
-			SELECT authentic_source, scope, document_id FROM (
-				SELECT authentic_source, scope, document_id FROM datastore
-				WHERE delete_after IS NOT NULL AND delete_after <= ?
-				ORDER BY delete_after
-				LIMIT ?
-			) AS due
-		)`)
-	res, err := c.db.ExecContext(ctx, query, now, retentionSweepBatch)
+	// Read the due keys first so each deletion can be named. A document
+	// leaving the datastore without an operator asking has to be
+	// accountable afterwards: an aggregate count cannot answer "where did
+	// this document go", and a count of zero cannot be told apart from a
+	// document that was never imported.
+	listQuery := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, delete_after
+		FROM datastore
+		WHERE delete_after IS NOT NULL AND delete_after <= ?
+		ORDER BY delete_after
+		LIMIT ?`)
+	rows, err := c.db.QueryContext(ctx, listQuery, now, retentionSweepBatch)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return 0, err
 	}
-	n, err := res.RowsAffected()
+	type dueDoc struct {
+		authenticSource, scope, documentID string
+		deleteAfter                        sql.NullTime
+	}
+	var due []dueDoc
+	for rows.Next() {
+		var d dueDoc
+		if err := rows.Scan(&d.authenticSource, &d.scope, &d.documentID, &d.deleteAfter); err != nil {
+			rows.Close()
+			span.SetStatus(codes.Error, err.Error())
+			return 0, err
+		}
+		due = append(due, d)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+	rows.Close()
+	if len(due) == 0 {
+		return 0, nil
+	}
+
+	var deleted int64
+	for _, d := range due {
+		// delete_after is repeated in the DELETE, not just in the
+		// SELECT that chose the key. Postgres re-evaluates the WHERE
+		// clause after waiting for a concurrent writer's lock, so a
+		// replacement or a re-issuance that pushed the deadline into
+		// the future between the two statements keeps the row instead
+		// of losing to a decision taken before the change.
+		delQuery := c.dialect.Rebind(`DELETE FROM datastore
+			WHERE authentic_source = ? AND scope = ? AND document_id = ?
+			  AND delete_after IS NOT NULL AND delete_after <= ?`)
+		res, err := c.db.ExecContext(ctx, delQuery, d.authenticSource, d.scope, d.documentID, now)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return deleted, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return deleted, err
+		}
+		if n == 0 {
+			// Its deadline moved, or another replica took it.
+			continue
+		}
+		deleted += n
+		c.Service.log.Info("retention removed a document past its deletion deadline",
+			"authentic_source", d.authenticSource, "scope", d.scope,
+			"document_id", d.documentID, "delete_after", d.deleteAfter.Time.Format(time.RFC3339))
+	}
+	return deleted, nil
+}
+
+// BackfillDeadlines stamps a deletion deadline on documents that have a
+// valid_not_after but no deadline yet. See DatastoreStore.
+func (c *SQLDatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, limit int64) (int64, error) {
+	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:backfillDeadlines")
+	defer span.End()
+
+	if len(scopes) == 0 || limit <= 0 {
+		return 0, nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(scopes)), ",")
+	args := make([]any, 0, len(scopes)+1)
+	for _, scope := range scopes {
+		args = append(args, scope)
+	}
+	args = append(args, limit)
+
+	listQuery := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, valid_not_after
+		FROM datastore
+		WHERE delete_after IS NULL AND valid_not_after IS NOT NULL
+		  AND scope IN (` + placeholders + `)
+		ORDER BY valid_not_after
+		LIMIT ?`)
+	rows, err := c.db.QueryContext(ctx, listQuery, args...)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return 0, err
 	}
-	if n > 0 {
-		c.Service.log.Info("retention removed documents past their deletion deadline", "count", n)
+	type pending struct {
+		authenticSource, scope, documentID string
+		validNotAfter                      sql.NullTime
 	}
-	return n, nil
+	var todo []pending
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.authenticSource, &p.scope, &p.documentID, &p.validNotAfter); err != nil {
+			rows.Close()
+			span.SetStatus(codes.Error, err.Error())
+			return 0, err
+		}
+		todo = append(todo, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+	rows.Close()
+
+	var stamped int64
+	for _, p := range todo {
+		if !p.validNotAfter.Valid {
+			continue
+		}
+		validNotAfter := p.validNotAfter.Time.UTC()
+		meta := &model.MetaData{Scope: p.scope, ValidNotAfter: &validNotAfter}
+		deadline, err := deletionDeadline(c.Service.cfg, meta, nil)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return stamped, err
+		}
+		if deadline == nil {
+			continue
+		}
+		// delete_after IS NULL is repeated so a write that stamped the
+		// document between the two statements is not overwritten with a
+		// deadline computed from older information.
+		updQuery := c.dialect.Rebind(`UPDATE datastore SET delete_after = ?
+			WHERE authentic_source = ? AND scope = ? AND document_id = ? AND delete_after IS NULL`)
+		res, err := c.db.ExecContext(ctx, updQuery, nullTime(deadline),
+			p.authenticSource, p.scope, p.documentID)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return stamped, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return stamped, err
+		}
+		stamped += n
+	}
+	return stamped, nil
 }

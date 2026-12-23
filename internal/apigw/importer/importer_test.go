@@ -365,3 +365,7 @@ func (f *fakeDatastore) MarkIssued(_ context.Context, _ *model.MetaData, _ time.
 func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time) (int64, error) {
 	return 0, nil
 }
+
+func (f *fakeDatastore) BackfillDeadlines(_ context.Context, _ []string, _ int64) (int64, error) {
+	return 0, nil
+}

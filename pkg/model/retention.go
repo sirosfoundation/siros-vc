@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +164,40 @@ func parseRetentionRule(s string) (RetentionRule, error) {
 	if err != nil || n < 0 {
 		return RetentionRule{}, fmt.Errorf("retention rule %q does not have a whole number of %s", s, unit.name)
 	}
+	if limit := maxRetentionOffset(unit); n > limit {
+		return RetentionRule{}, fmt.Errorf("retention rule %q keeps documents for longer than this can express; the most is %d %s",
+			s, limit, unit.name)
+	}
 	return RetentionRule{Anchor: anchor, N: n, Unit: unit.token}, nil
+}
+
+// retentionMaxYears bounds every offset. A retention policy measured in
+// centuries is indistinguishable from "indefinite", which the config can
+// say directly, so there is nothing to lose by refusing one.
+const retentionMaxYears = 1000
+
+// maxRetentionOffset is the largest N this unit can carry.
+//
+// Without it a number that passes Atoi can still overflow the arithmetic
+// DeadlineFrom does: an offset in minutes or hours becomes a
+// time.Duration, which runs out at about 292 years, and wraps NEGATIVE
+// past that. That turns the longest retention an operator can write into
+// a deadline centuries before the anchor, so a document saved under it is
+// due for deletion the moment it is written - the failure is not a
+// rejected config but silent, immediate data loss.
+func maxRetentionOffset(u retentionUnit) int {
+	switch {
+	case u.months != 0:
+		return retentionMaxYears * 12 / u.months
+	case u.days != 0:
+		return retentionMaxYears * 365 / u.days
+	default:
+		// A Duration is int64 nanoseconds, so it runs out around 292
+		// years whatever retentionMaxYears says. That bound is the real
+		// one for the fixed units, and it is the one that was being
+		// crossed.
+		return int(math.MaxInt64 / int64(u.fixed))
+	}
 }
 
 // retentionUnitError names the unit the operator probably meant, when the

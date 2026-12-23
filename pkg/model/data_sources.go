@@ -47,6 +47,14 @@ type DatastoreConfig struct {
 	// the issuer has been told to stop issuing from is the odd choice;
 	// "indefinite" is there for deployments that want it anyway.
 	//
+	// Turning retention on reaches documents already in the datastore:
+	// a deadline is normally stamped when a document is written or
+	// issued, so a one-off pass at startup stamps the ones that predate
+	// the setting. Only on_expiry can be reconstructed that way - the
+	// time a past issuance happened was never recorded - so a scope
+	// whose retention is on_issuance alone starts from the next
+	// issuance.
+	//
 	// A deadline reached here never stands in the way of an operator:
 	// /api/v1/datastore/delete and /api/v1/datastore/delete_by_key remove
 	// a document whatever its retention, and whether or not it is already
