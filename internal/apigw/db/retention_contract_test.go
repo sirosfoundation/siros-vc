@@ -47,7 +47,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.NoError(t, err)
 		assert.Nil(t, got.Meta.DeleteAfter)
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC())
+		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.Zero(t, n, "indefinite retention must never schedule a deletion")
 	})
@@ -112,7 +112,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc.Meta.ValidNotAfter = &past
 		require.NoError(t, store.Save(ctx, doc))
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC())
+		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, n, int64(1))
 
@@ -126,7 +126,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc.Meta.ValidNotAfter = &future
 		require.NoError(t, store.Save(ctx, doc))
 
-		_, err := store.SweepExpired(ctx, time.Now().UTC())
+		_, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 
 		got, err := store.GetByKeyIncludingExpired(ctx, "RET-NOTYET", "pid", "doc")
@@ -158,7 +158,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.NoError(t, err)
 		require.NotNil(t, stamped.Meta.DeleteAfter, "the backfill must reach a document written before retention")
 
-		_, err = after.SweepExpired(ctx, time.Now().UTC())
+		_, err = after.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		_, err = after.GetByKeyIncludingExpired(ctx, "RET-OLD", "pid", "doc")
 		require.Error(t, err, "once stamped, the ordinary sweep collects it")
@@ -254,11 +254,14 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		stopped, cancel := context.WithCancel(ctx)
 		cancel()
 
-		_, err := store.SweepExpired(stopped, time.Now().UTC())
+		_, err := store.SweepExpired(stopped, time.Now().UTC(), RetentionScopes{All: true})
 		require.Error(t, err, "a cancelled sweep is an error, not an empty pass")
 
 		_, _, err = store.BackfillDeadlines(stopped, RetentionScopes{All: true}, 100)
 		require.Error(t, err, "a cancelled backfill is an error, not a finished one")
+
+		_, _, err = store.ClearDeadlines(stopped, RetentionScopes{All: true}, 100)
+		require.Error(t, err, "a cancelled reconcile is an error, not a finished one")
 	})
 
 	t.Run("on_issuance schedules deletion once a credential is issued", func(t *testing.T) {
@@ -271,7 +274,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.Nil(t, stored.Meta.DeleteAfter, "an uncollected document has no issuance deadline")
 
 		issuedAt := time.Now().UTC()
-		require.NoError(t, store.MarkIssued(ctx, doc.Meta, issuedAt))
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: issuedAt}))
 
 		stored, err = store.GetByKeyIncludingExpired(ctx, "RET-ISS", "pid", "doc")
 		require.NoError(t, err)
@@ -294,7 +297,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.Nil(t, stored.Meta.DeleteAfter, "there is no on_expiry rule to stamp at the write")
 
 		issuedAt := time.Now().UTC()
-		require.NoError(t, store.MarkIssued(ctx, doc.Meta, issuedAt))
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: issuedAt}))
 
 		stored, err = store.GetByKeyIncludingExpired(ctx, "RET-ISS-DATED", "pid", "doc")
 		require.NoError(t, err)
@@ -302,14 +305,146 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		assert.WithinDuration(t, issuedAt.AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Second)
 	})
 
+	// Issue #152 anchors on_issuance to the authorization context being
+	// consumed rather than to the first credential response, because the
+	// same context serves the rest of a batch and the refresh-token path.
+	// The horizon is that requirement as a floor under the deadline.
+	t.Run("an issuance deadline is never earlier than the context horizon", func(t *testing.T) {
+		store := newStore("on_issuance")
+		doc := mkDoc("RET-HORIZON", "horizon-scope", "doc", []string{"ret-id"}, map[string]any{"n": "27"})
+		require.NoError(t, store.Save(ctx, doc))
+
+		horizon := time.Now().UTC().Add(15 * time.Minute)
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: time.Now().UTC(), Horizon: horizon}))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-HORIZON", "horizon-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter)
+		assert.WithinDuration(t, horizon, *stored.Meta.DeleteAfter, time.Second,
+			"a bare on_issuance must not delete the document while the context can still issue from it")
+
+		n, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{Only: []string{"horizon-scope"}})
+		require.NoError(t, err)
+		assert.Zero(t, n, "the document is still needed by the context that issued from it")
+
+		_, err = store.GetByKeyIncludingExpired(ctx, "RET-HORIZON", "horizon-scope", "doc")
+		require.NoError(t, err)
+	})
+
+	// Two issuances of one document read and write separately, so the
+	// earlier one can land last.
+	t.Run("an earlier issuance does not pull a later deadline back", func(t *testing.T) {
+		store := newStore("on_issuance+7D")
+		doc := mkDoc("RET-ORDER", "order-scope", "doc", []string{"ret-id"}, map[string]any{"n": "28"})
+		require.NoError(t, store.Save(ctx, doc))
+
+		later := time.Now().UTC()
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: later}))
+		earlier := later.Add(-2 * time.Hour)
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: earlier}),
+			"an out-of-order issuance is not an error, it is simply not applied")
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-ORDER", "order-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter)
+		assert.WithinDuration(t, later.AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Second,
+			"the deadline only ever moves later")
+	})
+
+	// A scope moved to "indefinite" keeps documents that were stamped
+	// while it still had a rule. The sweep refuses them by selection, and
+	// the reconcile pass takes the deadlines off.
+	t.Run("the sweep leaves a scope it is not given", func(t *testing.T) {
+		store := newStore("on_expiry")
+		due := time.Now().UTC().Add(-time.Hour)
+		kept := mkDoc("RET-KEEP", "keep-scope", "doc", []string{"ret-id"}, map[string]any{"n": "29"})
+		kept.Meta.ValidNotAfter = &due
+		require.NoError(t, store.Save(ctx, kept))
+
+		// The count is not the assertion: this store is shared with the
+		// other cases, so a sweep over everything else may well take
+		// their documents. What must hold is that this one survives.
+		_, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true, Except: []string{"keep-scope"}})
+		require.NoError(t, err)
+
+		_, err = store.GetByKeyIncludingExpired(ctx, "RET-KEEP", "keep-scope", "doc")
+		require.NoError(t, err, "a scope kept indefinitely is never swept")
+
+		// Non-vacuous: the same document goes the moment its scope is
+		// in the selection.
+		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{Only: []string{"keep-scope"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+		_, err = store.GetByKeyIncludingExpired(ctx, "RET-KEEP", "keep-scope", "doc")
+		require.Error(t, err)
+	})
+
+	t.Run("an empty scope selection sweeps nothing", func(t *testing.T) {
+		store := newStore("on_expiry")
+		due := time.Now().UTC().Add(-time.Hour)
+		doc := mkDoc("RET-NOSEL", "nosel-scope", "doc", []string{"ret-id"}, map[string]any{"n": "30"})
+		doc.Meta.ValidNotAfter = &due
+		require.NoError(t, store.Save(ctx, doc))
+
+		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{})
+		require.NoError(t, err)
+		assert.Zero(t, n, "no scope to sweep must not read as every scope")
+
+		_, err = store.GetByKeyIncludingExpired(ctx, "RET-NOSEL", "nosel-scope", "doc")
+		require.NoError(t, err)
+	})
+
+	t.Run("clearing withdraws the deadline from the scopes it is given", func(t *testing.T) {
+		store := newStore("on_expiry+30D")
+		cleared := mkDoc("RET-CLEAR", "clear-scope", "doc", []string{"ret-id"}, map[string]any{"n": "31"})
+		cleared.Meta.ValidNotAfter = &future
+		require.NoError(t, store.Save(ctx, cleared))
+		untouched := mkDoc("RET-CLEAR", "clear-other-scope", "doc", []string{"ret-id-2"}, map[string]any{"n": "32"})
+		untouched.Meta.ValidNotAfter = &future
+		require.NoError(t, store.Save(ctx, untouched))
+
+		n, selected, err := store.ClearDeadlines(ctx, RetentionScopes{Only: []string{"clear-scope"}}, 100)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n, "only the selected scope is cleared")
+		assert.Equal(t, int64(1), selected)
+
+		got, err := store.GetByKeyIncludingExpired(ctx, "RET-CLEAR", "clear-scope", "doc")
+		require.NoError(t, err)
+		assert.Nil(t, got.Meta.DeleteAfter, "the deadline is withdrawn")
+
+		other, err := store.GetByKeyIncludingExpired(ctx, "RET-CLEAR", "clear-other-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, other.Meta.DeleteAfter, "a scope that still has a rule keeps its deadline")
+
+		again, _, err := store.ClearDeadlines(ctx, RetentionScopes{Only: []string{"clear-scope"}}, 100)
+		require.NoError(t, err)
+		assert.Zero(t, again, "clearing is idempotent")
+	})
+
+	t.Run("clearing an empty selection touches nothing", func(t *testing.T) {
+		store := newStore("on_expiry+30D")
+		doc := mkDoc("RET-CLEAR-NONE", "clear-none-scope", "doc", []string{"ret-id"}, map[string]any{"n": "33"})
+		doc.Meta.ValidNotAfter = &future
+		require.NoError(t, store.Save(ctx, doc))
+
+		n, selected, err := store.ClearDeadlines(ctx, RetentionScopes{}, 100)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Zero(t, selected)
+
+		got, err := store.GetByKeyIncludingExpired(ctx, "RET-CLEAR-NONE", "clear-none-scope", "doc")
+		require.NoError(t, err)
+		assert.NotNil(t, got.Meta.DeleteAfter, "no scope to clear must not read as every scope")
+	})
+
 	// Fire and forget: the offer is redeemed and the source document goes.
 	t.Run("on_issuance with no offset makes the document due at once", func(t *testing.T) {
 		store := newStore("on_issuance")
 		doc := mkDoc("RET-FIRE", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "8"})
 		require.NoError(t, store.Save(ctx, doc))
-		require.NoError(t, store.MarkIssued(ctx, doc.Meta, time.Now().UTC()))
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: time.Now().UTC()}))
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second))
+		n, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, n, int64(1))
 
@@ -325,7 +460,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc := mkDoc("RET-BOTH", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "9"})
 		doc.Meta.ValidNotAfter = &soon
 		require.NoError(t, store.Save(ctx, doc))
-		require.NoError(t, store.MarkIssued(ctx, doc.Meta, time.Now().UTC()))
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: time.Now().UTC()}))
 
 		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-BOTH", "pid", "doc")
 		require.NoError(t, err)

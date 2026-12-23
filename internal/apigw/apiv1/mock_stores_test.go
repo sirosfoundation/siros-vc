@@ -365,7 +365,7 @@ func (m *memoryIdentityMappingStore) CreateMappings(ctx context.Context, mapping
 
 // MarkIssued mirrors the real stores: it records that an issuance happened
 // and writes the deadline the on_issuance rule produces.
-func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaData, at time.Time) error {
+func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaData, issuance db.Issuance) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -380,17 +380,32 @@ func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaDat
 	if !ok {
 		return nil
 	}
-	deadline := rule.DeadlineFrom(at.UTC())
+	deadline := rule.DeadlineFrom(issuance.At.UTC())
+	// The horizon floor and the move-later-only rule, mirrored from the
+	// real stores: a fake that stamps whatever it is handed would let a
+	// test of either pass against behaviour no backend has.
+	if deadline.Before(issuance.Horizon) {
+		deadline = issuance.Horizon.UTC()
+	}
+	if doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.Before(deadline) {
+		return nil
+	}
 	doc.Meta.DeleteAfter = &deadline
 	return nil
 }
 
-func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time) (int64, error) {
+func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time, scopes db.RetentionScopes) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if scopes.Empty() {
+		return 0, nil
+	}
 	var n int64
 	for key, doc := range m.docs {
+		if !memoryScopeSelected(scopes, doc.Meta.Scope) {
+			continue
+		}
 		if doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.After(now) {
 			delete(m.docs, key)
 			n++
@@ -399,8 +414,39 @@ func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time) (i
 	return n, nil
 }
 
+// memoryScopeSelected mirrors the backends' scope filter.
+func memoryScopeSelected(scopes db.RetentionScopes, scope string) bool {
+	if scopes.All {
+		return !slices.Contains(scopes.Except, scope)
+	}
+	return slices.Contains(scopes.Only, scope)
+}
+
 // BackfillDeadlines is a no-op here: these tests stamp deadlines through
 // Save and MarkIssued, which is the path they are about.
 func (m *memoryDatastoreStore) BackfillDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
 	return 0, 0, nil
+}
+
+// ClearDeadlines withdraws the deadline from the selected scopes, the way
+// the reconcile pass does.
+func (m *memoryDatastoreStore) ClearDeadlines(_ context.Context, scopes db.RetentionScopes, limit int64) (int64, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if scopes.Empty() || limit <= 0 {
+		return 0, 0, nil
+	}
+	var cleared int64
+	for _, doc := range m.docs {
+		if cleared >= limit {
+			break
+		}
+		if doc.Meta.DeleteAfter == nil || !memoryScopeSelected(scopes, doc.Meta.Scope) {
+			continue
+		}
+		doc.Meta.DeleteAfter = nil
+		cleared++
+	}
+	return cleared, cleared, nil
 }

@@ -20,7 +20,9 @@ const minRetentionSweepInterval = 10 * time.Second
 // into the next one.
 const maxRetentionSweepPasses = 20
 
-// maxRetentionBackfillPasses bounds the one-off startup backfill.
+// maxRetentionBackfillPasses bounds the one-off startup backfill, and the
+// reconcile pass that withdraws deadlines from scopes now kept
+// indefinitely.
 const maxRetentionBackfillPasses = 1000
 
 // StartRetentionSweep runs the datastore's retention sweep until ctx is
@@ -50,6 +52,12 @@ func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration)
 	// point of turning retention on, so stamp them once at startup
 	// rather than wait for a rewrite that may never come.
 	backfilled := s.backfillDeadlines(ctx)
+	// The mirror of the backfill, and it runs before the first sweep for
+	// the same reason: a deadline is stamped under the configuration in
+	// force when the document was written or issued, so moving a scope to
+	// "indefinite" leaves its documents carrying deadlines that say
+	// otherwise.
+	cleared := s.clearIndefiniteDeadlines(ctx)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -69,9 +77,58 @@ func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration)
 			if !backfilled {
 				backfilled = s.backfillDeadlines(ctx)
 			}
+			if !cleared {
+				cleared = s.clearIndefiniteDeadlines(ctx)
+			}
 			s.sweepOnce(ctx)
 		}
 	}
+}
+
+// clearIndefiniteDeadlines withdraws the deadlines left on scopes whose
+// retention is now indefinite, in bounded passes, and reports whether it
+// got to the end of them.
+//
+// The sweep refuses those scopes anyway, so an unfinished pass does not
+// delete anything it should not. What it leaves behind is a stored
+// deadline computed under a policy that no longer applies, which would
+// start being acted on again the moment the scope is given any rule.
+func (s *Service) clearIndefiniteDeadlines(ctx context.Context) bool {
+	scopes := s.indefiniteScopes()
+	if scopes.Empty() {
+		return true
+	}
+	var total int64
+	done := false
+	for pass := 0; pass < maxRetentionBackfillPasses && !done; pass++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		cleared, selected, err := s.DatastoreColl.ClearDeadlines(ctx, scopes, retentionSweepBatch)
+		if err != nil {
+			s.log.Error(err, "could not withdraw deletion deadlines from scopes kept indefinitely")
+			s.logCleared(total, scopes)
+			return false
+		}
+		total += cleared
+		// Selected, not cleared, for the reason backfillDeadlines
+		// gives: another replica can clear a document this pass picked
+		// up, and counting only our own successful updates would stop
+		// both replicas short.
+		done = selected < retentionSweepBatch
+	}
+	s.logCleared(total, scopes)
+	return done
+}
+
+// logCleared reports what a reconcile pass withdrew, and says nothing when
+// it withdrew nothing.
+func (s *Service) logCleared(total int64, scopes RetentionScopes) {
+	if total == 0 {
+		return
+	}
+	s.log.Info("withdrew deletion deadlines from documents in scopes kept indefinitely",
+		"count", total, "all_scopes", scopes.All, "except", scopes.Except, "only", scopes.Only)
 }
 
 // backfillDeadlines stamps the documents that predate the configured
@@ -131,23 +188,61 @@ func (s *Service) logBackfilled(total int64, scopes RetentionScopes) {
 // configured scopes alone would silently miss every document whose scope
 // was removed from the configuration, or never added to it.
 func (s *Service) backfillScopes() RetentionScopes {
+	return s.scopesMatching(func(r model.Retention) bool {
+		_, ok := r.RuleFor(model.RetentionOnExpiry)
+		return ok
+	})
+}
+
+// indefiniteScopes selects the scopes whose resolved retention keeps
+// documents until an administrator deletes them.
+func (s *Service) indefiniteScopes() RetentionScopes {
+	return s.scopesMatching(model.Retention.Indefinite)
+}
+
+// sweepableScopes selects the scopes the sweep may delete from: those
+// whose resolved retention carries a rule.
+//
+// The sweep reads delete_after and nothing else, so without this a
+// document keeps a deadline stamped before its scope was moved to
+// "indefinite" and is deleted under a policy the operator has withdrawn.
+// clearIndefiniteDeadlines takes those deadlines off, but it is a
+// background pass that can be cut short by its pass limit or an error,
+// and "keep this indefinitely" is not a promise to leave resting on one.
+func (s *Service) sweepableScopes() RetentionScopes {
+	return s.scopesMatching(func(r model.Retention) bool { return !r.Indefinite() })
+}
+
+// scopesMatching renders the scopes whose resolved retention satisfies
+// want as a selection the backends can filter on.
+//
+// The datastore default decides the shape. When the default satisfies
+// want it reaches every scope the datastore holds, named in the
+// configuration or not, so the selection is "all of them except the
+// overrides that do not"; an include-list built from the configured
+// scopes alone would silently miss every document whose scope was removed
+// from the configuration, or never added to it.
+//
+// A retention that does not parse satisfies nothing. It cannot be read,
+// so it is not a licence to act: such a scope is neither backfilled,
+// cleared, nor swept.
+func (s *Service) scopesMatching(want func(model.Retention) bool) RetentionScopes {
 	if s.cfg == nil || s.cfg.APIGW == nil {
 		return RetentionScopes{}
 	}
 	datastore := s.cfg.APIGW.DataSources.Datastore
 
-	covered := func(r model.Retention, err error) bool {
+	matches := func(r model.Retention, err error) bool {
 		if err != nil {
 			return false
 		}
-		_, ok := r.RuleFor(model.RetentionOnExpiry)
-		return ok
+		return want(r)
 	}
 
-	if covered(datastore.RetentionDefault()) {
+	if matches(datastore.RetentionDefault()) {
 		var except []string
 		for name := range datastore.Scopes {
-			if !covered(datastore.RetentionForScope(name)) {
+			if !matches(datastore.RetentionForScope(name)) {
 				except = append(except, name)
 			}
 		}
@@ -157,7 +252,7 @@ func (s *Service) backfillScopes() RetentionScopes {
 
 	var only []string
 	for name := range datastore.Scopes {
-		if covered(datastore.RetentionForScope(name)) {
+		if matches(datastore.RetentionForScope(name)) {
 			only = append(only, name)
 		}
 	}
@@ -177,11 +272,15 @@ func (s *Service) backfillScopes() RetentionScopes {
 // The pass limit stops a sweep from running until the next tick overlaps
 // it; whatever is left is picked up then.
 func (s *Service) sweepOnce(ctx context.Context) {
+	scopes := s.sweepableScopes()
+	if scopes.Empty() {
+		return
+	}
 	for pass := 0; pass < maxRetentionSweepPasses; pass++ {
 		// A sweep that fails is logged and retried on the next tick.
 		// There is nothing to escalate to: the deadline stays on the
 		// row, so the work is not lost.
-		n, err := s.DatastoreColl.SweepExpired(ctx, time.Now().UTC())
+		n, err := s.DatastoreColl.SweepExpired(ctx, time.Now().UTC(), scopes)
 		if err != nil {
 			s.log.Error(err, "retention sweep failed")
 			return

@@ -57,13 +57,35 @@ type DatastoreStore interface {
 	// MarkIssued recomputes a document's deletion deadline now that an
 	// issuance has completed, for the on_issuance anchor. A scope whose
 	// retention has no such rule is left alone.
-	MarkIssued(ctx context.Context, meta *model.MetaData, at time.Time) error
+	//
+	// The deadline only ever moves later. Two issuances of the same
+	// document race between their read and their write, and the earlier
+	// one landing last would otherwise install the earlier deadline and
+	// delete the document while the later issuance still counts as
+	// recent.
+	MarkIssued(ctx context.Context, meta *model.MetaData, issuance Issuance) error
 
-	// SweepExpired removes documents whose deletion deadline has passed,
-	// and returns how many went. Idempotent, and safe to call from several
-	// replicas at once: a row deleted by one is simply not found by the
-	// next.
-	SweepExpired(ctx context.Context, now time.Time) (int64, error)
+	// ClearDeadlines removes the deletion deadline from up to limit
+	// documents in the selected scopes that carry one, and returns how
+	// many it cleared and how many it selected.
+	//
+	// It is what makes a scope moved to "indefinite" mean what it says.
+	// A deadline is stamped under the configuration in force when the
+	// document was written or issued, and nothing recomputes it
+	// afterwards, so without this the documents of a scope the operator
+	// has just told the deployment to keep are still carrying deadlines
+	// the sweep would act on.
+	ClearDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (cleared, selected int64, err error)
+
+	// SweepExpired removes documents whose deletion deadline has passed
+	// in the selected scopes, and returns how many went. Idempotent, and
+	// safe to call from several replicas at once: a row deleted by one is
+	// simply not found by the next.
+	//
+	// The selection is what keeps a scope moved to "indefinite" from
+	// being swept on a deadline stamped before the move. An empty
+	// selection sweeps nothing rather than everything.
+	SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, error)
 
 	// BackfillDeadlines stamps a deletion deadline on up to limit
 	// documents in the selected scopes that have a valid_not_after but

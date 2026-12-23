@@ -43,6 +43,7 @@ func TestVCICredentialReportsTheIssuanceToTheRetentionClock(t *testing.T) {
 	require.NotNil(t, fn, "%s has no method %s", file, caller)
 
 	found := false
+	carriesContext := false
 	ast.Inspect(fn, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -50,10 +51,23 @@ func TestVCICredentialReportsTheIssuanceToTheRetentionClock(t *testing.T) {
 		}
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == callee {
 			found = true
+			// The authorization context is what floors the deadline at
+			// the moment issuance from it can no longer happen. Passing
+			// nil here compiles, leaves every unit test passing - they
+			// hand the horizon in themselves - and silently restores
+			// the behaviour issue #152 rules out.
+			if len(call.Args) == 3 {
+				if ident, ok := call.Args[2].(*ast.Ident); ok && ident.Name == "authContext" {
+					carriesContext = true
+				}
+			}
 			return false
 		}
 		return true
 	})
 	assert.True(t, found,
 		"%s must call %s, or an on_issuance retention rule never starts its clock", caller, callee)
+	assert.True(t, carriesContext,
+		"%s must pass authContext to %s, or the on_issuance deadline is not held to the context's life",
+		caller, callee)
 }
