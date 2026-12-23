@@ -272,3 +272,30 @@ func TestEveryAcceptedOffsetMovesTheDeadlineForward(t *testing.T) {
 		}
 	}
 }
+
+// RuleFor answers for the anchor it was asked about and no other: a
+// configuration carrying only on_issuance must not be read as scheduling
+// anything at expiry.
+func TestRuleForAnswersOnlyForTheAnchorItWasAsked(t *testing.T) {
+	r, err := ParseRetention("on_issuance+7D")
+	require.NoError(t, err)
+
+	issuance, ok := r.RuleFor(RetentionOnIssuance)
+	require.True(t, ok)
+	assert.Equal(t, 7, issuance.N)
+
+	_, ok = r.RuleFor(RetentionOnExpiry)
+	assert.False(t, ok, "there is no expiry rule to find")
+
+	_, ok = Retention{}.RuleFor(RetentionOnExpiry)
+	assert.False(t, ok, "and indefinite carries no rule at all")
+}
+
+// A bare anchor round-trips as itself rather than growing a "+0" offset.
+func TestABareAnchorRendersWithoutAnOffset(t *testing.T) {
+	for _, expr := range []string{"on_expiry", "on_issuance", "on_issuance, on_expiry"} {
+		r, err := ParseRetention(expr)
+		require.NoError(t, err)
+		assert.Equal(t, expr, r.String())
+	}
+}

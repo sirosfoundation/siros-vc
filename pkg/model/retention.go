@@ -334,6 +334,17 @@ func (c DatastoreConfig) RetentionForScope(scope string) (Retention, error) {
 		}
 		return r, nil
 	}
+	return c.RetentionDefault()
+}
+
+// RetentionDefault returns the retention a scope without an entry of its
+// own gets.
+//
+// That is not only the scopes configured without a retention of their own:
+// a datastore holds documents under scopes the configuration never names,
+// and RetentionForScope answers for those too. Anything deciding which
+// scopes a rule reaches has to start here.
+func (c DatastoreConfig) RetentionDefault() (Retention, error) {
 	if strings.TrimSpace(c.Retention) == "" {
 		// Absent only when the defaults were never applied, as in a
 		// hand-built test config. Indefinite is the reading that takes

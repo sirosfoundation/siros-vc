@@ -366,6 +366,6 @@ func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time) (int64, err
 	return 0, nil
 }
 
-func (f *fakeDatastore) BackfillDeadlines(_ context.Context, _ []string, _ int64) (int64, error) {
-	return 0, nil
+func (f *fakeDatastore) BackfillDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
+	return 0, 0, nil
 }

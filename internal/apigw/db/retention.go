@@ -82,3 +82,25 @@ func stampDeletionDeadline(cfg *model.Cfg, doc *model.CompleteDocument) error {
 	doc.Meta.DeleteAfter = deadline
 	return nil
 }
+
+// RetentionScopes names the datastore scopes a backfill covers.
+//
+// An include-list is not enough. RetentionForScope deliberately answers for
+// scopes the configuration never names - a datastore holds documents under
+// scopes that were configured once and removed, or that are not configured
+// yet - and those documents are held under the datastore default like any
+// other. When that default carries the rule, the backfill has to reach
+// every scope and name as exceptions only the explicit overrides that do
+// not carry it.
+type RetentionScopes struct {
+	// All covers every scope in storage except those in Except.
+	All bool
+	// Except are the scopes to skip, and are read only when All is set.
+	Except []string
+	// Only are the scopes to cover when All is not set.
+	Only []string
+}
+
+// Empty reports whether the selection covers nothing, so the caller can
+// skip the query entirely.
+func (r RetentionScopes) Empty() bool { return !r.All && len(r.Only) == 0 }

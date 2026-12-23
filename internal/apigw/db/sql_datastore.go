@@ -777,12 +777,29 @@ func (c *SQLDatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData,
 		return nil
 	}
 
+	// The document's validity is repeated from the read, so a replacement
+	// written between the two statements is not given a deadline computed
+	// from the content it replaced. It does not make the update exact: a
+	// replacement carrying the same validity still matches, because this
+	// key is all an issuance carries. Narrowing that further needs a
+	// revision carried through the issuance cache, which is issue #155.
+	guard, args := "valid_not_after IS NULL", []any{nullTime(deadline), meta.AuthenticSource, meta.Scope, meta.DocumentID}
+	if stored.Meta.ValidNotAfter != nil {
+		guard = "valid_not_after = ?"
+		args = append(args, stored.Meta.ValidNotAfter.UTC())
+	}
 	query := c.dialect.Rebind(`UPDATE datastore SET delete_after = ?
-		WHERE authentic_source = ? AND scope = ? AND document_id = ?`)
-	if _, err := c.db.ExecContext(ctx, query, nullTime(deadline),
-		meta.AuthenticSource, meta.Scope, meta.DocumentID); err != nil {
+		WHERE authentic_source = ? AND scope = ? AND document_id = ?
+		  AND ` + guard)
+	res, err := c.db.ExecContext(ctx, query, args...)
+	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		// The document changed under the issuance. Its own write
+		// stamped whatever its content now calls for.
+		return nil
 	}
 	c.Service.log.Info("document scheduled for deletion after issuance",
 		"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
@@ -875,31 +892,29 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int
 
 // BackfillDeadlines stamps a deletion deadline on documents that have a
 // valid_not_after but no deadline yet. See DatastoreStore.
-func (c *SQLDatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, limit int64) (int64, error) {
+func (c *SQLDatastoreColl) BackfillDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (int64, int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:backfillDeadlines")
 	defer span.End()
 
-	if len(scopes) == 0 || limit <= 0 {
-		return 0, nil
+	if scopes.Empty() || limit <= 0 {
+		return 0, 0, nil
 	}
 
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(scopes)), ",")
-	args := make([]any, 0, len(scopes)+1)
-	for _, scope := range scopes {
-		args = append(args, scope)
-	}
+	// Built from the selection rather than interpolated from the scope
+	// names: the names are configuration, but they still only ever reach
+	// the statement as bound parameters.
+	scopeFilter, args := sqlScopeFilter(scopes)
 	args = append(args, limit)
 
 	listQuery := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, valid_not_after
 		FROM datastore
-		WHERE delete_after IS NULL AND valid_not_after IS NOT NULL
-		  AND scope IN (` + placeholders + `)
+		WHERE delete_after IS NULL AND valid_not_after IS NOT NULL` + scopeFilter + `
 		ORDER BY valid_not_after
 		LIMIT ?`)
 	rows, err := c.db.QueryContext(ctx, listQuery, args...)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	type pending struct {
 		authenticSource, scope, documentID string
@@ -911,17 +926,18 @@ func (c *SQLDatastoreColl) BackfillDeadlines(ctx context.Context, scopes []strin
 		if err := rows.Scan(&p.authenticSource, &p.scope, &p.documentID, &p.validNotAfter); err != nil {
 			rows.Close()
 			span.SetStatus(codes.Error, err.Error())
-			return 0, err
+			return 0, 0, err
 		}
 		todo = append(todo, p)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	rows.Close()
 
+	selected := int64(len(todo))
 	var stamped int64
 	for _, p := range todo {
 		if !p.validNotAfter.Valid {
@@ -932,28 +948,51 @@ func (c *SQLDatastoreColl) BackfillDeadlines(ctx context.Context, scopes []strin
 		deadline, err := deletionDeadline(c.Service.cfg, meta, nil)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return stamped, err
+			return stamped, selected, err
 		}
 		if deadline == nil {
 			continue
 		}
-		// delete_after IS NULL is repeated so a write that stamped the
-		// document between the two statements is not overwritten with a
-		// deadline computed from older information.
+		// Both the absent deadline and the validity it was computed
+		// from are repeated, so a write between the two statements is
+		// never overwritten with a deadline derived from what the
+		// document used to hold. Without the second, a replacement
+		// that dropped valid_not_after would be given the old expiry
+		// and swept.
 		updQuery := c.dialect.Rebind(`UPDATE datastore SET delete_after = ?
-			WHERE authentic_source = ? AND scope = ? AND document_id = ? AND delete_after IS NULL`)
+			WHERE authentic_source = ? AND scope = ? AND document_id = ?
+			  AND delete_after IS NULL AND valid_not_after = ?`)
 		res, err := c.db.ExecContext(ctx, updQuery, nullTime(deadline),
-			p.authenticSource, p.scope, p.documentID)
+			p.authenticSource, p.scope, p.documentID, p.validNotAfter.Time)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return stamped, err
+			return stamped, selected, err
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return stamped, err
+			return stamped, selected, err
 		}
 		stamped += n
 	}
-	return stamped, nil
+	return stamped, selected, nil
+}
+
+// sqlScopeFilter renders a scope selection as a predicate and its bound
+// parameters. An "everything" selection with no exceptions adds nothing.
+func sqlScopeFilter(scopes RetentionScopes) (string, []any) {
+	names := scopes.Only
+	op := " AND scope IN ("
+	if scopes.All {
+		names = scopes.Except
+		op = " AND scope NOT IN ("
+		if len(names) == 0 {
+			return "", nil
+		}
+	}
+	args := make([]any, 0, len(names)+1)
+	for _, name := range names {
+		args = append(args, name)
+	}
+	return op + strings.TrimSuffix(strings.Repeat("?,", len(names)), ",") + ")", args
 }
