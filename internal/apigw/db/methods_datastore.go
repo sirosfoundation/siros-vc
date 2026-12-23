@@ -546,15 +546,28 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 		return nil
 	}
 
+	// The document's validity is repeated from the read, so a replacement
+	// written between the two operations is not given a deadline computed
+	// from the content it replaced. It does not make the update exact: a
+	// replacement carrying the same validity still matches, because this
+	// key is all an issuance carries. Narrowing that further needs a
+	// revision carried through the issuance cache, which is issue #155.
 	filter := bson.M{
 		"meta.authentic_source": bson.M{"$eq": meta.AuthenticSource},
 		"meta.scope":            bson.M{"$eq": meta.Scope},
 		"meta.document_id":      bson.M{"$eq": meta.DocumentID},
+		"meta.valid_not_after":  bson.M{"$eq": stored.Meta.ValidNotAfter},
 	}
 	update := bson.M{"$set": bson.M{"meta.delete_after": *deadline}}
-	if _, err := c.Coll.UpdateOne(ctx, filter, update); err != nil {
+	res, err := c.Coll.UpdateOne(ctx, filter, update)
+	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
+	}
+	if res.MatchedCount == 0 {
+		// The document changed under the issuance. Its own write
+		// stamped whatever its content now calls for.
+		return nil
 	}
 	c.log.Info("document scheduled for deletion after issuance",
 		"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
@@ -565,10 +578,12 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 // SweepExpired removes documents whose deletion deadline has passed, and
 // returns how many went.
 //
-// The TTL index on meta.delete_after already does this within about a
-// minute of each deadline. This runs anyway so that both backends answer
-// the same way and a test can ask for the deletion rather than wait out the
-// TTL monitor; on a deployment it usually finds nothing left to do.
+// MongoDB could expire these itself through a TTL index on
+// meta.delete_after, and deliberately does not: the server deletes the
+// document without the application ever learning which one went, and an
+// automatic deletion has to be accountable afterwards. The index on that
+// field is a plain one, and this sweep is the whole mechanism, as it is on
+// SQL.
 func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:sweepExpired")
 	defer span.End()
@@ -631,18 +646,26 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int64,
 
 // BackfillDeadlines stamps a deletion deadline on documents that have a
 // valid_not_after but no deadline yet. See DatastoreStore.
-func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, limit int64) (int64, error) {
+func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (int64, int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:backfillDeadlines")
 	defer span.End()
 
-	if len(scopes) == 0 || limit <= 0 {
-		return 0, nil
+	if scopes.Empty() || limit <= 0 {
+		return 0, 0, nil
 	}
 
 	filter := bson.M{
 		"meta.delete_after":    nil,
 		"meta.valid_not_after": bson.M{"$ne": nil},
-		"meta.scope":           bson.M{"$in": scopes},
+	}
+	// "Every scope except these" rather than a list: a datastore holds
+	// documents under scopes the configuration no longer names, and those
+	// are held under the default like any other.
+	switch {
+	case scopes.All && len(scopes.Except) > 0:
+		filter["meta.scope"] = bson.M{"$nin": scopes.Except}
+	case !scopes.All:
+		filter["meta.scope"] = bson.M{"$in": scopes.Only}
 	}
 	opts := options.Find().
 		SetProjection(bson.M{"meta.authentic_source": 1, "meta.scope": 1, "meta.document_id": 1, "meta.valid_not_after": 1}).
@@ -651,14 +674,15 @@ func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, 
 	cursor, err := c.Coll.Find(ctx, filter, opts)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	var todo []model.CompleteDocument
 	if err := cursor.All(ctx, &todo); err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 
+	selected := int64(len(todo))
 	var stamped int64
 	for _, doc := range todo {
 		if doc.Meta == nil || doc.Meta.ValidNotAfter == nil {
@@ -667,26 +691,30 @@ func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, 
 		deadline, err := deletionDeadline(c.Service.cfg, doc.Meta, nil)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return stamped, err
+			return stamped, selected, err
 		}
 		if deadline == nil {
 			continue
 		}
-		// meta.delete_after null is repeated so a write that stamped the
-		// document between the two operations is not overwritten with a
-		// deadline computed from older information.
+		// Both the absent deadline and the validity it was computed
+		// from are repeated, so a write between the two operations is
+		// never overwritten with a deadline derived from what the
+		// document used to hold. Without the second, a replacement
+		// that dropped valid_not_after would be given the old expiry
+		// and swept.
 		one := bson.M{
 			"meta.authentic_source": doc.Meta.AuthenticSource,
 			"meta.scope":            doc.Meta.Scope,
 			"meta.document_id":      doc.Meta.DocumentID,
 			"meta.delete_after":     nil,
+			"meta.valid_not_after":  bson.M{"$eq": doc.Meta.ValidNotAfter},
 		}
 		res, err := c.Coll.UpdateOne(ctx, one, bson.M{"$set": bson.M{"meta.delete_after": deadline}})
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return stamped, err
+			return stamped, selected, err
 		}
 		stamped += res.ModifiedCount
 	}
-	return stamped, nil
+	return stamped, selected, nil
 }

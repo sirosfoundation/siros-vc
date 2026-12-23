@@ -26,9 +26,10 @@ const maxRetentionBackfillPasses = 1000
 // StartRetentionSweep runs the datastore's retention sweep until ctx is
 // done.
 //
-// MongoDB expires documents on its own through the TTL index, so there the
-// sweep is a backstop that normally finds nothing. On SQL it is the whole
-// mechanism.
+// Both backends depend on it. MongoDB could expire documents on its own
+// through a TTL index, but a deletion the server performs is one the
+// application never learns about, and an automatic deletion has to be
+// accountable afterwards; so the sweep is the whole mechanism there too.
 //
 // The interval follows the shortest offset any configured rule uses, so a
 // deployment writing deadlines in minutes is not left waiting an hour for
@@ -37,83 +38,131 @@ const maxRetentionBackfillPasses = 1000
 func (s *Service) StartRetentionSweep(ctx context.Context) {
 	interval := s.retentionSweepInterval()
 	s.log.Info("retention sweep started", "interval", interval.String())
+	go s.runRetentionSweep(ctx, interval)
+}
 
-	go func() {
-		// Documents already in the datastore carry no deadline: one is
-		// stamped when a document is written or issued, and these were
-		// written before retention was configured. Reaching them is the
-		// point of turning retention on, so stamp them once at startup
-		// rather than wait for a rewrite that may never come.
-		s.backfillDeadlines(ctx)
+// runRetentionSweep is the sweep loop itself, taking the interval as an
+// argument so a test can drive it without waiting one out.
+func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration) {
+	// Documents already in the datastore carry no deadline: one is
+	// stamped when a document is written or issued, and these were
+	// written before retention was configured. Reaching them is the
+	// point of turning retention on, so stamp them once at startup
+	// rather than wait for a rewrite that may never come.
+	backfilled := s.backfillDeadlines(ctx)
 
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				s.log.Info("retention sweep stopped")
-				return
-			case <-ticker.C:
-				s.sweepOnce(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.log.Info("retention sweep stopped")
+			return
+		case <-ticker.C:
+			// A backfill that ran out of passes, or failed, left
+			// documents without a deadline, and the ordinary sweep
+			// cannot collect those - it reads delete_after and
+			// nothing else. Carrying it over the ticks is what
+			// makes a datastore larger than one startup's worth of
+			// passes, or a backfill that met a transient error,
+			// finish rather than wait for a restart.
+			if !backfilled {
+				backfilled = s.backfillDeadlines(ctx)
 			}
+			s.sweepOnce(ctx)
 		}
-	}()
+	}
 }
 
 // backfillDeadlines stamps the documents that predate the configured
-// retention, in bounded passes, until there are none left.
+// retention, in bounded passes, and reports whether it got to the end of
+// them.
 //
-// Only scopes with an on_expiry rule are offered: valid_not_after is on
+// Only scopes with an on_expiry rule are selected: valid_not_after is on
 // the document, while the time a past issuance happened was never
 // recorded, so an on_issuance rule has nothing to reconstruct from. Every
 // document the backfill selects therefore gets a deadline, which is what
 // makes each pass finish strictly ahead of the last.
-func (s *Service) backfillDeadlines(ctx context.Context) {
-	scopes := s.scopesWithExpiryRule()
-	if len(scopes) == 0 {
-		return
+func (s *Service) backfillDeadlines(ctx context.Context) bool {
+	scopes := s.backfillScopes()
+	if scopes.Empty() {
+		return true
 	}
 	var total int64
-	for pass := 0; pass < maxRetentionBackfillPasses; pass++ {
+	done := false
+	for pass := 0; pass < maxRetentionBackfillPasses && !done; pass++ {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		n, err := s.DatastoreColl.BackfillDeadlines(ctx, scopes, retentionSweepBatch)
+		stamped, selected, err := s.DatastoreColl.BackfillDeadlines(ctx, scopes, retentionSweepBatch)
 		if err != nil {
 			s.log.Error(err, "could not stamp deletion deadlines on documents that predate retention")
-			return
+			s.logBackfilled(total, scopes)
+			return false
 		}
-		total += n
-		if n < retentionSweepBatch {
-			break
-		}
+		total += stamped
+		// Selected, not stamped: a document this pass picked up can be
+		// stamped by another replica first, and two replicas starting
+		// together would otherwise each see a short count of their own
+		// successful updates and stop with work still outstanding.
+		done = selected < retentionSweepBatch
 	}
-	if total > 0 {
-		s.log.Info("stamped deletion deadlines on documents that predate the configured retention",
-			"count", total, "scopes", scopes)
-	}
+	s.logBackfilled(total, scopes)
+	return done
 }
 
-// scopesWithExpiryRule lists the scopes whose resolved retention carries
-// an on_expiry rule, the default included.
-func (s *Service) scopesWithExpiryRule() []string {
+// logBackfilled reports what a backfill reached, and says nothing when it
+// reached nothing.
+func (s *Service) logBackfilled(total int64, scopes RetentionScopes) {
+	if total == 0 {
+		return
+	}
+	s.log.Info("stamped deletion deadlines on documents that predate the configured retention",
+		"count", total, "all_scopes", scopes.All, "except", scopes.Except, "only", scopes.Only)
+}
+
+// backfillScopes selects the scopes whose resolved retention carries an
+// on_expiry rule.
+//
+// The datastore default decides the shape. When the default carries the
+// rule it reaches every scope the datastore holds, named in the
+// configuration or not, so the selection is "all of them except the
+// overrides that do not carry it"; an include-list built from the
+// configured scopes alone would silently miss every document whose scope
+// was removed from the configuration, or never added to it.
+func (s *Service) backfillScopes() RetentionScopes {
 	if s.cfg == nil || s.cfg.APIGW == nil {
-		return nil
+		return RetentionScopes{}
 	}
 	datastore := s.cfg.APIGW.DataSources.Datastore
 
-	var scopes []string
-	for name := range datastore.Scopes {
-		retention, err := datastore.RetentionForScope(name)
+	covered := func(r model.Retention, err error) bool {
 		if err != nil {
-			continue
+			return false
 		}
-		if _, ok := retention.RuleFor(model.RetentionOnExpiry); ok {
-			scopes = append(scopes, name)
+		_, ok := r.RuleFor(model.RetentionOnExpiry)
+		return ok
+	}
+
+	if covered(datastore.RetentionDefault()) {
+		var except []string
+		for name := range datastore.Scopes {
+			if !covered(datastore.RetentionForScope(name)) {
+				except = append(except, name)
+			}
+		}
+		sort.Strings(except)
+		return RetentionScopes{All: true, Except: except}
+	}
+
+	var only []string
+	for name := range datastore.Scopes {
+		if covered(datastore.RetentionForScope(name)) {
+			only = append(only, name)
 		}
 	}
-	sort.Strings(scopes)
-	return scopes
+	sort.Strings(only)
+	return RetentionScopes{Only: only}
 }
 
 // sweepOnce works the backlog off until it is drained or the pass limit
