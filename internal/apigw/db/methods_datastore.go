@@ -44,17 +44,23 @@ func (c *DatastoreColl) createIndex(ctx context.Context) error {
 		},
 		Options: options.Index().SetName("identity_lookup"),
 	}
-	// expireAfterSeconds 0 makes each document expire at the instant its
-	// own meta.delete_after names, rather than a fixed age after it.
-	// Documents without the field are not touched, which is every document
-	// under indefinite retention and every one written before this index
-	// existed. MongoDB's TTL monitor runs about once a minute, so the
-	// deadline is the earliest the document goes, not the exact moment.
+	// A plain index, deliberately NOT a TTL index.
+	//
+	// expireAfterSeconds 0 would have MongoDB expire each document at the
+	// instant its own meta.delete_after names, which is the obvious
+	// mechanism and was the first one here. It cannot be used: the TTL
+	// monitor deletes inside the server, so the application never learns
+	// which documents went. A deletion no operator asked for has to be
+	// accountable afterwards, and a server-side expiry is exactly the
+	// deletion nobody can account for.
+	//
+	// The sweep deletes through this index instead, naming every document
+	// it removes. The index is what keeps that sweep's query cheap.
 	indexDeleteAfter := mongo.IndexModel{
 		Keys: bson.D{
 			bson.E{Key: "meta.delete_after", Value: 1},
 		},
-		Options: options.Index().SetName("datastore_delete_after").SetExpireAfterSeconds(0),
+		Options: options.Index().SetName("datastore_delete_after"),
 	}
 	_, err := c.Coll.Indexes().CreateMany(ctx, []mongo.IndexModel{indexDocumentIDInAuthenticSourceUniq, indexIdentityLookup, indexDeleteAfter})
 	if err != nil {
@@ -568,13 +574,119 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int64,
 	defer span.End()
 
 	filter := bson.M{"meta.delete_after": bson.M{"$ne": nil, "$lte": now}}
-	res, err := c.Coll.DeleteMany(ctx, filter)
+
+	// Read the due keys first so each deletion can be named, and bound
+	// the pass the way the SQL sweep does.
+	opts := options.Find().
+		SetProjection(bson.M{"meta.authentic_source": 1, "meta.scope": 1, "meta.document_id": 1, "meta.delete_after": 1}).
+		SetSort(bson.D{bson.E{Key: "meta.delete_after", Value: 1}}).
+		SetLimit(retentionSweepBatch)
+	cursor, err := c.Coll.Find(ctx, filter, opts)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return 0, err
 	}
-	if res.DeletedCount > 0 {
-		c.log.Info("retention removed documents past their deletion deadline", "count", res.DeletedCount)
+	var due []model.CompleteDocument
+	if err := cursor.All(ctx, &due); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
 	}
-	return res.DeletedCount, nil
+	if len(due) == 0 {
+		return 0, nil
+	}
+
+	var deleted int64
+	for _, doc := range due {
+		if doc.Meta == nil {
+			continue
+		}
+		// The deadline is repeated in the delete, so a replacement or a
+		// re-issuance that pushed it into the future between the two
+		// operations keeps the document.
+		one := bson.M{
+			"meta.authentic_source": doc.Meta.AuthenticSource,
+			"meta.scope":            doc.Meta.Scope,
+			"meta.document_id":      doc.Meta.DocumentID,
+			"meta.delete_after":     bson.M{"$ne": nil, "$lte": now},
+		}
+		res, err := c.Coll.DeleteOne(ctx, one)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return deleted, err
+		}
+		if res.DeletedCount == 0 {
+			continue
+		}
+		deleted += res.DeletedCount
+		deleteAfter := ""
+		if doc.Meta.DeleteAfter != nil {
+			deleteAfter = doc.Meta.DeleteAfter.Format(time.RFC3339)
+		}
+		c.log.Info("retention removed a document past its deletion deadline",
+			"authentic_source", doc.Meta.AuthenticSource, "scope", doc.Meta.Scope,
+			"document_id", doc.Meta.DocumentID, "delete_after", deleteAfter)
+	}
+	return deleted, nil
+}
+
+// BackfillDeadlines stamps a deletion deadline on documents that have a
+// valid_not_after but no deadline yet. See DatastoreStore.
+func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes []string, limit int64) (int64, error) {
+	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:backfillDeadlines")
+	defer span.End()
+
+	if len(scopes) == 0 || limit <= 0 {
+		return 0, nil
+	}
+
+	filter := bson.M{
+		"meta.delete_after":    nil,
+		"meta.valid_not_after": bson.M{"$ne": nil},
+		"meta.scope":           bson.M{"$in": scopes},
+	}
+	opts := options.Find().
+		SetProjection(bson.M{"meta.authentic_source": 1, "meta.scope": 1, "meta.document_id": 1, "meta.valid_not_after": 1}).
+		SetSort(bson.D{bson.E{Key: "meta.valid_not_after", Value: 1}}).
+		SetLimit(limit)
+	cursor, err := c.Coll.Find(ctx, filter, opts)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+	var todo []model.CompleteDocument
+	if err := cursor.All(ctx, &todo); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+
+	var stamped int64
+	for _, doc := range todo {
+		if doc.Meta == nil || doc.Meta.ValidNotAfter == nil {
+			continue
+		}
+		deadline, err := deletionDeadline(c.Service.cfg, doc.Meta, nil)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return stamped, err
+		}
+		if deadline == nil {
+			continue
+		}
+		// meta.delete_after null is repeated so a write that stamped the
+		// document between the two operations is not overwritten with a
+		// deadline computed from older information.
+		one := bson.M{
+			"meta.authentic_source": doc.Meta.AuthenticSource,
+			"meta.scope":            doc.Meta.Scope,
+			"meta.document_id":      doc.Meta.DocumentID,
+			"meta.delete_after":     nil,
+		}
+		res, err := c.Coll.UpdateOne(ctx, one, bson.M{"$set": bson.M{"meta.delete_after": deadline}})
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return stamped, err
+		}
+		stamped += res.ModifiedCount
+	}
+	return stamped, nil
 }

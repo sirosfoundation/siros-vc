@@ -115,6 +115,73 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		assert.Equal(t, "doc", got.Meta.DocumentID)
 	})
 
+	// A deadline is stamped when a document is written or issued. Every
+	// document already in the datastore when retention is turned on has
+	// neither, so without a backfill the setting reaches nothing that was
+	// there before it - which is most of the datastore.
+	t.Run("the backfill stamps a document that predates the retention setting", func(t *testing.T) {
+		before := newStore("indefinite")
+		doc := mkDoc("RET-OLD", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "20"})
+		doc.Meta.ValidNotAfter = &past
+		require.NoError(t, before.Save(ctx, doc))
+
+		stored, err := before.GetByKeyIncludingExpired(ctx, "RET-OLD", "pid", "doc")
+		require.NoError(t, err)
+		require.Nil(t, stored.Meta.DeleteAfter, "saved under indefinite, so it carries no deadline")
+
+		after := newStore("on_expiry")
+		n, err := after.BackfillDeadlines(ctx, []string{"pid"}, 100)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, n, int64(1))
+
+		stamped, err := after.GetByKeyIncludingExpired(ctx, "RET-OLD", "pid", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stamped.Meta.DeleteAfter, "the backfill must reach a document written before retention")
+
+		_, err = after.SweepExpired(ctx, time.Now().UTC())
+		require.NoError(t, err)
+		_, err = after.GetByKeyIncludingExpired(ctx, "RET-OLD", "pid", "doc")
+		require.Error(t, err, "once stamped, the ordinary sweep collects it")
+	})
+
+	t.Run("the backfill leaves a document with no validity alone", func(t *testing.T) {
+		before := newStore("indefinite")
+		doc := mkDoc("RET-OLD-NOVALID", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "21"})
+		require.NoError(t, before.Save(ctx, doc))
+
+		after := newStore("on_expiry")
+		_, err := after.BackfillDeadlines(ctx, []string{"pid"}, 100)
+		require.NoError(t, err)
+
+		stored, err := after.GetByKeyIncludingExpired(ctx, "RET-OLD-NOVALID", "pid", "doc")
+		require.NoError(t, err)
+		assert.Nil(t, stored.Meta.DeleteAfter, "on_expiry has nothing to measure from without valid_not_after")
+	})
+
+	// The backfill reconstructs what was never written down. It must not
+	// overwrite what was.
+	t.Run("the backfill does not move a deadline that is already set", func(t *testing.T) {
+		store := newStore("on_expiry+30D")
+		doc := mkDoc("RET-ALREADY", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "22"})
+		doc.Meta.ValidNotAfter = &future
+		require.NoError(t, store.Save(ctx, doc))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-ALREADY", "pid", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter)
+		original := *stored.Meta.DeleteAfter
+
+		other := newStore("on_expiry")
+		_, err = other.BackfillDeadlines(ctx, []string{"pid"}, 100)
+		require.NoError(t, err)
+
+		again, err := other.GetByKeyIncludingExpired(ctx, "RET-ALREADY", "pid", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, again.Meta.DeleteAfter)
+		assert.WithinDuration(t, original, *again.Meta.DeleteAfter, time.Second,
+			"a deadline already stamped is not recomputed by the backfill")
+	})
+
 	t.Run("on_issuance schedules deletion once a credential is issued", func(t *testing.T) {
 		store := newStore("on_issuance+7D")
 		doc := mkDoc("RET-ISS", "pid", "doc", []string{"ret-id"}, map[string]any{"n": "7"})

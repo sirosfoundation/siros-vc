@@ -398,3 +398,9 @@ func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time) (i
 	}
 	return n, nil
 }
+
+// BackfillDeadlines is a no-op here: these tests stamp deadlines through
+// Save and MarkIssued, which is the path they are about.
+func (m *memoryDatastoreStore) BackfillDeadlines(_ context.Context, _ []string, _ int64) (int64, error) {
+	return 0, nil
+}

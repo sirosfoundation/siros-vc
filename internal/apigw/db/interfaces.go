@@ -64,6 +64,23 @@ type DatastoreStore interface {
 	// replicas at once: a row deleted by one is simply not found by the
 	// next.
 	SweepExpired(ctx context.Context, now time.Time) (int64, error)
+
+	// BackfillDeadlines stamps a deletion deadline on documents in the
+	// given scopes that have a valid_not_after but no deadline yet, and
+	// returns how many it stamped.
+	//
+	// Retention is stamped when a document is written or issued, so
+	// without this a deployment that turns retention on keeps every
+	// document already in the datastore for ever - which is most of
+	// them, and exactly the documents an operator turning it on means to
+	// reach.
+	//
+	// Only on_expiry can be reconstructed: valid_not_after is on the
+	// document, while the time a past issuance happened was never
+	// recorded. Callers therefore pass only scopes carrying an on_expiry
+	// rule, which also guarantees every selected document gets a
+	// deadline and the pass makes progress.
+	BackfillDeadlines(ctx context.Context, scopes []string, limit int64) (int64, error)
 }
 
 // IdentityMappingStore defines the interface for identity mapping operations

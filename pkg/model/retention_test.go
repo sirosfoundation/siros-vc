@@ -229,3 +229,46 @@ func TestABadScopeExpressionNamesTheScope(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `scope "pid"`)
 }
+
+// A number that passes Atoi can still overflow the arithmetic the deadline
+// is computed with. An offset in hours becomes a time.Duration, which runs
+// out around 292 years and wraps negative past that - turning the longest
+// retention an operator could write into a deadline centuries BEFORE the
+// anchor, so the document is due for deletion the moment it is saved.
+func TestAnOffsetTooLargeToRepresentIsRefused(t *testing.T) {
+	for _, expr := range []string{
+		"on_expiry+3000000H",
+		"on_issuance+200000000m",
+		"on_expiry+1000000D",
+		"on_issuance+99999Y",
+	} {
+		_, err := ParseRetention(expr)
+		require.Error(t, err, "%q must be refused, not wrapped into the past", expr)
+		assert.Contains(t, err.Error(), "the most is")
+	}
+}
+
+// The bound must not refuse any retention a deployment would really write.
+func TestOffsetsAnyDeploymentWouldWriteAreAccepted(t *testing.T) {
+	for _, expr := range []string{
+		"on_expiry+30D", "on_issuance+7D", "on_expiry+10Y",
+		"on_issuance+525600m", "on_expiry+87600H", "on_expiry+520W", "on_issuance+120M",
+	} {
+		_, err := ParseRetention(expr)
+		require.NoError(t, err, "%q is an ordinary retention and must parse", expr)
+	}
+}
+
+// Whatever the bound refuses, everything it accepts must still move the
+// deadline FORWARD. This is the property the bound exists to protect.
+func TestEveryAcceptedOffsetMovesTheDeadlineForward(t *testing.T) {
+	anchor := time.Date(2026, time.June, 15, 12, 0, 0, 0, time.UTC)
+	for _, u := range retentionUnits {
+		limit := maxRetentionOffset(u)
+		for _, n := range []int{1, limit} {
+			rule := RetentionRule{Anchor: RetentionOnExpiry, N: n, Unit: u.token}
+			assert.True(t, rule.DeadlineFrom(anchor).After(anchor),
+				"%d%s moved the deadline backwards", n, string(u.token))
+		}
+	}
+}
