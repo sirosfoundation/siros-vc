@@ -1,0 +1,82 @@
+package apiv1
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sirosfoundation/siros-vc/pkg/logger"
+	"github.com/sirosfoundation/siros-vc/pkg/model"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newRetentionTestClient(t *testing.T, retention string) (*Client, *memoryDatastoreStore) {
+	t.Helper()
+	log, err := logger.New("test", "", false)
+	require.NoError(t, err)
+
+	datastore := newMemoryDatastoreStore()
+	if retention != "" {
+		parsed, err := model.ParseRetention(retention)
+		require.NoError(t, err)
+		datastore.retention = parsed
+	}
+	return &Client{log: log, datastoreStore: datastore}, datastore
+}
+
+// The on_issuance anchor is "a credential was issued from this document",
+// and the issuance handler is the only place that knows it happened.
+func TestIssuingACredentialStartsTheClockOnItsSourceDocument(t *testing.T) {
+	client, datastore := newRetentionTestClient(t, "on_issuance+7D")
+	seedDoc(t, datastore, "SUNET", "pid", "doc-1", []string{"person-1"}, map[string]any{"n": "1"})
+
+	doc, err := datastore.GetByKey(t.Context(), "SUNET", "pid", "doc-1")
+	require.NoError(t, err)
+	require.Nil(t, doc.Meta.DeleteAfter, "an uncollected document carries no deadline")
+
+	client.markSourceDocumentIssued(t.Context(), doc)
+
+	stored, err := datastore.GetByKey(t.Context(), "SUNET", "pid", "doc-1")
+	require.NoError(t, err)
+	require.NotNil(t, stored.Meta.DeleteAfter, "the issuance must have scheduled the deletion")
+	assert.WithinDuration(t, time.Now().UTC().AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Minute)
+	assert.Equal(t, []string{docKey("SUNET", "pid", "doc-1")}, datastore.issued)
+}
+
+// A credential assembled from an assertion or an external API has no row in
+// the datastore, so there is nothing to schedule and nothing to report.
+func TestACredentialWithNoSourceDocumentSchedulesNothing(t *testing.T) {
+	tts := []struct {
+		name string
+		doc  *model.CompleteDocument
+	}{
+		{"no document at all", nil},
+		{"no meta", &model.CompleteDocument{}},
+		{"no document id", &model.CompleteDocument{Meta: &model.MetaData{AuthenticSource: "SUNET", Scope: "pid"}}},
+		{"no authentic source", &model.CompleteDocument{Meta: &model.MetaData{Scope: "pid", DocumentID: "doc-1"}}},
+		{"no scope", &model.CompleteDocument{Meta: &model.MetaData{AuthenticSource: "SUNET", DocumentID: "doc-1"}}},
+	}
+	for _, tt := range tts {
+		t.Run(tt.name, func(t *testing.T) {
+			client, datastore := newRetentionTestClient(t, "on_issuance")
+			client.markSourceDocumentIssued(t.Context(), tt.doc)
+			assert.Empty(t, datastore.issued)
+		})
+	}
+}
+
+// The credential has already been produced by the time this runs, so a
+// failure to write the deadline must not turn into a refused issuance.
+func TestAFailureToScheduleDoesNotFailTheIssuance(t *testing.T) {
+	client, _ := newRetentionTestClient(t, "on_issuance")
+
+	// Never stored, so MarkIssued cannot find it.
+	absent := &model.CompleteDocument{Meta: &model.MetaData{
+		AuthenticSource: "SUNET", Scope: "pid", DocumentID: "never-stored",
+	}}
+
+	assert.NotPanics(t, func() {
+		client.markSourceDocumentIssued(t.Context(), absent)
+	})
+}

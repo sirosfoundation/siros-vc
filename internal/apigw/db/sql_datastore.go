@@ -49,6 +49,7 @@ type datastoreRow struct {
 	DocumentDataValidation sql.NullString                `db:"document_data_validation"`
 	DocumentData           sqlstore.JSON[map[string]any] `db:"document_data"`
 	ValidNotAfter          sql.NullTime                  `db:"valid_not_after"`
+	DeleteAfter            sql.NullTime                  `db:"delete_after"`
 	CreatedAt              time.Time                     `db:"created_at"`
 }
 
@@ -64,6 +65,10 @@ func (row datastoreRow) toMeta() *model.MetaData {
 		t := row.ValidNotAfter.Time
 		meta.ValidNotAfter = &t
 	}
+	if row.DeleteAfter.Valid {
+		t := row.DeleteAfter.Time
+		meta.DeleteAfter = &t
+	}
 	return meta
 }
 
@@ -73,6 +78,7 @@ type datastoreMetaRow struct {
 	DocumentID             string         `db:"document_id"`
 	DocumentDataValidation sql.NullString `db:"document_data_validation"`
 	ValidNotAfter          sql.NullTime   `db:"valid_not_after"`
+	DeleteAfter            sql.NullTime   `db:"delete_after"`
 	CreatedAt              time.Time      `db:"created_at"`
 }
 
@@ -87,6 +93,10 @@ func (row datastoreMetaRow) toMeta() *model.MetaData {
 	if row.ValidNotAfter.Valid {
 		t := row.ValidNotAfter.Time
 		meta.ValidNotAfter = &t
+	}
+	if row.DeleteAfter.Valid {
+		t := row.DeleteAfter.Time
+		meta.DeleteAfter = &t
 	}
 	return meta
 }
@@ -106,8 +116,8 @@ func (c *SQLDatastoreColl) Count(ctx context.Context) (int64, error) {
 
 func (c *SQLDatastoreColl) insertDocument(ctx context.Context, q sqlxExtQuerier, doc *model.CompleteDocument) error {
 	query := c.dialect.Rebind(`INSERT INTO datastore
-		(authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+		(authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, delete_after, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 
 	var validNotAfter sql.NullTime
 	if doc.Meta.ValidNotAfter != nil {
@@ -117,7 +127,7 @@ func (c *SQLDatastoreColl) insertDocument(ctx context.Context, q sqlxExtQuerier,
 	_, err := q.ExecContext(ctx, query,
 		doc.Meta.AuthenticSource, doc.Meta.Scope, doc.Meta.DocumentID,
 		doc.Meta.DocumentDataValidationRef, sqlstore.JSON[map[string]any]{V: doc.DocumentData},
-		validNotAfter, doc.Meta.CreatedAt,
+		validNotAfter, nullTime(doc.Meta.DeleteAfter), doc.Meta.CreatedAt,
 	)
 	return err
 }
@@ -180,6 +190,9 @@ func (c *SQLDatastoreColl) Save(ctx context.Context, doc *model.CompleteDocument
 		return err
 	}
 	doc.Meta.CreatedAt = time.Now().UTC()
+	if err := stampDeletionDeadline(c.Service.cfg, doc); err != nil {
+		return err
+	}
 
 	tx, err := c.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -214,6 +227,9 @@ func (c *SQLDatastoreColl) SaveMany(ctx context.Context, docs []*model.CompleteD
 			return err
 		}
 		doc.Meta.CreatedAt = now
+		if err := stampDeletionDeadline(c.Service.cfg, doc); err != nil {
+			return err
+		}
 	}
 
 	tx, err := c.db.BeginTxx(ctx, nil)
@@ -318,7 +334,7 @@ func (c *SQLDatastoreColl) Delete(ctx context.Context, doc *model.MetaData) erro
 
 // Get returns the matching document, or an error if none exists.
 func (c *SQLDatastoreColl) Get(ctx context.Context, meta *model.MetaData) (*model.Document, error) {
-	query := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, created_at
+	query := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, delete_after, created_at
 		FROM datastore WHERE authentic_source = ? AND scope = ? AND document_id = ?`)
 
 	var row datastoreRow
@@ -417,7 +433,7 @@ func (c *SQLDatastoreColl) toCompleteDocumentsBatch(ctx context.Context, rows []
 // GetByIdentity returns matching documents for a scope where any of the
 // document's identity mappings match the provided identifier.
 func (c *SQLDatastoreColl) GetByIdentity(ctx context.Context, scope, identityMappingID string) (map[string]*model.CompleteDocument, error) {
-	query := c.dialect.Rebind(`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.document_data, d.valid_not_after, d.created_at
+	query := c.dialect.Rebind(`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.document_data, d.valid_not_after, d.delete_after, d.created_at
 		FROM datastore d
 		JOIN datastore_identity_mapping m
 			ON d.authentic_source = m.authentic_source AND d.scope = m.scope AND d.document_id = m.document_id
@@ -503,7 +519,7 @@ func (c *SQLDatastoreColl) List(ctx context.Context, query *ListQuery) ([]*model
 	}
 
 	sqlQuery := c.dialect.Rebind(fmt.Sprintf(
-		`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.valid_not_after, d.created_at
+		`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.valid_not_after, d.delete_after, d.created_at
 		 FROM datastore d
 		 JOIN datastore_identity_mapping m
 			ON d.authentic_source = m.authentic_source AND d.scope = m.scope AND d.document_id = m.document_id
@@ -556,10 +572,14 @@ func (c *SQLDatastoreColl) Replace(ctx context.Context, doc *model.CompleteDocum
 	if doc.Meta.ValidNotAfter != nil {
 		validNotAfter = sql.NullTime{Time: *doc.Meta.ValidNotAfter, Valid: true}
 	}
-	updateQuery := c.dialect.Rebind(`UPDATE datastore SET document_data_validation = ?, document_data = ?, valid_not_after = ?
+	if err := stampDeletionDeadline(c.Service.cfg, doc); err != nil {
+		return err
+	}
+	updateQuery := c.dialect.Rebind(`UPDATE datastore SET document_data_validation = ?, document_data = ?, valid_not_after = ?, delete_after = ?
 		WHERE authentic_source = ? AND scope = ? AND document_id = ?`)
 	if _, err := tx.ExecContext(ctx, updateQuery,
 		doc.Meta.DocumentDataValidationRef, sqlstore.JSON[map[string]any]{V: doc.DocumentData}, validNotAfter,
+		nullTime(doc.Meta.DeleteAfter),
 		doc.Meta.AuthenticSource, doc.Meta.Scope, doc.Meta.DocumentID,
 	); err != nil {
 		span.SetStatus(codes.Error, err.Error())
@@ -614,7 +634,7 @@ func (c *SQLDatastoreColl) GetByKeyIncludingExpired(ctx context.Context, authent
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:getDocumentByKeyIncludingExpired")
 	defer span.End()
 
-	query := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, created_at
+	query := c.dialect.Rebind(`SELECT authentic_source, scope, document_id, document_data_validation, document_data, valid_not_after, delete_after, created_at
 		FROM datastore WHERE authentic_source = ? AND scope = ? AND document_id = ?`)
 
 	var row datastoreRow
@@ -696,7 +716,7 @@ func (c *SQLDatastoreColl) Search(ctx context.Context, query *SearchDocumentsQue
 		whereClause = strings.Join(conditions, " AND ")
 	}
 	sqlQuery := c.dialect.Rebind(fmt.Sprintf(
-		`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.document_data, d.valid_not_after, d.created_at
+		`SELECT d.authentic_source, d.scope, d.document_id, d.document_data_validation, d.document_data, d.valid_not_after, d.delete_after, d.created_at
 		 FROM datastore d WHERE %s ORDER BY d.created_at DESC LIMIT ?`,
 		whereClause,
 	))
@@ -728,4 +748,80 @@ func (c *SQLDatastoreColl) ListAuthenticSources(ctx context.Context) ([]string, 
 		return nil, err
 	}
 	return results, nil
+}
+
+// nullTime turns an optional timestamp into the nullable column value.
+func nullTime(t *time.Time) sql.NullTime {
+	if t == nil {
+		return sql.NullTime{}
+	}
+	return sql.NullTime{Time: *t, Valid: true}
+}
+
+// MarkIssued recomputes a document's deletion deadline now that an issuance
+// has completed. It does nothing when the scope's retention has no
+// on_issuance rule.
+func (c *SQLDatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at time.Time) error {
+	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:markIssued")
+	defer span.End()
+
+	stored, err := c.GetByKeyIncludingExpired(ctx, meta.AuthenticSource, meta.Scope, meta.DocumentID)
+	if err != nil {
+		return err
+	}
+	deadline, err := deletionDeadline(c.Service.cfg, stored.Meta, &at)
+	if err != nil {
+		return err
+	}
+	if deadline == nil {
+		return nil
+	}
+
+	query := c.dialect.Rebind(`UPDATE datastore SET delete_after = ?
+		WHERE authentic_source = ? AND scope = ? AND document_id = ?`)
+	if _, err := c.db.ExecContext(ctx, query, nullTime(deadline),
+		meta.AuthenticSource, meta.Scope, meta.DocumentID); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+	c.Service.log.Info("document scheduled for deletion after issuance",
+		"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
+		"document_id", meta.DocumentID, "delete_after", deadline.Format(time.RFC3339))
+	return nil
+}
+
+// SweepExpired removes documents whose deletion deadline has passed, and
+// returns how many went.
+//
+// Bounded to retentionSweepBatch rows a call so a backlog is worked off
+// over several passes rather than in one statement holding locks over every
+// due row. The subquery is wrapped in a derived table because MariaDB
+// refuses to read the table being deleted from directly.
+func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int64, error) {
+	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:sweepExpired")
+	defer span.End()
+
+	query := c.dialect.Rebind(`DELETE FROM datastore
+		WHERE (authentic_source, scope, document_id) IN (
+			SELECT authentic_source, scope, document_id FROM (
+				SELECT authentic_source, scope, document_id FROM datastore
+				WHERE delete_after IS NOT NULL AND delete_after <= ?
+				ORDER BY delete_after
+				LIMIT ?
+			) AS due
+		)`)
+	res, err := c.db.ExecContext(ctx, query, now, retentionSweepBatch)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, err
+	}
+	if n > 0 {
+		c.Service.log.Info("retention removed documents past their deletion deadline", "count", n)
+	}
+	return n, nil
 }

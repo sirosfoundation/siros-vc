@@ -53,6 +53,17 @@ type DatastoreStore interface {
 	DeleteByKey(ctx context.Context, authenticSource, scope, documentID string) error
 	Search(ctx context.Context, query *SearchDocumentsQuery) ([]*model.CompleteDocument, error)
 	ListAuthenticSources(ctx context.Context) ([]string, error)
+
+	// MarkIssued recomputes a document's deletion deadline now that an
+	// issuance has completed, for the on_issuance anchor. A scope whose
+	// retention has no such rule is left alone.
+	MarkIssued(ctx context.Context, meta *model.MetaData, at time.Time) error
+
+	// SweepExpired removes documents whose deletion deadline has passed,
+	// and returns how many went. Idempotent, and safe to call from several
+	// replicas at once: a row deleted by one is simply not found by the
+	// next.
+	SweepExpired(ctx context.Context, now time.Time) (int64, error)
 }
 
 // IdentityMappingStore defines the interface for identity mapping operations
