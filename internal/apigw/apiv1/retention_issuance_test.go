@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirosfoundation/siros-vc/internal/apigw/cache"
 	"github.com/sirosfoundation/siros-vc/pkg/logger"
 	"github.com/sirosfoundation/siros-vc/pkg/model"
 
@@ -35,7 +36,7 @@ func TestIssuingACredentialStartsTheClockOnItsSourceDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, doc.Meta.DeleteAfter, "an uncollected document carries no deadline")
 
-	client.markSourceDocumentIssued(t.Context(), doc)
+	client.markSourceDocumentIssued(t.Context(), doc, nil)
 
 	stored, err := datastore.GetByKey(t.Context(), "SUNET", "pid", "doc-1")
 	require.NoError(t, err)
@@ -60,7 +61,7 @@ func TestACredentialWithNoSourceDocumentSchedulesNothing(t *testing.T) {
 	for _, tt := range tts {
 		t.Run(tt.name, func(t *testing.T) {
 			client, datastore := newRetentionTestClient(t, "on_issuance")
-			client.markSourceDocumentIssued(t.Context(), tt.doc)
+			client.markSourceDocumentIssued(t.Context(), tt.doc, nil)
 			assert.Empty(t, datastore.issued)
 		})
 	}
@@ -77,6 +78,68 @@ func TestAFailureToScheduleDoesNotFailTheIssuance(t *testing.T) {
 	}}
 
 	assert.NotPanics(t, func() {
-		client.markSourceDocumentIssued(t.Context(), absent)
+		client.markSourceDocumentIssued(t.Context(), absent, nil)
 	})
+}
+
+// issuanceHorizon decides how long an on_issuance deadline is held off.
+// Issue #152 anchors that rule to the authorization context rather than to
+// the first credential response: the same context serves the rest of a
+// batch and the refresh-token path.
+func TestTheIssuanceHorizonIsTheFurthestTokenTheContextHolds(t *testing.T) {
+	created := time.Now().UTC()
+	access := created.Add(5 * time.Minute)
+	refresh := created.Add(10 * time.Minute)
+
+	tests := []struct {
+		name    string
+		context *cache.AuthorizationContext
+		want    time.Time
+	}{
+		{
+			name:    "no context at all is no floor",
+			context: nil,
+		},
+		{
+			name:    "a context with no token deadline is no floor",
+			context: &cache.AuthorizationContext{CreatedAt: created},
+		},
+		{
+			name: "the access token when it is the only one",
+			context: &cache.AuthorizationContext{
+				CreatedAt:            created,
+				AccessTokenExpiresAt: access.Unix(),
+			},
+			want: access,
+		},
+		{
+			name: "the refresh token when it reaches further",
+			context: &cache.AuthorizationContext{
+				CreatedAt:             created,
+				AccessTokenExpiresAt:  access.Unix(),
+				RefreshTokenExpiresAt: refresh.Unix(),
+			},
+			want: refresh,
+		},
+		{
+			name: "never past the context's own physical life",
+			context: &cache.AuthorizationContext{
+				CreatedAt:             created,
+				RefreshTokenExpiresAt: created.Add(24 * time.Hour).Unix(),
+			},
+			// The cache expires the context on created_at, so a token
+			// deadline past that names a context already gone.
+			want: created.Add(cache.AuthContextTTL),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := issuanceHorizon(tt.context)
+			if tt.want.IsZero() {
+				assert.True(t, got.IsZero(), "no floor, so the rule's own deadline stands")
+				return
+			}
+			assert.WithinDuration(t, tt.want, got, time.Second)
+		})
+	}
 }

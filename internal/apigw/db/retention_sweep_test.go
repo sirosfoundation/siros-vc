@@ -95,7 +95,7 @@ type fakeSweeper struct {
 	calls     int
 }
 
-func (f *fakeSweeper) SweepExpired(context.Context, time.Time) (int64, error) {
+func (f *fakeSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
 	f.calls++
 	if f.remaining >= retentionSweepBatch {
 		f.remaining -= retentionSweepBatch
@@ -146,7 +146,7 @@ type failingSweeper struct {
 	calls int
 }
 
-func (f *failingSweeper) SweepExpired(context.Context, time.Time) (int64, error) {
+func (f *failingSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
 	f.calls++
 	return 0, errors.New("sweep failed")
 }
@@ -202,7 +202,7 @@ func (f *fakeBackfiller) at(script []int64) int64 {
 	return script[i]
 }
 
-func (f *fakeBackfiller) SweepExpired(context.Context, time.Time) (int64, error) {
+func (f *fakeBackfiller) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweeps++
@@ -395,4 +395,193 @@ func TestTheBackfillSelectsScopesFromTheDefaultOutwards(t *testing.T) {
 func TestTheBackfillSelectsNothingWithoutAnAPIGWConfig(t *testing.T) {
 	assert.True(t, (&Service{}).backfillScopes().Empty())
 	assert.True(t, (&Service{cfg: &model.Cfg{}}).backfillScopes().Empty())
+}
+
+// fakeClearer scripts the reconcile pass the way fakeBackfiller scripts
+// the backfill, and records the selection it was handed.
+type fakeClearer struct {
+	DatastoreStore
+
+	mu sync.Mutex
+	// selected is what each pass reports having selected; the last value
+	// repeats once the script runs out.
+	selected []int64
+	// failFirst makes the first pass return an error.
+	failFirst bool
+
+	calls  int
+	sweeps int
+	scopes RetentionScopes
+	swept  RetentionScopes
+}
+
+func (f *fakeClearer) ClearDeadlines(_ context.Context, scopes RetentionScopes, _ int64) (int64, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.scopes = scopes
+	f.calls++
+	if f.failFirst && f.calls == 1 {
+		return 0, 0, errors.New("clear failed")
+	}
+	i := f.calls - 1
+	if f.failFirst {
+		i--
+	}
+	if len(f.selected) == 0 {
+		return 0, 0, nil
+	}
+	if i >= len(f.selected) {
+		i = len(f.selected) - 1
+	}
+	if i < 0 {
+		i = 0
+	}
+	return f.selected[i], f.selected[i], nil
+}
+
+func (f *fakeClearer) BackfillDeadlines(context.Context, RetentionScopes, int64) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+func (f *fakeClearer) SweepExpired(_ context.Context, _ time.Time, scopes RetentionScopes) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweeps++
+	f.swept = scopes
+	return 0, nil
+}
+
+func (f *fakeClearer) counts() (calls, sweeps int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls, f.sweeps
+}
+
+// A scope moved to "indefinite" still holds documents stamped while it had
+// a rule, and the reconcile pass works through them in batches.
+func TestTheReconcilePassRunsUntilABatchComesBackShort(t *testing.T) {
+	store := &fakeClearer{selected: []int64{retentionSweepBatch, retentionSweepBatch, 3}}
+	s := backfillService(t, "indefinite", store)
+
+	require.True(t, s.clearIndefiniteDeadlines(t.Context()), "a short batch ends it")
+	calls, _ := store.counts()
+	assert.Equal(t, 3, calls)
+}
+
+func TestAReconcileErrorLeavesItUnfinished(t *testing.T) {
+	store := &fakeClearer{failFirst: true, selected: []int64{1}}
+	s := backfillService(t, "indefinite", store)
+
+	assert.False(t, s.clearIndefiniteDeadlines(t.Context()),
+		"a pass that failed has not reached the end of the deadlines")
+}
+
+func TestAnUnfinishedReconcileIsRetriedOnTheNextTick(t *testing.T) {
+	store := &fakeClearer{failFirst: true, selected: []int64{1}}
+	s := backfillService(t, "indefinite", store)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go s.runRetentionSweep(ctx, time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		calls, _ := store.counts()
+		return calls >= 2
+	}, 2*time.Second, 5*time.Millisecond,
+		"the reconcile pass that failed at startup must be retried on a later tick")
+}
+
+// A scope with a rule has nothing to withdraw, so the datastore is never
+// asked.
+func TestAReconcileWithNoIndefiniteScopeAsksTheDatastoreNothing(t *testing.T) {
+	store := &fakeClearer{selected: []int64{1}}
+	s := backfillService(t, "on_expiry+30D", store)
+
+	require.True(t, s.clearIndefiniteDeadlines(t.Context()))
+	calls, _ := store.counts()
+	assert.Zero(t, calls, "every scope carries a rule; there is no deadline to withdraw")
+}
+
+// The sweep must never be handed an empty selection as "everything".
+func TestTheSweepIsGivenOnlyTheScopesThatCarryARule(t *testing.T) {
+	store := &fakeClearer{}
+	s := backfillService(t, "on_expiry", store)
+	s.cfg.APIGW.DataSources.Datastore.Scopes = map[string]model.DatastoreScope{
+		"kept": {Retention: "indefinite"},
+	}
+
+	s.sweepOnce(t.Context())
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	assert.True(t, store.swept.All, "the default carries a rule, so the sweep reaches every scope")
+	assert.Equal(t, []string{"kept"}, store.swept.Except,
+		"a scope kept indefinitely is excluded from the sweep itself")
+}
+
+// Nothing configured must not read as "sweep everything stamped".
+func TestTheSweepDoesNothingWhenNoScopeCarriesARule(t *testing.T) {
+	store := &fakeClearer{}
+	s := backfillService(t, "indefinite", store)
+
+	s.sweepOnce(t.Context())
+
+	_, sweeps := store.counts()
+	assert.Zero(t, sweeps, "an all-indefinite deployment never calls the sweep")
+}
+
+func TestTheScopeSelectorsSplitTheConfigurationBothWays(t *testing.T) {
+	tests := []struct {
+		name        string
+		defaultRule string
+		scopes      map[string]model.DatastoreScope
+		indefinite  RetentionScopes
+		sweepable   RetentionScopes
+	}{
+		{
+			name:        "an indefinite default with one timed override",
+			defaultRule: "indefinite",
+			scopes:      map[string]model.DatastoreScope{"ehic": {Retention: "on_expiry+30D"}},
+			indefinite:  RetentionScopes{All: true, Except: []string{"ehic"}},
+			sweepable:   RetentionScopes{Only: []string{"ehic"}},
+		},
+		{
+			name:        "a timed default with one indefinite override",
+			defaultRule: "on_expiry",
+			scopes:      map[string]model.DatastoreScope{"pid": {Retention: "indefinite"}},
+			indefinite:  RetentionScopes{Only: []string{"pid"}},
+			sweepable:   RetentionScopes{All: true, Except: []string{"pid"}},
+		},
+		{
+			name:        "a timed default and no override",
+			defaultRule: "on_expiry",
+			indefinite:  RetentionScopes{Only: nil},
+			sweepable:   RetentionScopes{All: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := backfillService(t, tt.defaultRule, &fakeClearer{})
+			s.cfg.APIGW.DataSources.Datastore.Scopes = tt.scopes
+
+			assert.Equal(t, tt.indefinite, s.indefiniteScopes())
+			assert.Equal(t, tt.sweepable, s.sweepableScopes())
+		})
+	}
+}
+
+// A retention that does not parse is not a licence to delete.
+func TestAnUnreadableRetentionIsNeitherSweptNorCleared(t *testing.T) {
+	s := backfillService(t, "on_expiry", &fakeClearer{})
+	s.cfg.APIGW.DataSources.Datastore.Scopes = map[string]model.DatastoreScope{
+		"broken": {Retention: "on_expiry+1X"},
+	}
+
+	assert.Equal(t, []string{"broken"}, s.sweepableScopes().Except,
+		"a scope whose retention cannot be read is excluded from the sweep")
+	// The default carries a rule, so the indefinite selection is an
+	// include-list - and the unreadable scope is not on it.
+	assert.NotContains(t, s.indefiniteScopes().Only, "broken",
+		"and it is not treated as indefinite either")
+	assert.True(t, s.indefiniteScopes().Empty(), "nothing is cleared on its behalf")
 }

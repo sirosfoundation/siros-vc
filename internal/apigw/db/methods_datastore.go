@@ -530,7 +530,7 @@ func (c *DatastoreColl) ListAuthenticSources(ctx context.Context) ([]string, err
 // MarkIssued recomputes a document's deletion deadline now that an issuance
 // has completed. It does nothing when the scope's retention has no
 // on_issuance rule.
-func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at time.Time) error {
+func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, issuance Issuance) error {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:markIssued")
 	defer span.End()
 
@@ -538,7 +538,7 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 	if err != nil {
 		return err
 	}
-	deadline, err := deletionDeadline(c.Service.cfg, stored.Meta, &at)
+	deadline, err := deletionDeadline(c.Service.cfg, stored.Meta, &issuance)
 	if err != nil {
 		return err
 	}
@@ -552,11 +552,23 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 	// replacement carrying the same validity still matches, because this
 	// key is all an issuance carries. Narrowing that further needs a
 	// revision carried through the issuance cache, which is issue #155.
+	//
+	// The deadline only moves later, for the same reason: two issuances
+	// of one document read and write separately, and the earlier one
+	// landing last would otherwise install its earlier deadline and
+	// delete a document that was just issued. Holding an existing
+	// deadline against a new one is safe only because the validity is
+	// repeated here - a document whose expiry moved fails this filter
+	// rather than being kept past it.
 	filter := bson.M{
 		"meta.authentic_source": bson.M{"$eq": meta.AuthenticSource},
 		"meta.scope":            bson.M{"$eq": meta.Scope},
 		"meta.document_id":      bson.M{"$eq": meta.DocumentID},
 		"meta.valid_not_after":  bson.M{"$eq": stored.Meta.ValidNotAfter},
+		"$or": []bson.M{
+			{"meta.delete_after": bson.M{"$eq": nil}},
+			{"meta.delete_after": bson.M{"$lt": *deadline}},
+		},
 	}
 	update := bson.M{"$set": bson.M{"meta.delete_after": *deadline}}
 	res, err := c.Coll.UpdateOne(ctx, filter, update)
@@ -565,8 +577,9 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 		return err
 	}
 	if res.MatchedCount == 0 {
-		// The document changed under the issuance. Its own write
-		// stamped whatever its content now calls for.
+		// Either the document changed under the issuance - its own
+		// write stamped whatever its content now calls for - or it
+		// already carries a deadline at least this late.
 		return nil
 	}
 	c.log.Info("document scheduled for deletion after issuance",
@@ -584,11 +597,24 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, at
 // automatic deletion has to be accountable afterwards. The index on that
 // field is a plain one, and this sweep is the whole mechanism, as it is on
 // SQL.
-func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time) (int64, error) {
+func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:sweepExpired")
 	defer span.End()
 
+	// No scope to sweep deletes nothing. The empty selection is what a
+	// deployment with no retention configured produces, and reading it as
+	// "unfiltered" would turn that into a sweep of everything stamped.
+	if scopes.Empty() {
+		return 0, nil
+	}
+
 	filter := bson.M{"meta.delete_after": bson.M{"$ne": nil, "$lte": now}}
+	switch {
+	case scopes.All && len(scopes.Except) > 0:
+		filter["meta.scope"] = bson.M{"$nin": scopes.Except}
+	case !scopes.All:
+		filter["meta.scope"] = bson.M{"$in": scopes.Only}
+	}
 
 	// Read the due keys first so each deletion can be named, and bound
 	// the pass the way the SQL sweep does.
@@ -717,4 +743,75 @@ func (c *DatastoreColl) BackfillDeadlines(ctx context.Context, scopes RetentionS
 		stamped += res.ModifiedCount
 	}
 	return stamped, selected, nil
+}
+
+// ClearDeadlines withdraws the deletion deadline from documents in scopes
+// whose retention is now indefinite.
+//
+// Bounded and worked per document rather than done as one UpdateMany, so
+// a large datastore is cleared over several passes and each withdrawal is
+// logged: a deadline no operator asked for being taken off a document is
+// as much a change to the record as a deletion is.
+func (c *DatastoreColl) ClearDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (int64, int64, error) {
+	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:clearDeadlines")
+	defer span.End()
+
+	if scopes.Empty() || limit <= 0 {
+		return 0, 0, nil
+	}
+
+	filter := bson.M{"meta.delete_after": bson.M{"$ne": nil}}
+	switch {
+	case scopes.All && len(scopes.Except) > 0:
+		filter["meta.scope"] = bson.M{"$nin": scopes.Except}
+	case !scopes.All:
+		filter["meta.scope"] = bson.M{"$in": scopes.Only}
+	}
+	opts := options.Find().
+		SetProjection(bson.M{"meta.authentic_source": 1, "meta.scope": 1, "meta.document_id": 1}).
+		SetSort(bson.D{bson.E{Key: "meta.delete_after", Value: 1}}).
+		SetLimit(limit)
+	cursor, err := c.Coll.Find(ctx, filter, opts)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, 0, err
+	}
+	var todo []model.CompleteDocument
+	if err := cursor.All(ctx, &todo); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return 0, 0, err
+	}
+
+	selected := int64(len(todo))
+	var cleared int64
+	for _, doc := range todo {
+		if doc.Meta == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return cleared, selected, ctx.Err()
+		}
+		// delete_after is repeated so a deadline stamped between the
+		// find and this update - by a write or an issuance that read
+		// the configuration before it changed - is not silently kept
+		// while its document is counted as cleared.
+		one := bson.M{
+			"meta.authentic_source": doc.Meta.AuthenticSource,
+			"meta.scope":            doc.Meta.Scope,
+			"meta.document_id":      doc.Meta.DocumentID,
+			"meta.delete_after":     bson.M{"$ne": nil},
+		}
+		res, err := c.Coll.UpdateOne(ctx, one, bson.M{"$unset": bson.M{"meta.delete_after": ""}})
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return cleared, selected, err
+		}
+		if res.ModifiedCount > 0 {
+			c.log.Info("deletion deadline withdrawn: the scope is kept indefinitely",
+				"authentic_source", doc.Meta.AuthenticSource, "scope", doc.Meta.Scope,
+				"document_id", doc.Meta.DocumentID)
+		}
+		cleared += res.ModifiedCount
+	}
+	return cleared, selected, nil
 }

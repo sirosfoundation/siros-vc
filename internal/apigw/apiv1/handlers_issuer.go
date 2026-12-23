@@ -599,7 +599,7 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 		response.NotificationID = notificationID
 	}
 	c.recordIssuanceStatus(ctx, authContext.IssuanceID, IssuanceStatusCredentialIssued, "", 0)
-	c.markSourceDocumentIssued(ctx, document)
+	c.markSourceDocumentIssued(ctx, document, authContext)
 	if len(applied.toWallet) > 0 {
 		response.AddAuxiliaryData(applied.toWallet...)
 	}
@@ -648,7 +648,7 @@ func (c *Client) refuseExpiredBeforeRedemption(ctx context.Context, authContext 
 // Only datastore-backed documents have a natural key to stamp. A document
 // assembled from an assertion or an external API carries no document_id,
 // and there is nothing in the datastore for it to schedule.
-func (c *Client) markSourceDocumentIssued(ctx context.Context, document *model.CompleteDocument) {
+func (c *Client) markSourceDocumentIssued(ctx context.Context, document *model.CompleteDocument, authContext *cache.AuthorizationContext) {
 	if document == nil || document.Meta == nil {
 		return
 	}
@@ -656,11 +656,48 @@ func (c *Client) markSourceDocumentIssued(ctx context.Context, document *model.C
 	if meta.AuthenticSource == "" || meta.Scope == "" || meta.DocumentID == "" {
 		return
 	}
-	if err := c.datastoreStore.MarkIssued(ctx, meta, time.Now().UTC()); err != nil {
+	issuance := db.Issuance{At: time.Now().UTC(), Horizon: issuanceHorizon(authContext)}
+	if err := c.datastoreStore.MarkIssued(ctx, meta, issuance); err != nil {
 		c.log.Debug("could not schedule the source document for deletion after issuance",
 			"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
 			"document_id", meta.DocumentID, "error", err.Error())
 	}
+}
+
+// issuanceHorizon is the last moment this authorization context can still
+// produce a credential.
+//
+// It is the floor under an on_issuance deadline. The same context serves
+// the rest of a batch and the refresh-token path, so a deadline that
+// falls inside its life would delete the source document from under an
+// issuance the wallet is still entitled to make - which is what issue
+// #152 means by anchoring on_issuance to the context rather than to the
+// first credential response.
+//
+// Whichever token reaches furthest decides it, capped by the context's
+// own physical life: the cache expires it on created_at, so a token
+// deadline past that names a context that is already gone.
+//
+// Zero when the context says nothing - no floor, and the rule's own
+// deadline stands.
+func issuanceHorizon(authContext *cache.AuthorizationContext) time.Time {
+	if authContext == nil {
+		return time.Time{}
+	}
+	furthest := authContext.AccessTokenExpiresAt
+	if authContext.RefreshTokenExpiresAt > furthest {
+		furthest = authContext.RefreshTokenExpiresAt
+	}
+	if furthest <= 0 {
+		return time.Time{}
+	}
+	horizon := time.Unix(furthest, 0).UTC()
+	if !authContext.CreatedAt.IsZero() {
+		if physical := authContext.CreatedAt.Add(cache.AuthContextTTL).UTC(); physical.Before(horizon) {
+			horizon = physical
+		}
+	}
+	return horizon
 }
 
 // newCredentialResponse assembles the Credential Response.

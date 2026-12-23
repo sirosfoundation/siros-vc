@@ -64,3 +64,56 @@ func TestNoAPIGWConfigurationSchedulesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, deadline)
 }
+
+// The floor issue #152 asks for: an on_issuance deadline never falls
+// inside the life of the authorization context that produced the
+// issuance, because that context still serves the rest of a batch and the
+// refresh-token path.
+func TestAnIssuanceDeadlineIsFlooredAtTheContextHorizon(t *testing.T) {
+	meta := &model.MetaData{Scope: "pid"}
+	at := time.Now().UTC()
+	horizon := at.Add(15 * time.Minute)
+
+	deadline, err := deletionDeadline(retentionCfg("on_issuance"), meta, &Issuance{At: at, Horizon: horizon})
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	assert.WithinDuration(t, horizon, *deadline, time.Second,
+		"a bare on_issuance would otherwise be due the moment the first credential is returned")
+}
+
+func TestAnIssuanceDeadlinePastTheHorizonIsLeftAlone(t *testing.T) {
+	meta := &model.MetaData{Scope: "pid"}
+	at := time.Now().UTC()
+
+	deadline, err := deletionDeadline(retentionCfg("on_issuance+7D"), meta,
+		&Issuance{At: at, Horizon: at.Add(15 * time.Minute)})
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	assert.WithinDuration(t, at.AddDate(0, 0, 7), *deadline, time.Second,
+		"the horizon is a floor, not a replacement")
+}
+
+// An expiry rule still falls first. A document past its valid_not_after is
+// refused for issuance anyway, so there is nothing left for the context to
+// produce from it.
+func TestTheExpiryRuleStillFallsAheadOfTheHorizon(t *testing.T) {
+	soon := time.Now().UTC().Add(time.Minute)
+	meta := &model.MetaData{Scope: "pid", ValidNotAfter: &soon}
+	at := time.Now().UTC()
+
+	deadline, err := deletionDeadline(retentionCfg("on_issuance, on_expiry"), meta,
+		&Issuance{At: at, Horizon: at.Add(15 * time.Minute)})
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	assert.WithinDuration(t, soon, *deadline, time.Second)
+}
+
+func TestAZeroHorizonIsNoFloor(t *testing.T) {
+	meta := &model.MetaData{Scope: "pid"}
+	at := time.Now().UTC()
+
+	deadline, err := deletionDeadline(retentionCfg("on_issuance"), meta, &Issuance{At: at})
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	assert.WithinDuration(t, at, *deadline, time.Second)
+}

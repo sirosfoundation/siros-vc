@@ -358,14 +358,18 @@ func TestImportDocuments_ReplacesExistingExpired(t *testing.T) {
 
 // The importer never issues or sweeps; these exist so the fake satisfies
 // db.DatastoreStore.
-func (f *fakeDatastore) MarkIssued(_ context.Context, _ *model.MetaData, _ time.Time) error {
+func (f *fakeDatastore) MarkIssued(_ context.Context, _ *model.MetaData, _ db.Issuance) error {
 	return nil
 }
 
-func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time) (int64, error) {
+func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time, _ db.RetentionScopes) (int64, error) {
 	return 0, nil
 }
 
 func (f *fakeDatastore) BackfillDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+func (f *fakeDatastore) ClearDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
 	return 0, 0, nil
 }

@@ -16,14 +16,34 @@ const retentionSweepBatch = 500
 //
 // It is recomputed from scratch at each anchor event rather than being
 // moved from its stored value, so the answer always follows the
-// configuration in force now. issuedAt is the moment an issuance completed,
+// configuration in force now. issuance is set when an issuance completed,
 // and nil everywhere else - a write knows the document's validity but not
 // whether it will ever be issued.
 //
 // The earliest deadline wins, which is what makes "on_issuance+7D,
 // on_expiry+30D" mean a week after collection OR a month after it stops
 // being issuable, whichever comes first.
-func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuedAt *time.Time) (*time.Time, error) {
+// Issuance is what a completed issuance tells retention.
+//
+// Horizon is the last moment the authorization context the issuance came
+// from can still produce a credential. It is the floor under an
+// on_issuance deadline, because that context stays usable after the first
+// credential response: a batch returns several credentials against one
+// authorization, and the refresh-token path re-issues against the same
+// context. Issue #152 asks for the deadline to run from the context being
+// consumed rather than from the first response; holding the deadline to
+// the horizon is that requirement expressed as a floor, which keeps the
+// issue's other rule - a re-issuance stamps a later deadline, last one
+// wins - instead of trading it away.
+//
+// A zero Horizon is no floor, for a caller that has no context to speak
+// of.
+type Issuance struct {
+	At      time.Time
+	Horizon time.Time
+}
+
+func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuance *Issuance) (*time.Time, error) {
 	// cfg.APIGW is nil on the issuer and registry, which share this
 	// package's Service, and in a hand-built test config. No APIGW
 	// configuration means no retention configuration, so nothing is
@@ -40,8 +60,7 @@ func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuedAt *time.Time)
 	}
 
 	var earliest *time.Time
-	consider := func(rule model.RetentionRule, anchor time.Time) {
-		deadline := rule.DeadlineFrom(anchor)
+	consider := func(deadline time.Time) {
 		if earliest == nil || deadline.Before(*earliest) {
 			earliest = &deadline
 		}
@@ -51,10 +70,21 @@ func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuedAt *time.Time)
 	// most documents have none. Those are kept, which is the same answer
 	// they got before any of this existed.
 	if rule, ok := retention.RuleFor(model.RetentionOnExpiry); ok && meta.ValidNotAfter != nil {
-		consider(rule, meta.ValidNotAfter.UTC())
+		consider(rule.DeadlineFrom(meta.ValidNotAfter.UTC()))
 	}
-	if rule, ok := retention.RuleFor(model.RetentionOnIssuance); ok && issuedAt != nil {
-		consider(rule, issuedAt.UTC())
+	if rule, ok := retention.RuleFor(model.RetentionOnIssuance); ok && issuance != nil {
+		deadline := rule.DeadlineFrom(issuance.At.UTC())
+		// The floor, not a second rule: a bare on_issuance deletes as
+		// soon as the issuance completes, and the authorization context
+		// is still good for the rest of a batch and for a refresh. An
+		// on_expiry rule may still pull the answer back in front of the
+		// horizon - a document that reached its valid_not_after is
+		// refused for issuance anyway, so there is nothing left for the
+		// context to produce from it.
+		if deadline.Before(issuance.Horizon) {
+			deadline = issuance.Horizon.UTC()
+		}
+		consider(deadline)
 	}
 	if earliest == nil {
 		return nil, nil
