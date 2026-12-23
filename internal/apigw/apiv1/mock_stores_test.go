@@ -16,6 +16,13 @@ import (
 type memoryDatastoreStore struct {
 	mu   sync.RWMutex
 	docs map[string]*model.CompleteDocument // key: "authentic_source|scope|document_id"
+
+	// retention, when set, is what MarkIssued applies. Left zero the
+	// store keeps documents indefinitely, as the real one does.
+	retention model.Retention
+
+	// issued records the keys MarkIssued was called for, in order.
+	issued []string
 }
 
 func newMemoryDatastoreStore() *memoryDatastoreStore {
@@ -354,4 +361,40 @@ func (m *memoryIdentityMappingStore) CreateMappings(ctx context.Context, mapping
 		}
 	}
 	return nil
+}
+
+// MarkIssued mirrors the real stores: it records that an issuance happened
+// and writes the deadline the on_issuance rule produces.
+func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaData, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	key := docKey(meta.AuthenticSource, meta.Scope, meta.DocumentID)
+	doc, ok := m.docs[key]
+	if !ok {
+		return helpers.ErrNoDocumentFound
+	}
+	m.issued = append(m.issued, key)
+
+	rule, ok := m.retention.RuleFor(model.RetentionOnIssuance)
+	if !ok {
+		return nil
+	}
+	deadline := rule.DeadlineFrom(at.UTC())
+	doc.Meta.DeleteAfter = &deadline
+	return nil
+}
+
+func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var n int64
+	for key, doc := range m.docs {
+		if doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.After(now) {
+			delete(m.docs, key)
+			n++
+		}
+	}
+	return n, nil
 }

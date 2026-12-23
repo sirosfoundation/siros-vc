@@ -70,6 +70,10 @@ func main() {
 		panic(err)
 	}
 
+	// Started before the import, so a restart that re-imports fixtures
+	// does not have to wait a sweep interval for anything already due.
+	dbService.StartRetentionSweep(ctx)
+
 	if cfg.APIGW.DataSources.Datastore.Import != nil {
 		if err := importer.RunDocuments(ctx, cfg.APIGW.DataSources.Datastore.Import, dbService, log); err != nil {
 			mainLog.Error(err, "Document import failed")

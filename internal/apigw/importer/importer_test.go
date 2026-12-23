@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
 	"github.com/sirosfoundation/siros-vc/internal/helpers"
@@ -353,4 +354,14 @@ func TestImportDocuments_ReplacesExistingExpired(t *testing.T) {
 	assert.Empty(t, store.saved, "an existing key is replaced, not inserted")
 	require.Len(t, store.replaced, 1)
 	assert.Equal(t, "document_id_100", store.replaced[0].Meta.DocumentID)
+}
+
+// The importer never issues or sweeps; these exist so the fake satisfies
+// db.DatastoreStore.
+func (f *fakeDatastore) MarkIssued(_ context.Context, _ *model.MetaData, _ time.Time) error {
+	return nil
+}
+
+func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
 }

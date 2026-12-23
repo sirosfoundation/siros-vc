@@ -599,6 +599,7 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 		response.NotificationID = notificationID
 	}
 	c.recordIssuanceStatus(ctx, authContext.IssuanceID, IssuanceStatusCredentialIssued, "", 0)
+	c.markSourceDocumentIssued(ctx, document)
 	if len(applied.toWallet) > 0 {
 		response.AddAuxiliaryData(applied.toWallet...)
 	}
@@ -632,6 +633,33 @@ func (c *Client) refuseExpiredBeforeRedemption(ctx context.Context, authContext 
 	return &openid4vci.Error{
 		Err:              openid4vci.ErrCredentialRequestDenied,
 		ErrorDescription: "the document this credential would be issued from expired before the offer was redeemed",
+	}
+}
+
+// markSourceDocumentIssued starts the clock on an on_issuance retention
+// rule for the datastore document this credential was built from.
+//
+// Called once the credential exists, and never allowed to fail the request:
+// the wallet has its credential either way, and a deadline that was not
+// written is a document kept too long, which the next issuance or the
+// on_expiry rule still catches. Failing here would turn that into a
+// credential the holder was refused.
+//
+// Only datastore-backed documents have a natural key to stamp. A document
+// assembled from an assertion or an external API carries no document_id,
+// and there is nothing in the datastore for it to schedule.
+func (c *Client) markSourceDocumentIssued(ctx context.Context, document *model.CompleteDocument) {
+	if document == nil || document.Meta == nil {
+		return
+	}
+	meta := document.Meta
+	if meta.AuthenticSource == "" || meta.Scope == "" || meta.DocumentID == "" {
+		return
+	}
+	if err := c.datastoreStore.MarkIssued(ctx, meta, time.Now().UTC()); err != nil {
+		c.log.Debug("could not schedule the source document for deletion after issuance",
+			"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
+			"document_id", meta.DocumentID, "error", err.Error())
 	}
 }
 

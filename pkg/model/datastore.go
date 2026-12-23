@@ -97,6 +97,17 @@ type MetaData struct {
 	// ValidNotAfter is an optional expiration timestamp for administrative purposes.
 	// Documents past this time should not be used.
 	ValidNotAfter *time.Time `json:"valid_not_after,omitempty" bson:"valid_not_after,omitempty"`
+
+	// DeleteAfter is when the datastore stops holding this document. It is
+	// derived from the scope's retention and written by the store, not by
+	// a request: a value in one is ignored.
+	//
+	// Absent means no configured rule has produced a deadline for this
+	// document - including every document under "indefinite" retention,
+	// and every document with no valid_not_after under the default. It
+	// never stands in the way of an administrative delete, which removes a
+	// document whether it carries a deadline or not.
+	DeleteAfter *time.Time `json:"delete_after,omitempty" bson:"delete_after,omitempty"`
 }
 
 // ExpiredAt reports whether this document's administrative validity has
