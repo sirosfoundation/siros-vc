@@ -279,6 +279,34 @@ func (c *SQLDatastoreColl) documentExists(ctx context.Context, q sqlxExtQuerier,
 	return true, nil
 }
 
+// documentExistsForUpdate answers the same question as documentExists and
+// holds the row for the rest of the caller's transaction.
+//
+// Replace needs the lock, not just the answer. datastore_identity_mapping
+// has a foreign key onto datastore, and Replace rewrites the mappings
+// after checking that the parent is there; a retention sweep deleting the
+// parent between the two leaves the insert violating that key, which
+// surfaces as an import failure rather than the no-op Replace promises
+// for a key that has gone. A locking read either holds the parent until
+// the replacement commits, or - the sweep got there first - returns no
+// row, which is the no-op.
+//
+// FOR UPDATE reads current data on both dialects rather than the
+// transaction's snapshot, so MariaDB's REPEATABLE READ cannot answer from
+// a snapshot the sweep has already invalidated.
+func (c *SQLDatastoreColl) documentExistsForUpdate(ctx context.Context, q sqlxExtQuerier, authenticSource, scope, documentID string) (bool, error) {
+	query := c.dialect.Rebind(`SELECT 1 FROM datastore WHERE authentic_source = ? AND scope = ? AND document_id = ? FOR UPDATE`)
+	var exists int
+	err := q.GetContext(ctx, &exists, query, authenticSource, scope, documentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // AddIdentity adds document identity.
 func (c *SQLDatastoreColl) AddIdentity(ctx context.Context, query *AddIdentityQuery) error {
 	ok, err := c.documentExists(ctx, c.db, query.AuthenticSource, query.Scope, query.DocumentID)
@@ -569,7 +597,7 @@ func (c *SQLDatastoreColl) Replace(ctx context.Context, doc *model.CompleteDocum
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	ok, err := c.documentExists(ctx, tx, doc.Meta.AuthenticSource, doc.Meta.Scope, doc.Meta.DocumentID)
+	ok, err := c.documentExistsForUpdate(ctx, tx, doc.Meta.AuthenticSource, doc.Meta.Scope, doc.Meta.DocumentID)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
@@ -857,13 +885,14 @@ func (c *SQLDatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData,
 }
 
 // SweepExpired removes documents whose deletion deadline has passed, and
-// returns how many went.
+// reports how many went and how many it selected. Only the selection says
+// whether there is more to do; see the interface.
 //
 // Bounded to retentionSweepBatch rows a call so a backlog is worked off
 // over several passes rather than in one statement holding locks over every
 // due row. The subquery is wrapped in a derived table because MariaDB
 // refuses to read the table being deleted from directly.
-func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, error) {
+func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:sweepExpired")
 	defer span.End()
 
@@ -871,7 +900,7 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scop
 	// deployment with no retention configured produces, and reading it as
 	// "unfiltered" would turn that into a sweep of everything stamped.
 	if scopes.Empty() {
-		return 0, nil
+		return 0, 0, nil
 	}
 	// now binds ahead of the scope names: it is the first placeholder in
 	// the statement below, and the filter's own go after it.
@@ -891,7 +920,7 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scop
 	rows, err := c.db.QueryContext(ctx, listQuery, args...)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	type dueDoc struct {
 		authenticSource, scope, documentID string
@@ -903,18 +932,19 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scop
 		if err := rows.Scan(&d.authenticSource, &d.scope, &d.documentID, &d.deleteAfter); err != nil {
 			rows.Close()
 			span.SetStatus(codes.Error, err.Error())
-			return 0, err
+			return 0, 0, err
 		}
 		due = append(due, d)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	rows.Close()
-	if len(due) == 0 {
-		return 0, nil
+	selected := int64(len(due))
+	if selected == 0 {
+		return 0, 0, nil
 	}
 
 	var deleted int64
@@ -931,12 +961,12 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scop
 		res, err := c.db.ExecContext(ctx, delQuery, d.authenticSource, d.scope, d.documentID, now)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return deleted, err
+			return deleted, selected, err
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return deleted, err
+			return deleted, selected, err
 		}
 		if n == 0 {
 			// Its deadline moved, or another replica took it.
@@ -947,7 +977,7 @@ func (c *SQLDatastoreColl) SweepExpired(ctx context.Context, now time.Time, scop
 			"authentic_source", d.authenticSource, "scope", d.scope,
 			"document_id", d.documentID, "delete_after", d.deleteAfter.Time.Format(time.RFC3339))
 	}
-	return deleted, nil
+	return deleted, selected, nil
 }
 
 // BackfillDeadlines stamps a deletion deadline on documents that have a

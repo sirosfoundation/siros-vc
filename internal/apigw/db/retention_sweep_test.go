@@ -95,15 +95,15 @@ type fakeSweeper struct {
 	calls     int
 }
 
-func (f *fakeSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
+func (f *fakeSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, int64, error) {
 	f.calls++
 	if f.remaining >= retentionSweepBatch {
 		f.remaining -= retentionSweepBatch
-		return retentionSweepBatch, nil
+		return retentionSweepBatch, retentionSweepBatch, nil
 	}
 	n := f.remaining
 	f.remaining = 0
-	return n, nil
+	return n, n, nil
 }
 
 // The batch bounds how long one DELETE holds locks, not how much is due.
@@ -118,6 +118,37 @@ func TestOneTickDrainsTheBacklogRatherThanOneBatch(t *testing.T) {
 
 	assert.Equal(t, 4, sweeper.calls, "three full batches then a short one that ends the pass")
 	assert.Zero(t, sweeper.remaining, "the backlog is drained within the tick")
+}
+
+// sharedSweeper plays a replica sweeping alongside another: each pass
+// selects a full batch and the other replica gets half of them, so the
+// count of deletions is always short while the backlog is not.
+type sharedSweeper struct {
+	DatastoreStore
+	remaining int64
+	calls     int
+}
+
+func (f *sharedSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, int64, error) {
+	f.calls++
+	selected := min(f.remaining, retentionSweepBatch)
+	f.remaining -= selected
+	return selected / 2, selected, nil
+}
+
+// Exhaustion follows the SELECTION, not the deletions. Two replicas
+// sweeping at once select the same due documents and delete roughly half
+// each; reading a short deletion count as a drained backlog stops both
+// with the rest still due, and the drain is then worth no more than one
+// batch a tick - the bound it exists to remove.
+func TestDrainingFollowsTheSelectionNotTheDeletions(t *testing.T) {
+	sweeper := &sharedSweeper{remaining: retentionSweepBatch*3 + 7}
+	svc := &Service{cfg: retentionCfg("on_expiry"), log: testsupport.TestLogger(t), DatastoreColl: sweeper}
+
+	svc.sweepOnce(t.Context())
+
+	assert.Equal(t, 4, sweeper.calls, "three full selections then a short one that ends the pass")
+	assert.Zero(t, sweeper.remaining, "the backlog is drained even though every pass deleted half of it")
 }
 
 // Draining must still be bounded, or a sweep could run into the next tick.
@@ -146,9 +177,9 @@ type failingSweeper struct {
 	calls int
 }
 
-func (f *failingSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
+func (f *failingSweeper) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, int64, error) {
 	f.calls++
-	return 0, errors.New("sweep failed")
+	return 0, 0, errors.New("sweep failed")
 }
 
 // fakeBackfiller plays a scripted sequence of backfill passes, and records
@@ -202,11 +233,11 @@ func (f *fakeBackfiller) at(script []int64) int64 {
 	return script[i]
 }
 
-func (f *fakeBackfiller) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, error) {
+func (f *fakeBackfiller) SweepExpired(context.Context, time.Time, RetentionScopes) (int64, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweeps++
-	return 0, nil
+	return 0, 0, nil
 }
 
 func (f *fakeBackfiller) counts() (calls, sweeps int) {
@@ -443,12 +474,12 @@ func (f *fakeClearer) BackfillDeadlines(context.Context, RetentionScopes, int64)
 	return 0, 0, nil
 }
 
-func (f *fakeClearer) SweepExpired(_ context.Context, _ time.Time, scopes RetentionScopes) (int64, error) {
+func (f *fakeClearer) SweepExpired(_ context.Context, _ time.Time, scopes RetentionScopes) (int64, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweeps++
 	f.swept = scopes
-	return 0, nil
+	return 0, 0, nil
 }
 
 func (f *fakeClearer) counts() (calls, sweeps int) {
