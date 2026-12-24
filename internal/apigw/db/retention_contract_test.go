@@ -333,6 +333,94 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 
 	// Two issuances of one document read and write separately, so the
 	// earlier one can land last.
+	// Retention takes the earliest deadline any rule produces, and a save
+	// can only see the expiry one. The first issuance is therefore
+	// entitled to move the deadline EARLIER, and a guard that only ever
+	// let it move later disabled the on_issuance rule outright wherever a
+	// scope carried both.
+	t.Run("the first issuance shortens an expiry-only deadline", func(t *testing.T) {
+		store := newStore("on_issuance+7D, on_expiry+30D")
+		doc := mkDoc("RET-SHORTEN", "shorten-scope", "doc", []string{"ret-id"}, map[string]any{"n": "29"})
+		validity := time.Now().UTC().Add(72 * time.Hour)
+		doc.Meta.ValidNotAfter = &validity
+		require.NoError(t, store.Save(ctx, doc))
+
+		saved, err := store.GetByKeyIncludingExpired(ctx, "RET-SHORTEN", "shorten-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, saved.Meta.DeleteAfter)
+		require.WithinDuration(t, validity.AddDate(0, 0, 30), *saved.Meta.DeleteAfter, time.Second,
+			"the save has no issuance to anchor on, so it stamps the expiry rule")
+
+		at := time.Now().UTC()
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: at}))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-SHORTEN", "shorten-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter)
+		assert.WithinDuration(t, at.AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Second,
+			"earliest-wins: the issuance rule beats the expiry rule here")
+		assert.True(t, stored.Meta.DeleteAfter.Before(*saved.Meta.DeleteAfter),
+			"the deadline moved earlier, which is the whole point of the issuance rule")
+	})
+
+	// A replacement is new content, so the deadline is recomputed from
+	// what the document now holds - including down to nothing. The SQL
+	// stores wrote NULL and cleared it; MongoDB merges the new meta over
+	// the stored one, so a deadline omitted from the new value was KEPT
+	// and the document stayed scheduled for a deletion its own content no
+	// longer asked for.
+	t.Run("replacing a document clears a deadline its new content does not ask for", func(t *testing.T) {
+		store := newStore("on_expiry")
+		doc := mkDoc("RET-REPL", "replace-scope", "doc", []string{"ret-id"}, map[string]any{"n": "30"})
+		validity := time.Now().UTC().Add(72 * time.Hour)
+		doc.Meta.ValidNotAfter = &validity
+		require.NoError(t, store.Save(ctx, doc))
+
+		saved, err := store.GetByKeyIncludingExpired(ctx, "RET-REPL", "replace-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, saved.Meta.DeleteAfter, "the saved document carries the expiry deadline")
+
+		replacement := mkDoc("RET-REPL", "replace-scope", "doc", []string{"ret-id"}, map[string]any{"n": "31"})
+		replacement.Meta.ValidNotAfter = nil
+		require.NoError(t, store.Replace(ctx, replacement))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-REPL", "replace-scope", "doc")
+		require.NoError(t, err)
+		assert.Nil(t, stored.Meta.DeleteAfter,
+			"the replacement has no validity, so nothing produces a deadline for it")
+	})
+
+	// The stamp that orders issuances goes with the deadline it ordered.
+	// Left behind, it would make the replacement's first issuance look
+	// like a late-landing duplicate of the previous content's and refuse
+	// it, so the new content would never get an issuance deadline at all.
+	t.Run("replacing a document clears the issuance stamp", func(t *testing.T) {
+		store := newStore("on_issuance+7D")
+		doc := mkDoc("RET-REPL-ISS", "replace-issued-scope", "doc", []string{"ret-id"}, map[string]any{"n": "32"})
+		require.NoError(t, store.Save(ctx, doc))
+
+		late := time.Now().UTC()
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: late}))
+
+		replacement := mkDoc("RET-REPL-ISS", "replace-issued-scope", "doc", []string{"ret-id"}, map[string]any{"n": "33"})
+		require.NoError(t, store.Replace(ctx, replacement))
+
+		cleared, err := store.GetByKeyIncludingExpired(ctx, "RET-REPL-ISS", "replace-issued-scope", "doc")
+		require.NoError(t, err)
+		require.Nil(t, cleared.Meta.DeleteAfter, "the replacement starts with no deadline")
+
+		// Earlier than the issuance of the content that was replaced: it
+		// is only refused if the old stamp survived.
+		early := late.Add(-2 * time.Hour)
+		require.NoError(t, store.MarkIssued(ctx, replacement.Meta, Issuance{At: early}))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-REPL-ISS", "replace-issued-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter,
+			"the replacement's own first issuance must be applied")
+		assert.WithinDuration(t, early.AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Second)
+	})
+
 	t.Run("an earlier issuance does not pull a later deadline back", func(t *testing.T) {
 		store := newStore("on_issuance+7D")
 		doc := mkDoc("RET-ORDER", "order-scope", "doc", []string{"ret-id"}, map[string]any{"n": "28"})

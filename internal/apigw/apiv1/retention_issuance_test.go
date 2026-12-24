@@ -104,6 +104,37 @@ func TestTheIssuanceHorizonIsTheFurthestTokenTheContextHolds(t *testing.T) {
 			name:    "a context with no token deadline is no floor",
 			context: &cache.AuthorizationContext{CreatedAt: created},
 		},
+		// The shape OAuthToken actually builds: the context's own
+		// deadline and the access token's on Token, and neither of
+		// the two fields this first read. It returned a zero horizon,
+		// so a bare on_issuance deleted the source document while the
+		// access token that fetches the rest of the batch was valid.
+		{
+			name: "the context the issuer's token endpoint builds",
+			context: &cache.AuthorizationContext{
+				CreatedAt: created,
+				ExpiresAt: access.Unix(),
+				Token:     &cache.Token{AccessToken: "a", ExpiresAt: access.Unix()},
+			},
+			want: access,
+		},
+		{
+			name: "the context's own deadline when it is the only one",
+			context: &cache.AuthorizationContext{
+				CreatedAt: created,
+				ExpiresAt: access.Unix(),
+			},
+			want: access,
+		},
+		{
+			name: "the token's deadline when it reaches past the context's",
+			context: &cache.AuthorizationContext{
+				CreatedAt: created,
+				ExpiresAt: access.Unix(),
+				Token:     &cache.Token{AccessToken: "a", ExpiresAt: refresh.Unix()},
+			},
+			want: refresh,
+		},
 		{
 			name: "the access token when it is the only one",
 			context: &cache.AuthorizationContext{

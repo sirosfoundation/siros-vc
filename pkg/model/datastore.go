@@ -108,6 +108,31 @@ type MetaData struct {
 	// never stands in the way of an administrative delete, which removes a
 	// document whether it carries a deadline or not.
 	DeleteAfter *time.Time `json:"delete_after,omitempty" bson:"delete_after,omitempty"`
+
+	// IssuedAt is when the most recent completed issuance of this
+	// document was stamped, and exists so that two issuances can be put
+	// in order.
+	//
+	// The deletion deadline cannot order them itself. Retention takes the
+	// earliest deadline any rule produces, so a first issuance under
+	// "on_issuance+7D, on_expiry+30D" legitimately moves the deadline
+	// EARLIER than the expiry-only one the save stamped. A guard that
+	// only ever let the deadline move later refused exactly that, and the
+	// on_issuance rule never took effect; a guard that let it move freely
+	// would let a concurrent issuance that landed late install its own
+	// earlier deadline over a newer one. Ordering on the issuance instead
+	// gives both: the first issuance may shorten the deadline, and a
+	// stale one is refused because its stamp is older.
+	//
+	// Reset by Replace, alongside DeleteAfter: a replacement is new
+	// content, and what was issued was the content it replaced. Left
+	// behind, the stamp would make the replacement's first issuance look
+	// like a late-landing duplicate of the old content's and refuse it.
+	//
+	// json:"-" because it is storage and not API: unlike DeleteAfter,
+	// which a caller may read, nothing outside the store has any use for
+	// it, and no request can set it.
+	IssuedAt *time.Time `json:"-" bson:"issued_at,omitempty"`
 }
 
 // ExpiredAt reports whether this document's administrative validity has

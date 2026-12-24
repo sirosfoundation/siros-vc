@@ -14,3 +14,14 @@ ALTER TABLE datastore ADD COLUMN delete_after DATETIME(6) NULL;
 -- whole index. MariaDB has no partial index, so the rows without a deadline
 -- ride along as NULLs rather than being left out.
 CREATE INDEX datastore_delete_after ON datastore (delete_after);
+
+-- issued_at records when the most recent completed issuance stamped this
+-- row, so that two issuances can be put in order. The deadline cannot do
+-- it: retention takes the earliest deadline any rule produces, so a first
+-- issuance may legitimately move delete_after earlier than the save's
+-- expiry-only one. Nullable because a document that has never been issued
+-- carries none, and Replace clears it with the deadline.
+--
+-- DATETIME(6) for the reason delete_after is, and because the two are
+-- compared against the same clock.
+ALTER TABLE datastore ADD COLUMN issued_at DATETIME(6) NULL;

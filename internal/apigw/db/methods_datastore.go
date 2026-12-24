@@ -553,24 +553,33 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, is
 	// key is all an issuance carries. Narrowing that further needs a
 	// revision carried through the issuance cache, which is issue #155.
 	//
-	// The deadline only moves later, for the same reason: two issuances
-	// of one document read and write separately, and the earlier one
-	// landing last would otherwise install its earlier deadline and
-	// delete a document that was just issued. Holding an existing
-	// deadline against a new one is safe only because the validity is
-	// repeated here - a document whose expiry moved fails this filter
-	// rather than being kept past it.
+	// Issuances are ordered on meta.issued_at, not on the deadline they
+	// produce: two issuances of one document read and write separately,
+	// and the earlier one landing last would otherwise install its
+	// earlier deadline and delete a document that was just issued.
+	//
+	// Ordering on the deadline instead quietly disables the on_issuance
+	// rule, because retention takes the earliest deadline any rule
+	// produces - under "on_issuance+7D, on_expiry+30D" the save stamps
+	// the expiry-only deadline and the first issuance legitimately moves
+	// it EARLIER. See the SQL store's MarkIssued, which says the same at
+	// length; the two must answer alike.
+	//
+	// Holding an existing stamp against a new one is safe only because
+	// the validity is repeated here - a document whose expiry moved
+	// fails this filter rather than being kept past it.
+	issuedAt := issuance.At.UTC()
 	filter := bson.M{
 		"meta.authentic_source": bson.M{"$eq": meta.AuthenticSource},
 		"meta.scope":            bson.M{"$eq": meta.Scope},
 		"meta.document_id":      bson.M{"$eq": meta.DocumentID},
 		"meta.valid_not_after":  bson.M{"$eq": stored.Meta.ValidNotAfter},
 		"$or": []bson.M{
-			{"meta.delete_after": bson.M{"$eq": nil}},
-			{"meta.delete_after": bson.M{"$lt": *deadline}},
+			{"meta.issued_at": bson.M{"$eq": nil}},
+			{"meta.issued_at": bson.M{"$lt": issuedAt}},
 		},
 	}
-	update := bson.M{"$set": bson.M{"meta.delete_after": *deadline}}
+	update := bson.M{"$set": bson.M{"meta.delete_after": *deadline, "meta.issued_at": issuedAt}}
 	res, err := c.Coll.UpdateOne(ctx, filter, update)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
