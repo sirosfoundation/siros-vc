@@ -70,10 +70,6 @@ func main() {
 		panic(err)
 	}
 
-	// Started before the import, so a restart that re-imports fixtures
-	// does not have to wait a sweep interval for anything already due.
-	dbService.StartRetentionSweep(ctx)
-
 	if cfg.APIGW.DataSources.Datastore.Import != nil {
 		if err := importer.RunDocuments(ctx, cfg.APIGW.DataSources.Datastore.Import, dbService, log); err != nil {
 			mainLog.Error(err, "Document import failed")
@@ -85,6 +81,15 @@ func main() {
 			mainLog.Error(err, "Identity mapping import failed")
 		}
 	}
+
+	// Started after the import, not before it. A replacement import
+	// reads the document, finds it present and calls Replace, and
+	// Replace writes nothing when the key has gone - so a sweep landing
+	// in that window dropped a regenerated fixture and the import
+	// counted it as replaced. The importer re-checks and re-saves, which
+	// is what covers another replica sweeping concurrently; this
+	// ordering is what stops a node racing itself on every restart.
+	dbService.StartRetentionSweep(ctx)
 
 	cacheService, err := cache.New(ctx, cfg, dbService, tracer, log)
 	if err != nil {

@@ -381,16 +381,17 @@ func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaDat
 		return nil
 	}
 	deadline := rule.DeadlineFrom(issuance.At.UTC())
-	// The horizon floor and the issuance ordering, mirrored from the
-	// real stores: a fake that stamps whatever it is handed would let a
-	// test of either pass against behaviour no backend has. Ordering is
-	// on the issuance, not on the deadline, so a first issuance may
-	// shorten an expiry-only deadline and a stale one is still refused.
+	// The horizon floor and the deadline guard, mirrored from the real
+	// stores: a fake that stamps whatever it is handed would let a test
+	// of either pass against behaviour no backend has. A document never
+	// issued may have its deadline shortened; once issued the deadline
+	// only moves later, because it is a promise to a context that may
+	// outlive a later issuance's.
 	if deadline.Before(issuance.Horizon) {
 		deadline = issuance.Horizon.UTC()
 	}
 	issuedAt := issuance.At.UTC()
-	if doc.Meta.IssuedAt != nil && !doc.Meta.IssuedAt.Before(issuedAt) {
+	if doc.Meta.IssuedAt != nil && doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.Before(deadline) {
 		return nil
 	}
 	doc.Meta.DeleteAfter = &deadline

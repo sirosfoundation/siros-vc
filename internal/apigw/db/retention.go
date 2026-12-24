@@ -58,6 +58,18 @@ func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuance *Issuance) 
 	if retention.Indefinite() {
 		return nil, nil
 	}
+	// An issuance answers an on_issuance rule and nothing else. Without
+	// one there is no reason for a credential response to touch the
+	// document at all, and letting it recompute the on_expiry deadline
+	// would quietly rewrite a stamp the backfill deliberately preserves:
+	// a scope edited from "on_expiry+30D" to "on_expiry" would have had
+	// its documents pulled forward by thirty days one credential
+	// response at a time, while documents nobody issued kept the
+	// deadline they were given. This is what MarkIssued's "does nothing
+	// when the scope's retention has no on_issuance rule" means.
+	if _, ok := retention.RuleFor(model.RetentionOnIssuance); issuance != nil && !ok {
+		return nil, nil
+	}
 
 	var earliest *time.Time
 	consider := func(deadline time.Time) {
