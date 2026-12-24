@@ -800,37 +800,45 @@ func (c *SQLDatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData,
 	//
 	// The args are built in the statement's placeholder order, which the
 	// SET clause below opens: delete_after, then issued_at, then the key,
-	// then the validity guard, and the issuance ordering last.
+	// then the validity guard, and the deadline comparison last.
 	issuedAt := issuance.At.UTC()
 	guard, args := "valid_not_after IS NULL", []any{nullTime(deadline), issuedAt, meta.AuthenticSource, meta.Scope, meta.DocumentID}
 	if stored.Meta.ValidNotAfter != nil {
 		guard = "valid_not_after = ?"
 		args = append(args, stored.Meta.ValidNotAfter.UTC())
 	}
-	// Issuances are ordered on issued_at, not on the deadline they
-	// produce. Two issuances of one document read and write in two
-	// statements each, so the earlier one can land last and would
-	// otherwise install its own earlier deadline over the later one's,
-	// deleting a document that was just issued.
+	// issued_at is what the deadline is held against, and the deadline
+	// itself does the ordering.
 	//
-	// Ordering on the deadline instead looks like it would do, and
-	// quietly disables the on_issuance rule. Retention takes the
-	// earliest deadline any rule produces, so under
-	// "on_issuance+7D, on_expiry+30D" the save stamps the expiry-only
-	// deadline and the first issuance legitimately moves it EARLIER -
-	// which a deadline-only guard refuses, leaving the document to sit
-	// until the expiry rule's date. Comparing the stamps lets the first
-	// issuance shorten it and still refuses the stale one.
+	// A document that has never been issued carries the expiry-only
+	// deadline its save stamped, and the first issuance is entitled to
+	// move it EARLIER: retention takes the earliest deadline any rule
+	// produces, so under "on_issuance+7D, on_expiry+30D" the issuance
+	// rule wins. A guard that only let the deadline move later refused
+	// exactly that and disabled the on_issuance rule outright.
 	//
-	// Holding an existing stamp against a new one is safe only because
-	// the validity is repeated above: the on_expiry half of the answer
-	// is computed from valid_not_after, so a document whose expiry moved
-	// is excluded here rather than kept past it.
-	args = append(args, issuedAt)
+	// Once it HAS been issued the deadline only moves later, because the
+	// deadline is a promise made to a live authorization context. Two
+	// contexts can hold one document: an issuance at 12:00 whose context
+	// runs to 12:15, and another at 12:01 whose context runs to 12:05.
+	// The second is the later issuance and still must not pull deletion
+	// in front of the first context's horizon. Ordering on issued_at
+	// alone did exactly that; comparing the deadlines keeps the furthest
+	// promise, and refuses the stale issuance that reads early and lands
+	// late for the same reason.
+	//
+	// A null deadline is not a promise - the scope was indefinite, or a
+	// reconcile pass withdrew it - so an issuance may install one.
+	//
+	// Holding an existing deadline against a new one is safe only
+	// because the validity is repeated above: the on_expiry half of the
+	// answer is computed from valid_not_after, so a document whose
+	// expiry moved is excluded here rather than kept past it.
+	args = append(args, deadline.UTC())
 	query := c.dialect.Rebind(`UPDATE datastore SET delete_after = ?, issued_at = ?
 		WHERE authentic_source = ? AND scope = ? AND document_id = ?
 		  AND ` + guard + `
-		  AND (issued_at IS NULL OR issued_at < ?)`)
+		  AND (issued_at IS NULL OR delete_after IS NULL OR delete_after < ?)`)
 	res, err := c.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())

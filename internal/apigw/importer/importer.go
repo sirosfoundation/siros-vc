@@ -114,6 +114,24 @@ func importDocuments(ctx context.Context, path, name string, filterUsers []strin
 				if err := store.Replace(ctx, doc); err != nil {
 					return fmt.Errorf("replace document %s/%s: %w", name, id, err)
 				}
+				// Replace writes nothing when the natural key has gone
+				// between the presence check and here - a retention
+				// sweep on this node or another replica reached a
+				// document that was already due - and reports no error
+				// for it. Without this the regenerated fixture would be
+				// counted as replaced and silently lost. Mirror of the
+				// Save path's re-check below.
+				stillPresent, lookupErr := documentPresent(ctx, store, doc.Meta)
+				if lookupErr != nil {
+					return fmt.Errorf("re-check document %s/%s: %w", name, id, lookupErr)
+				}
+				if !stillPresent {
+					if err := store.Save(ctx, doc); err != nil {
+						return fmt.Errorf("re-save swept document %s/%s: %w", name, id, err)
+					}
+					imported++
+					continue
+				}
 				replaced++
 				continue
 			}

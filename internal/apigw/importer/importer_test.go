@@ -65,6 +65,7 @@ type fakeDatastore struct {
 	replaced []*model.CompleteDocument
 	getByKey func(authenticSource, scope, documentID string) (*model.CompleteDocument, error)
 	save     func(doc *model.CompleteDocument) error
+	replace  func(doc *model.CompleteDocument) error
 
 	// presentExpired holds natural keys whose stored document has passed
 	// its valid_not_after. They occupy their key exactly as present does.
@@ -133,6 +134,9 @@ func (f *fakeDatastore) List(context.Context, *db.ListQuery) ([]*model.DocumentL
 	return nil, nil
 }
 func (f *fakeDatastore) Replace(_ context.Context, doc *model.CompleteDocument) error {
+	if f.replace != nil {
+		return f.replace(doc)
+	}
 	f.replaced = append(f.replaced, doc)
 	return nil
 }
@@ -199,6 +203,29 @@ func TestImportDocuments_ReplaceExistingReplaces(t *testing.T) {
 	assert.Equal(t, "document_id_100", store.replaced[0].Meta.DocumentID)
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, "document_id_101", store.saved[0].Meta.DocumentID)
+}
+
+// Replace writes nothing when the natural key has gone, and reports no
+// error for it: a retention sweep that reached an already-due document
+// between the presence check and the replacement would otherwise lose the
+// regenerated fixture and have the import count it as replaced.
+func TestImportDocuments_ReplaceReSavesADocumentSweptFromUnderIt(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	// The sweep lands here: Replace finds no row and writes nothing.
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.NoError(t, err)
+
+	require.Len(t, store.saved, 1, "the swept document must be re-saved, not silently dropped")
+	assert.Equal(t, "document_id_100", store.saved[0].Meta.DocumentID)
+	assert.True(t, store.present[key], "the fixture is back in the store")
 }
 
 func TestImportDocuments_LookupErrorPropagates(t *testing.T) {
