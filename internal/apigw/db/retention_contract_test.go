@@ -592,6 +592,56 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		assert.NotNil(t, got.Meta.DeleteAfter, "no scope to clear must not read as every scope")
 	})
 
+	// A scope moved to "indefinite" and later back to a timed policy must
+	// behave like one that was never issued. The withdrawal is what ends
+	// the promise the deadline made to a context, and a stamp left behind
+	// outlives what it describes: the backfill can only reconstruct the
+	// expiry half, and that deadline then stands against every later
+	// issuance - the on_issuance rule disabled on exactly the documents
+	// the round trip touched.
+	t.Run("a policy round trip through indefinite leaves the issuance rule working", func(t *testing.T) {
+		store := newStore("on_issuance+7D, on_expiry+30D")
+		doc := mkDoc("RET-ROUND", "roundtrip-scope", "doc", []string{"ret-id"}, map[string]any{"n": "34"})
+		validity := time.Now().UTC().Add(72 * time.Hour)
+		doc.Meta.ValidNotAfter = &validity
+		require.NoError(t, store.Save(ctx, doc))
+
+		first := time.Now().UTC().Add(-time.Hour)
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: first}))
+		issued, err := store.GetByKeyIncludingExpired(ctx, "RET-ROUND", "roundtrip-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, issued.Meta.DeleteAfter)
+		require.WithinDuration(t, first.AddDate(0, 0, 7), *issued.Meta.DeleteAfter, time.Second,
+			"the issuance rule wins while the scope is timed")
+
+		// The operator moves the scope to "indefinite".
+		cleared, _, err := store.ClearDeadlines(ctx, RetentionScopes{Only: []string{"roundtrip-scope"}}, 100)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), cleared)
+
+		// ...and later back to the timed policy, whose backfill can
+		// reconstruct only the expiry half: nothing recorded when the
+		// past issuance happened.
+		stamped, _, err := store.BackfillDeadlines(ctx, RetentionScopes{Only: []string{"roundtrip-scope"}}, 100)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), stamped)
+		backfilled, err := store.GetByKeyIncludingExpired(ctx, "RET-ROUND", "roundtrip-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, backfilled.Meta.DeleteAfter)
+		require.WithinDuration(t, validity.AddDate(0, 0, 30), *backfilled.Meta.DeleteAfter, time.Second,
+			"the backfill answers the expiry rule and nothing else")
+
+		at := time.Now().UTC()
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: at}))
+		after, err := store.GetByKeyIncludingExpired(ctx, "RET-ROUND", "roundtrip-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, after.Meta.DeleteAfter)
+		assert.WithinDuration(t, at.AddDate(0, 0, 7), *after.Meta.DeleteAfter, time.Second,
+			"the issuance rule still shortens after the round trip")
+		assert.True(t, after.Meta.DeleteAfter.Before(*backfilled.Meta.DeleteAfter),
+			"a stale issuance stamp would have left the backfilled deadline standing")
+	})
+
 	// Fire and forget: the offer is redeemed and the source document goes.
 	t.Run("on_issuance with no offset makes the document due at once", func(t *testing.T) {
 		store := newStore("on_issuance")

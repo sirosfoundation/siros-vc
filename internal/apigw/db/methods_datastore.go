@@ -805,13 +805,19 @@ func (c *DatastoreColl) ClearDeadlines(ctx context.Context, scopes RetentionScop
 		// find and this update - by a write or an issuance that read
 		// the configuration before it changed - is not silently kept
 		// while its document is counted as cleared.
+		//
+		// meta.issued_at is unset with it, for the reason the SQL
+		// store's ClearDeadlines gives at length: the stamp says the
+		// deadline beside it is a promise to a context, the withdrawal
+		// ends that promise, and a stamp left behind disables the
+		// on_issuance rule across a policy round trip.
 		one := bson.M{
 			"meta.authentic_source": doc.Meta.AuthenticSource,
 			"meta.scope":            doc.Meta.Scope,
 			"meta.document_id":      doc.Meta.DocumentID,
 			"meta.delete_after":     bson.M{"$ne": nil},
 		}
-		res, err := c.Coll.UpdateOne(ctx, one, bson.M{"$unset": bson.M{"meta.delete_after": ""}})
+		res, err := c.Coll.UpdateOne(ctx, one, bson.M{"$unset": bson.M{"meta.delete_after": "", "meta.issued_at": ""}})
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
 			return cleared, selected, err

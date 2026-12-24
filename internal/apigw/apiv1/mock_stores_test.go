@@ -450,7 +450,11 @@ func (m *memoryDatastoreStore) ClearDeadlines(_ context.Context, scopes db.Reten
 		if doc.Meta.DeleteAfter == nil || !memoryScopeSelected(scopes, doc.Meta.Scope) {
 			continue
 		}
+		// The issuance stamp goes with the deadline it describes,
+		// mirrored from the real stores: a fake that kept it would let
+		// a test pass against behaviour no backend has.
 		doc.Meta.DeleteAfter = nil
+		doc.Meta.IssuedAt = nil
 		cleared++
 	}
 	return cleared, cleared, nil

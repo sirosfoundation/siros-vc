@@ -58,11 +58,17 @@ type DatastoreStore interface {
 	// issuance has completed, for the on_issuance anchor. A scope whose
 	// retention has no such rule is left alone.
 	//
-	// The deadline only ever moves later. Two issuances of the same
-	// document race between their read and their write, and the earlier
-	// one landing last would otherwise install the earlier deadline and
-	// delete the document while the later issuance still counts as
-	// recent.
+	// A document that has never been issued may have its deadline
+	// shortened: it carries the expiry-only one its save stamped, and
+	// retention takes the earliest deadline any rule produces, so under
+	// "on_issuance+7D, on_expiry+30D" the issuance rule is entitled to
+	// win. Once it has been issued the deadline only moves later,
+	// because a deadline is a promise made to a live authorization
+	// context and two contexts can hold one document - the later
+	// issuance's context may well end sooner than the earlier one's.
+	// Implementations hold the stored deadline against the new one and
+	// keep the furthest, which also refuses an issuance that read early
+	// and landed late.
 	MarkIssued(ctx context.Context, meta *model.MetaData, issuance Issuance) error
 
 	// ClearDeadlines removes the deletion deadline from up to limit
@@ -75,6 +81,11 @@ type DatastoreStore interface {
 	// afterwards, so without this the documents of a scope the operator
 	// has just told the deployment to keep are still carrying deadlines
 	// the sweep would act on.
+	//
+	// It withdraws the record that the deadline was issuance-anchored
+	// along with the deadline itself, so a scope moved to "indefinite"
+	// and later back to a timed policy behaves like one that was never
+	// issued rather than one whose on_issuance rule is dead.
 	ClearDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (cleared, selected int64, err error)
 
 	// SweepExpired removes documents whose deletion deadline has passed

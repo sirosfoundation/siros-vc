@@ -126,10 +126,20 @@ func importDocuments(ctx context.Context, path, name string, filterUsers []strin
 					return fmt.Errorf("re-check document %s/%s: %w", name, id, lookupErr)
 				}
 				if !stillPresent {
-					if err := store.Save(ctx, doc); err != nil {
+					// Every replica importing this file reaches here
+					// together when a sweep took the key, and all of
+					// them re-save it. Only one insert can win, so the
+					// re-save tolerates losing the race for the same
+					// reason the first-insert path below does.
+					inserted, err := saveUnlessAnotherImporterWon(ctx, store, doc)
+					if err != nil {
 						return fmt.Errorf("re-save swept document %s/%s: %w", name, id, err)
 					}
-					imported++
+					if inserted {
+						imported++
+					} else {
+						skipped++
+					}
 					continue
 				}
 				replaced++
@@ -139,22 +149,43 @@ func importDocuments(ctx context.Context, path, name string, filterUsers []strin
 			continue
 		}
 
-		if err := store.Save(ctx, doc); err != nil {
-			// A concurrent importer may have inserted the same natural key
-			// between the presence check and this Save. Re-check: if the
-			// document exists now, a losing racer counts it as skipped instead
-			// of aborting the whole import and leaving later fixtures unprocessed.
-			if nowPresent, lookupErr := documentPresent(ctx, store, doc.Meta); lookupErr == nil && nowPresent {
-				skipped++
-				continue
-			}
+		inserted, err := saveUnlessAnotherImporterWon(ctx, store, doc)
+		if err != nil {
 			return fmt.Errorf("save document %s/%s: %w", name, id, err)
 		}
-		imported++
+		if inserted {
+			imported++
+		} else {
+			skipped++
+		}
 	}
 
 	log.Info("Imported documents", "file", filepath.Base(path), "scope", name, "imported", imported, "replaced", replaced, "skipped", skipped)
 	return nil
+}
+
+// saveUnlessAnotherImporterWon inserts a document, and reports whether
+// this call is the one that inserted it.
+//
+// A concurrent importer - another replica starting at the same time -
+// may take the same natural key between the caller's presence check and
+// this Save, and only one insert can win. The loser's error is
+// uniqueness, not failure: if the key is there now, the document the
+// fixture asks for is in the datastore, which is all the import wanted.
+// Reporting it would abort the file and leave every later fixture
+// unprocessed.
+//
+// The re-check is what separates the two cases, and it is why the error
+// is not merely swallowed: an error with the key still absent is a real
+// failure and is returned.
+func saveUnlessAnotherImporterWon(ctx context.Context, store db.DatastoreStore, doc *model.CompleteDocument) (bool, error) {
+	if err := store.Save(ctx, doc); err != nil {
+		if nowPresent, lookupErr := documentPresent(ctx, store, doc.Meta); lookupErr == nil && nowPresent {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // documentPresent reports whether a document with the same natural key
