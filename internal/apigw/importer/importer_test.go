@@ -228,6 +228,51 @@ func TestImportDocuments_ReplaceReSavesADocumentSweptFromUnderIt(t *testing.T) {
 	assert.True(t, store.present[key], "the fixture is back in the store")
 }
 
+// Every replica importing this file reaches the re-save together when a
+// sweep took the key, and only one insert wins. A loser that reported the
+// uniqueness error would abort the file and leave every later fixture
+// unprocessed - which the first-insert path has always avoided and this
+// one did not.
+func TestImportDocuments_ReSaveLosesTheRaceAndCarriesOn(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+	// Another replica's re-save lands first: this one fails on the
+	// unique key, and the follow-up presence check finds the fixture
+	// already back.
+	store.save = func(d *model.CompleteDocument) error {
+		store.present[naturalKey(d.Meta.AuthenticSource, d.Meta.Scope, d.Meta.DocumentID)] = true
+		return errors.New("duplicate key")
+	}
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.NoError(t, err, "losing the re-save race is not an import failure")
+	assert.True(t, store.present[key], "the fixture is in the store, which is all the import wanted")
+}
+
+// The same re-save with the key still absent is a real failure.
+func TestImportDocuments_ReSaveErrorPropagates(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	boom := errors.New("disk full")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+	store.save = func(*model.CompleteDocument) error { return boom }
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, boom)
+}
+
 func TestImportDocuments_LookupErrorPropagates(t *testing.T) {
 	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
 	boom := errors.New("datastore down")

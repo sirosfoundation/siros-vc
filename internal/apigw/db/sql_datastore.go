@@ -1095,7 +1095,17 @@ func (c *SQLDatastoreColl) ClearDeadlines(ctx context.Context, scopes RetentionS
 		// select and this statement - by a write or an issuance that
 		// read the configuration before it changed - is not silently
 		// kept while its row is counted as cleared.
-		updQuery := c.dialect.Rebind(`UPDATE datastore SET delete_after = NULL
+		//
+		// issued_at goes with it, because it exists only to say that
+		// the deadline beside it is a promise to a context, and the
+		// withdrawal is what ends that promise. Left behind it would
+		// outlive what it describes: a scope moved to "indefinite" and
+		// later back to "on_issuance+7D, on_expiry+30D" is backfilled
+		// with the expiry-only deadline, which the stale stamp then
+		// stops the next issuance from shortening - the on_issuance
+		// rule silently disabled on exactly the documents the round
+		// trip touched.
+		updQuery := c.dialect.Rebind(`UPDATE datastore SET delete_after = NULL, issued_at = NULL
 			WHERE authentic_source = ? AND scope = ? AND document_id = ?
 			  AND delete_after IS NOT NULL`)
 		res, err := c.db.ExecContext(ctx, updQuery, p.authenticSource, p.scope, p.documentID)

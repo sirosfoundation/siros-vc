@@ -110,24 +110,28 @@ type MetaData struct {
 	DeleteAfter *time.Time `json:"delete_after,omitempty" bson:"delete_after,omitempty"`
 
 	// IssuedAt is when the most recent completed issuance of this
-	// document was stamped, and exists so that two issuances can be put
-	// in order.
+	// document was stamped, and exists to say whether DeleteAfter beside
+	// it is a promise made to an authorization context.
 	//
-	// The deletion deadline cannot order them itself. Retention takes the
-	// earliest deadline any rule produces, so a first issuance under
-	// "on_issuance+7D, on_expiry+30D" legitimately moves the deadline
-	// EARLIER than the expiry-only one the save stamped. A guard that
-	// only ever let the deadline move later refused exactly that, and the
-	// on_issuance rule never took effect; a guard that let it move freely
-	// would let a concurrent issuance that landed late install its own
-	// earlier deadline over a newer one. Ordering on the issuance instead
-	// gives both: the first issuance may shorten the deadline, and a
-	// stale one is refused because its stamp is older.
+	// That distinction is what the deadline cannot make on its own.
+	// Retention takes the earliest deadline any rule produces, so a first
+	// issuance under "on_issuance+7D, on_expiry+30D" legitimately moves
+	// the deadline EARLIER than the expiry-only one the save stamped: a
+	// guard that only ever let the deadline move later refused exactly
+	// that, and the on_issuance rule never took effect. Once a document
+	// HAS been issued the deadline only moves later, because two contexts
+	// can hold one document and the later issuance's may end sooner. The
+	// stamp selects between the two rules; the deadlines themselves are
+	// then compared.
 	//
 	// Reset by Replace, alongside DeleteAfter: a replacement is new
 	// content, and what was issued was the content it replaced. Left
-	// behind, the stamp would make the replacement's first issuance look
-	// like a late-landing duplicate of the old content's and refuse it.
+	// behind, the stamp would stop the replacement's first issuance from
+	// shortening the deadline its save had just stamped.
+	//
+	// Withdrawn by ClearDeadlines for the same reason: the deadline it
+	// describes is gone, and a stamp outliving it disables the
+	// on_issuance rule across a move to "indefinite" and back.
 	//
 	// json:"-" because it is storage and not API: unlike DeleteAfter,
 	// which a caller may read, nothing outside the store has any use for
