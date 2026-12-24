@@ -684,7 +684,26 @@ func issuanceHorizon(authContext *cache.AuthorizationContext) time.Time {
 	if authContext == nil {
 		return time.Time{}
 	}
-	furthest := authContext.AccessTokenExpiresAt
+	// Every deadline the context carries, because no one path sets them
+	// all - and the issuer's path set neither of the two originally read
+	// here.
+	//
+	// ExpiresAt is the context's own, and the only one the issuer's
+	// token endpoint sets on the context itself; the access token's is
+	// on Token, where OAuthToken writes it. AccessTokenExpiresAt is the
+	// verifier's field of the same name and is not written on this path
+	// at all. Reading only the last two therefore returned a zero
+	// horizon for every issuance without a refresh token, which is no
+	// floor at all - a bare on_issuance rule deleted the source document
+	// while the access token that would fetch the rest of the batch was
+	// still valid.
+	furthest := authContext.ExpiresAt
+	if authContext.Token != nil && authContext.Token.ExpiresAt > furthest {
+		furthest = authContext.Token.ExpiresAt
+	}
+	if authContext.AccessTokenExpiresAt > furthest {
+		furthest = authContext.AccessTokenExpiresAt
+	}
 	if authContext.RefreshTokenExpiresAt > furthest {
 		furthest = authContext.RefreshTokenExpiresAt
 	}
