@@ -280,13 +280,19 @@ func (s *Service) sweepOnce(ctx context.Context) {
 		// A sweep that fails is logged and retried on the next tick.
 		// There is nothing to escalate to: the deadline stays on the
 		// row, so the work is not lost.
-		n, err := s.DatastoreColl.SweepExpired(ctx, time.Now().UTC(), scopes)
+		_, selected, err := s.DatastoreColl.SweepExpired(ctx, time.Now().UTC(), scopes)
 		if err != nil {
 			s.log.Error(err, "retention sweep failed")
 			return
 		}
-		// A short batch means the backlog is drained.
-		if n < retentionSweepBatch {
+		// A short SELECTION means the backlog is drained - not a short
+		// count of deletions. Two replicas sweeping at once select the
+		// same due documents and delete roughly half each, so both
+		// would read their own half as a drained backlog and stop with
+		// the rest still due; the drain would then be worth no more
+		// than one batch a tick, which is the bound it exists to
+		// remove. The same distinction BackfillDeadlines makes.
+		if selected < retentionSweepBatch {
 			return
 		}
 		if ctx.Err() != nil {

@@ -399,12 +399,12 @@ func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaDat
 	return nil
 }
 
-func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time, scopes db.RetentionScopes) (int64, error) {
+func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time, scopes db.RetentionScopes) (int64, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if scopes.Empty() {
-		return 0, nil
+		return 0, 0, nil
 	}
 	var n int64
 	for key, doc := range m.docs {
@@ -416,7 +416,9 @@ func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time, sc
 			n++
 		}
 	}
-	return n, nil
+	// Nothing here is swept concurrently, so the selection is what was
+	// deleted.
+	return n, n, nil
 }
 
 // memoryScopeSelected mirrors the backends' scope filter.

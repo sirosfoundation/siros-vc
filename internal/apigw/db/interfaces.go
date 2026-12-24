@@ -89,14 +89,20 @@ type DatastoreStore interface {
 	ClearDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (cleared, selected int64, err error)
 
 	// SweepExpired removes documents whose deletion deadline has passed
-	// in the selected scopes, and returns how many went. Idempotent, and
-	// safe to call from several replicas at once: a row deleted by one is
-	// simply not found by the next.
+	// in the selected scopes, and returns how many went and how many it
+	// selected. Idempotent, and safe to call from several replicas at
+	// once: a row deleted by one is simply not found by the next.
 	//
 	// The selection is what keeps a scope moved to "indefinite" from
 	// being swept on a deadline stamped before the move. An empty
 	// selection sweeps nothing rather than everything.
-	SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, error)
+	//
+	// The two counts differ, and only the second says whether there is
+	// more to do - the same reason BackfillDeadlines returns both. Two
+	// replicas select the same due documents and delete roughly half
+	// each, so a short count of deletions means nothing; a short
+	// selection means there is no more.
+	SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (deleted, selected int64, err error)
 
 	// BackfillDeadlines stamps a deletion deadline on up to limit
 	// documents in the selected scopes that have a valid_not_after but

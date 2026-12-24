@@ -47,7 +47,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.NoError(t, err)
 		assert.Nil(t, got.Meta.DeleteAfter)
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.Zero(t, n, "indefinite retention must never schedule a deletion")
 	})
@@ -112,7 +112,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc.Meta.ValidNotAfter = &past
 		require.NoError(t, store.Save(ctx, doc))
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, n, int64(1))
 
@@ -126,7 +126,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc.Meta.ValidNotAfter = &future
 		require.NoError(t, store.Save(ctx, doc))
 
-		_, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
+		_, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 
 		got, err := store.GetByKeyIncludingExpired(ctx, "RET-NOTYET", "pid", "doc")
@@ -158,7 +158,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.NoError(t, err)
 		require.NotNil(t, stamped.Meta.DeleteAfter, "the backfill must reach a document written before retention")
 
-		_, err = after.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
+		_, _, err = after.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true})
 		require.NoError(t, err)
 		_, err = after.GetByKeyIncludingExpired(ctx, "RET-OLD", "pid", "doc")
 		require.Error(t, err, "once stamped, the ordinary sweep collects it")
@@ -254,7 +254,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		stopped, cancel := context.WithCancel(ctx)
 		cancel()
 
-		_, err := store.SweepExpired(stopped, time.Now().UTC(), RetentionScopes{All: true})
+		_, _, err := store.SweepExpired(stopped, time.Now().UTC(), RetentionScopes{All: true})
 		require.Error(t, err, "a cancelled sweep is an error, not an empty pass")
 
 		_, _, err = store.BackfillDeadlines(stopped, RetentionScopes{All: true}, 100)
@@ -323,7 +323,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		assert.WithinDuration(t, horizon, *stored.Meta.DeleteAfter, time.Second,
 			"a bare on_issuance must not delete the document while the context can still issue from it")
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{Only: []string{"horizon-scope"}})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{Only: []string{"horizon-scope"}})
 		require.NoError(t, err)
 		assert.Zero(t, n, "the document is still needed by the context that issued from it")
 
@@ -454,7 +454,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		assert.WithinDuration(t, far, *stored.Meta.DeleteAfter, time.Second,
 			"the first context can still issue until its own horizon")
 
-		n, err := store.SweepExpired(ctx, near.Add(time.Second), RetentionScopes{Only: []string{"twoctx-scope"}})
+		n, _, err := store.SweepExpired(ctx, near.Add(time.Second), RetentionScopes{Only: []string{"twoctx-scope"}})
 		require.NoError(t, err)
 		assert.Zero(t, n, "deleting here would break the promise made to the first context")
 	})
@@ -519,7 +519,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		// The count is not the assertion: this store is shared with the
 		// other cases, so a sweep over everything else may well take
 		// their documents. What must hold is that this one survives.
-		_, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true, Except: []string{"keep-scope"}})
+		_, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{All: true, Except: []string{"keep-scope"}})
 		require.NoError(t, err)
 
 		_, err = store.GetByKeyIncludingExpired(ctx, "RET-KEEP", "keep-scope", "doc")
@@ -527,7 +527,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 
 		// Non-vacuous: the same document goes the moment its scope is
 		// in the selection.
-		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{Only: []string{"keep-scope"}})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{Only: []string{"keep-scope"}})
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n)
 		_, err = store.GetByKeyIncludingExpired(ctx, "RET-KEEP", "keep-scope", "doc")
@@ -541,12 +541,36 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		doc.Meta.ValidNotAfter = &due
 		require.NoError(t, store.Save(ctx, doc))
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{})
 		require.NoError(t, err)
 		assert.Zero(t, n, "no scope to sweep must not read as every scope")
 
 		_, err = store.GetByKeyIncludingExpired(ctx, "RET-NOSEL", "nosel-scope", "doc")
 		require.NoError(t, err)
+	})
+
+	// Only the selection says whether there is more to do. Two replicas
+	// select the same due documents and delete roughly half each, so a
+	// backend that reported only its deletions would stop the drain with
+	// the rest still due.
+	t.Run("the sweep reports what it selected, not only what it deleted", func(t *testing.T) {
+		store := newStore("on_expiry")
+		due := time.Now().UTC().Add(-time.Hour)
+		for _, id := range []string{"a", "b", "c"} {
+			doc := mkDoc("RET-SEL", "select-scope", id, []string{"ret-id-" + id}, map[string]any{"n": "35"})
+			doc.Meta.ValidNotAfter = &due
+			require.NoError(t, store.Save(ctx, doc))
+		}
+
+		deleted, selected, err := store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{Only: []string{"select-scope"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), deleted)
+		assert.Equal(t, int64(3), selected, "the selection is reported, and is what the drain reads")
+
+		deleted, selected, err = store.SweepExpired(ctx, time.Now().UTC(), RetentionScopes{Only: []string{"select-scope"}})
+		require.NoError(t, err)
+		assert.Zero(t, deleted)
+		assert.Zero(t, selected, "nothing due selects nothing")
 	})
 
 	t.Run("clearing withdraws the deadline from the scopes it is given", func(t *testing.T) {
@@ -649,7 +673,7 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.NoError(t, store.Save(ctx, doc))
 		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: time.Now().UTC()}))
 
-		n, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{All: true})
+		n, _, err := store.SweepExpired(ctx, time.Now().UTC().Add(time.Second), RetentionScopes{All: true})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, n, int64(1))
 

@@ -11,6 +11,9 @@ import (
 	"github.com/sirosfoundation/siros-vc/internal/resourcereach"
 	"github.com/sirosfoundation/siros-vc/internal/testsupport/sqltest"
 	"github.com/sirosfoundation/siros-vc/pkg/model"
+	"github.com/sirosfoundation/siros-vc/pkg/sqlstore"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -474,14 +477,67 @@ func testDatastoreExpiryContract(t *testing.T, store DatastoreStore) {
 	})
 }
 
+// Replace holds the parent row for the life of its transaction.
+//
+// datastore_identity_mapping has a foreign key onto datastore, and Replace
+// rewrites the mappings after checking that the parent is there. A
+// retention sweep deleting the parent in between left that insert
+// violating the key: an error, where Replace's contract for a key that has
+// gone is a no-op - and the importer returns on it before reaching the
+// re-check that would have put the fixture back, so the rest of the file
+// is never imported.
+//
+// The delete is taken first and held open, so Replace must be waiting on
+// the row before the commit decides what it sees.
+func testReplaceWaitsForAnOpenDelete(t *testing.T, store *SQLDatastoreColl, sqlDB *sqlx.DB, dialect sqlstore.Dialect) {
+	t.Helper()
+	ctx := t.Context()
+
+	doc := mkDoc("LOCKRACE", "pid", "doc", []string{"lock-id"}, map[string]any{"n": "1"})
+	require.NoError(t, store.Save(ctx, doc))
+
+	tx, err := sqlDB.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback() //nolint:errcheck
+	_, err = tx.ExecContext(ctx, dialect.Rebind(
+		`DELETE FROM datastore WHERE authentic_source = ? AND scope = ? AND document_id = ?`),
+		"LOCKRACE", "pid", "doc")
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		replacement := mkDoc("LOCKRACE", "pid", "doc", []string{"lock-id-2"}, map[string]any{"n": "2"})
+		done <- store.Replace(ctx, replacement)
+	}()
+
+	// Ordering guard, not the assertion: the open delete holds the row,
+	// so a Replace that has started cannot have got past it.
+	select {
+	case err := <-done:
+		t.Fatalf("Replace ran past a row an open delete holds: %v", err)
+	case <-time.After(time.Second):
+	}
+
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-done,
+		"the key has gone, so Replace is the documented no-op rather than a foreign-key error")
+
+	_, err = store.GetByKeyIncludingExpired(ctx, "LOCKRACE", "pid", "doc")
+	require.Error(t, err, "the replacement must not resurrect a swept document")
+}
+
 func TestSQLDatastoreColl_Postgres(t *testing.T) {
 	sqlDB, dialect := sqltest.StartPostgres(t)
 
-	testDatastoreStoreContract(t, NewSQLDatastoreColl(newTestService(t), sqlDB, dialect))
+	store := NewSQLDatastoreColl(newTestService(t), sqlDB, dialect)
+	testDatastoreStoreContract(t, store)
+	testReplaceWaitsForAnOpenDelete(t, store, sqlDB, dialect)
 }
 
 func TestSQLDatastoreColl_MariaDB(t *testing.T) {
 	sqlDB, dialect := sqltest.StartMariaDB(t)
 
-	testDatastoreStoreContract(t, NewSQLDatastoreColl(newTestService(t), sqlDB, dialect))
+	store := NewSQLDatastoreColl(newTestService(t), sqlDB, dialect)
+	testDatastoreStoreContract(t, store)
+	testReplaceWaitsForAnOpenDelete(t, store, sqlDB, dialect)
 }

@@ -599,7 +599,8 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, is
 }
 
 // SweepExpired removes documents whose deletion deadline has passed, and
-// returns how many went.
+// returns how many went and how many it selected. Only the selection
+// says whether there is more to do; see the interface.
 //
 // MongoDB could expire these itself through a TTL index on
 // meta.delete_after, and deliberately does not: the server deletes the
@@ -607,7 +608,7 @@ func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, is
 // automatic deletion has to be accountable afterwards. The index on that
 // field is a plain one, and this sweep is the whole mechanism, as it is on
 // SQL.
-func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, error) {
+func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (int64, int64, error) {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:sweepExpired")
 	defer span.End()
 
@@ -615,7 +616,7 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes 
 	// deployment with no retention configured produces, and reading it as
 	// "unfiltered" would turn that into a sweep of everything stamped.
 	if scopes.Empty() {
-		return 0, nil
+		return 0, 0, nil
 	}
 
 	filter := bson.M{"meta.delete_after": bson.M{"$ne": nil, "$lte": now}}
@@ -635,15 +636,16 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes 
 	cursor, err := c.Coll.Find(ctx, filter, opts)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
 	var due []model.CompleteDocument
 	if err := cursor.All(ctx, &due); err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return 0, err
+		return 0, 0, err
 	}
-	if len(due) == 0 {
-		return 0, nil
+	selected := int64(len(due))
+	if selected == 0 {
+		return 0, 0, nil
 	}
 
 	var deleted int64
@@ -663,7 +665,7 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes 
 		res, err := c.Coll.DeleteOne(ctx, one)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
-			return deleted, err
+			return deleted, selected, err
 		}
 		if res.DeletedCount == 0 {
 			continue
@@ -677,7 +679,7 @@ func (c *DatastoreColl) SweepExpired(ctx context.Context, now time.Time, scopes 
 			"authentic_source", doc.Meta.AuthenticSource, "scope", doc.Meta.Scope,
 			"document_id", doc.Meta.DocumentID, "delete_after", deleteAfter)
 	}
-	return deleted, nil
+	return deleted, selected, nil
 }
 
 // BackfillDeadlines stamps a deletion deadline on documents that have a
