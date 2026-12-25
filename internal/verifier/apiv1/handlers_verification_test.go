@@ -467,9 +467,16 @@ func TestVerificationDirectPost_SameDeviceDecision(t *testing.T) {
 				EphemeralEncryptionKeyID: kid,
 				WalletFollowsRedirect:    tt.walletFollowsRedirect,
 			}
+			audience := authCtx.ClientID
+			if tt.dcAPI {
+				client.cfg.Verifier.DigitalCredentials.Enable = true
+				authCtx.ZkDCAPIOrigin = "https://shop.example.org"
+				audience = "origin:" + authCtx.ZkDCAPIOrigin
+				state = "" // Appendix A wallets do not echo state.
+			}
 			require.NoError(t, client.cacheService.AuthContext.Save(ctx, authCtx))
 
-			vpToken := createTestSDJWT(t, sigKey, map[string]any{"given_name": "John"}, nonce, authCtx.ClientID)
+			vpToken := createTestSDJWT(t, sigKey, map[string]any{"given_name": "John"}, nonce, audience)
 			vpResponse := openid4vp.VPResponse{
 				VPToken: map[string][]string{"pid": {vpToken}},
 				State:   state,

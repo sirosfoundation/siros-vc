@@ -4,9 +4,10 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/sirosfoundation/siros-vc/internal/helpers"
+	"github.com/sirosfoundation/siros-vc/internal/httphelpers"
 	"github.com/sirosfoundation/siros-vc/internal/verifier/apiv1"
 
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -49,7 +50,7 @@ func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.
 //
 //	@Summary		Direct post
 //	@ID				verifier-verification-direct-post
-//	@Description	Where the wallet posts its presentation. This endpoint takes the ENCRYPTED response only - VerificationDirectPostRequest has no vp_token member, so a plaintext presentation is not read. A wallet refusing instead sends error with error_description. The verifier checks the presentation and its trust before accepting it, and a same-device flow is recognised from the session cookie.
+//	@Description	Where the wallet posts its presentation. This endpoint takes the ENCRYPTED response only - VerificationDirectPostRequest has no vp_token member, so a plaintext presentation is not read. A wallet refusing instead sends error with error_description. The verifier checks the presentation and its trust before accepting it. A plain DC API refusal needs the session ID and refusal token from the initiating page.
 //	@Tags			openid4vp
 //	@Accept			x-www-form-urlencoded
 //	@Produce		json
@@ -59,6 +60,8 @@ func (s *Service) endpointVerificationRequestObject(ctx context.Context, c *gin.
 //	@Param			error_description	formData	string	false	"Why it refused"
 //	@Param			state				formData	string	false	"The request's state"
 //	@Param			dc_api				formData	boolean	false	"The response arrived through the Digital Credentials API"
+//	@Param			session_id			formData	string	false	"For a plain DC API refusal, the initiating tab's session ID"
+//	@Param			dc_api_refusal_token	formData	string	false	"Token issued to the initiating page for a plain DC API refusal"
 //	@Router			/verification/direct_post [post]
 func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Context) (any, error) {
 	s.log.Debug("endpointVerificationDirectPost called")
@@ -67,13 +70,16 @@ func (s *Service) endpointVerificationDirectPost(ctx context.Context, c *gin.Con
 	if err := s.httpHelpers.Binding.Request(ctx, c, request); err != nil {
 		return nil, err
 	}
-	s.log.Debug("endpointVerificationDirectPost", "here", "after binding")
 
-	// Check if this is a same-device flow by looking for session_id
-	session := sessions.Default(c)
-	if sessionID, ok := session.Get("session_id").(string); ok && sessionID != "" {
-		request.SessionID = sessionID
-		s.log.Debug("endpointVerificationDirectPost", "same_device_flow", true, "session_id", sessionID)
+	if request.DCAPI && request.Response == "" && request.Error != "" {
+		// A sibling tab can replace the cookie. The initiating page supplies
+		// its own session ID and the verifier checks its per-interaction token.
+		if !httphelpers.SameOriginWrite(c, s.cfg.Verifier.PublicURL) {
+			return nil, helpers.NewErrorDetailsWithStatus("invalid_request",
+				"the DC API refusal must come from the verifier page", http.StatusBadRequest)
+		}
+		request.SessionID = c.PostForm("session_id")
+		request.DCAPIRefusalToken = c.PostForm("dc_api_refusal_token")
 	}
 
 	reply, err := s.apiv1.VerificationDirectPost(ctx, request)

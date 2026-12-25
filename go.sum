@@ -361,8 +361,8 @@ github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0 h1:U
 github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0/go.mod h1:PEH6L1hSgFvbUjIjcLlp5XK7y0fg02B4WQk8tIsw2us=
 github.com/sirosfoundation/goxmldsig v1.6.1-siros1 h1:iQadRZy/iwj0E/hXlfKrEDqA94Ey1ozIdLtATKGpGH8=
 github.com/sirosfoundation/goxmldsig v1.6.1-siros1/go.mod h1:tGmeKRnyDp6EcdMP5U6hJotJ++bdpwFNuExwyJGUUM4=
-github.com/sirosfoundation/siros-wallet-core/proving v0.0.0-20261221162721-53d8e48e841d h1:asI1lWnRC8ft0U0gQk9wh2uKWbtOazk6utBYua1IdBY=
-github.com/sirosfoundation/siros-wallet-core/proving v0.0.0-20261221162721-53d8e48e841d/go.mod h1:0W8LyLAQ4mtQynf/3mCvKPpUtHntcLBWTN2mEhIQHoQ=
+github.com/sirosfoundation/siros-wallet-core/proving v0.0.0-20261225173319-835799d638bd h1:8JG7DfPl7p9nRoy2lETnsNOunzgMd6wlrKo4022LwRQ=
+github.com/sirosfoundation/siros-wallet-core/proving v0.0.0-20261225173319-835799d638bd/go.mod h1:0W8LyLAQ4mtQynf/3mCvKPpUtHntcLBWTN2mEhIQHoQ=
 github.com/sirupsen/logrus v1.10.2 h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBBo=
 github.com/sirupsen/logrus v1.10.2/go.mod h1:SLEg8TqYulVKKfIGHldVp2K2aYz2DKSVBq4g/H5bR7Q=
 github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e h1:MRM5ITcdelLK2j1vwZ3Je0FKVCfqOLp5zO6trqMLYs0=

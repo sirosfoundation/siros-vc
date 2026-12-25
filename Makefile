@@ -212,7 +212,7 @@ help: ## Show this help message
 	$(info )
 	$(info Local dev binaries (native ZK, produced outside the Docker image):)
 	$(info   make test-nymv2               - Test the staged wallet-core bundle (see docs/verifier/NYM_AUTH_V2.md))
-	$(info   make build-verifier-nymv2     - Build with wallet-core alone, NYMV2_BUNDLE=0 for external circuits)
+	$(info   make build-verifier-nymv2     - Build with wallet-core and external catalogue circuits)
 	$(info   make build-verifier-zknative  - Build with Longfellow and Vega, add WITH_NYMV2=1 for wallet-core)
 	$(info   make build-zkvegaverifyworker - Build the isolated Vega ZK-verify subprocess worker to ./bin)
 	$(info )
@@ -1048,10 +1048,7 @@ build-verifier-zknative: bbs-native-lib-ensure zk-native-lib-ensure zk-native-li
 # wallet-core supplies one host-native bundle. The Go import is pinned in go.mod.
 ZKP_GO_BUNDLE ?= $(CURDIR)/third_party/siros-zkp-go-ffi
 override ZKP_GO_BUNDLE := $(abspath $(ZKP_GO_BUNDLE))
-NYMV2_BUNDLE ?= 1
-export ZKP_GO_BUNDLE NYMV2_BUNDLE
-comma := ,
-NYMV2_TAGS = nymv2$(if $(filter 1,$(NYMV2_BUNDLE)),$(comma)nymv2bundle)
+export ZKP_GO_BUNDLE
 NYMV2_LINK = -L$(ZKP_GO_BUNDLE)/lib
 .PHONY: zk-native-lib-v2-staged build-verifier-nymv2 test-nymv2
 
@@ -1062,14 +1059,14 @@ zk-native-lib-v2-staged: _check-native-host
 	@cd "$(ZKP_GO_BUNDLE)" && { if command -v sha256sum >/dev/null; then sha256sum --check --quiet SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi; }
 
 build-verifier-nymv2: zk-native-lib-v2-staged ## Build with only the wallet-core ZK backend
-	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go build -tags "$(NYMV2_TAGS)" $(LDFLAGS_DYNAMIC) -o bin/$(NAME)_verifier-nymv2 ./cmd/verifier/
+	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go build -tags "nymv2" $(LDFLAGS_DYNAMIC) -o bin/$(NAME)_verifier-nymv2 ./cmd/verifier/
 
 test-nymv2: zk-native-lib-v2-staged ## Check Wasm presentations through the service
-	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go test -count=1 -tags "$(NYMV2_TAGS)" ./internal/nymauth/... ./internal/verifier/apiv1 ./internal/configuration ./pkg/openid4vp
+	$(CGO_ENABLED_DYNAMIC) CGO_LDFLAGS="$(NYMV2_LINK)" go test -count=1 -tags "nymv2" ./internal/nymauth/... ./internal/verifier/apiv1 ./internal/configuration ./pkg/openid4vp
 
 ifeq ($(WITH_NYMV2),1)
 test-zknative build-verifier-zknative: zk-native-lib-v2-staged
-test-zknative build-verifier-zknative: ZKNATIVE_TAG = zknative,$(NYMV2_TAGS)
+test-zknative build-verifier-zknative: ZKNATIVE_TAG = zknative,nymv2
 test-zknative build-verifier-zknative: export CGO_LDFLAGS += $(NYMV2_LINK)
 endif
 

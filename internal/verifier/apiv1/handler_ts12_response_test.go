@@ -6,10 +6,12 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/sirosfoundation/siros-vc/internal/httphelpers"
@@ -43,6 +45,11 @@ func newTS12Rig(t *testing.T) *ts12Rig {
 
 func newTS12RigFor(t *testing.T, dcql *openid4vp.DCQL, payment *UIPaymentRequest) *ts12Rig {
 	t.Helper()
+	return newTS12Interaction(t, &UIInteractionRequest{DCQLQuery: dcql, Payment: payment})
+}
+
+func newTS12Interaction(t *testing.T, req *UIInteractionRequest) *ts12Rig {
+	t.Helper()
 	ctx := t.Context()
 	client := newSigningTestClient(t)
 	client.cfg.Verifier.TS12.Enable = true
@@ -61,7 +68,7 @@ func newTS12RigFor(t *testing.T, dcql *openid4vp.DCQL, payment *UIPaymentRequest
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	reply, err := client.UIInteraction(ctx, &UIInteractionRequest{DCQLQuery: dcql, Payment: payment})
+	reply, err := client.UIInteraction(ctx, req)
 	require.NoError(t, err)
 	return &ts12Rig{t: t, client: client, key: key, sessID: reply.SessionID}
 }
@@ -105,6 +112,43 @@ func (r *ts12Rig) post(kb map[string]any) error {
 	require.NoError(r.t, err)
 	_, err = r.client.VerificationDirectPost(ctx, &VerificationDirectPostRequest{Response: string(enc)})
 	return err
+}
+
+func TestTS12LoginRiskBindsDisplayedAction(t *testing.T) {
+	for name, change := range map[string]string{"approved": "", "other service": "Bank", "other action": "Change address"} {
+		t.Run(name, func(t *testing.T) {
+			risk := &UILoginRiskRequest{}
+			risk.Service, risk.Action = "Bank", "Change address"
+			r := newTS12Interaction(t, &UIInteractionRequest{DCQLQuery: scaDCQL("sca"), LoginRisk: risk})
+			session, err := r.client.cacheService.AuthContext.GetByID(t.Context(), r.sessID)
+			require.NoError(t, err)
+			ro, ok := r.client.cacheService.RequestObject.Get(t.Context(), session.RequestObjectID)
+			require.True(t, ok)
+			require.Len(t, ro.TransactionData, 1)
+			require.Equal(t, ro.TransactionData, session.TransactionData)
+			raw, err := base64.RawURLEncoding.DecodeString(ro.TransactionData[0])
+			require.NoError(t, err)
+			var payload openid4vp.TS12LoginRiskPayload
+			entry := openid4vp.TransactionData{Payload: &payload}
+			require.NoError(t, json.Unmarshal(raw, &entry))
+			require.Equal(t, "urn:eudi:sca:login_risk_transaction:1", entry.Type)
+			require.Equal(t, []string{"sca"}, entry.CredentialIDS)
+			require.Equal(t, risk.Service, payload.Service)
+			require.Equal(t, risk.Action, payload.Action)
+
+			kb := r.kbClaims("login-risk")
+			if change == "" {
+				require.NoError(t, r.post(kb))
+				return
+			}
+			// Change only the approved text, preserving the transaction ID and encoding.
+			other := strings.Replace(string(raw), change, "Other", 1)
+			hashes, err := openid4vp.HashTransactionData([]string{base64.RawURLEncoding.EncodeToString([]byte(other))}, "sha-256")
+			require.NoError(t, err)
+			kb["transaction_data_hashes"] = hashes
+			require.ErrorContains(t, r.post(kb), openid4vp.ErrorInvalidTransactionData)
+		})
+	}
 }
 
 func TestVerificationDirectPost_TS12Payment(t *testing.T) {

@@ -3,6 +3,7 @@ package apiv1
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -632,6 +633,8 @@ type UIInteractionRequest struct {
 	// A payment is never served from a reused session: every payment request
 	// is a new transaction.
 	Payment *UIPaymentRequest `json:"payment,omitempty" validate:"omitempty"`
+	// LoginRisk authorizes an action on a user account (TS12 section 4.3.2).
+	LoginRisk *UILoginRiskRequest `json:"login_risk,omitempty" validate:"omitempty"`
 }
 
 type UIInteractionReply struct {
@@ -661,6 +664,7 @@ type UIInteractionReply struct {
 	// only found out after the user had selected credentials and signed
 	// (SUNET/vc#652).
 	DCAPIAuthorizationRequest string `json:"dc_api_authorization_request,omitempty"`
+	DCAPIRefusalToken         string `json:"dc_api_refusal_token,omitempty"`
 }
 
 // UIInteraction handles front-end interactions, replying with an Authorization Request that contains a Request URI and DCQL query, the latter for UI to show.
@@ -692,10 +696,12 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	// same shape before we can compare them for equality.
 	c.augmentDCQLFromVCTM(req.DCQLQuery)
 
-	// A payment is a new transaction every time, so it never joins a reused
-	// session; tryReuseInFlightSession in turn refuses to hand a payment
-	// session to a request that did not ask for one.
-	if req.Payment != nil {
+	if req.Payment != nil && req.LoginRisk != nil {
+		return nil, invalidInteractionRequest("choose either payment or login_risk")
+	}
+	// Every TS12 request authorizes a fresh transaction.
+	transaction := req.Payment != nil || req.LoginRisk != nil
+	if transaction {
 		req.SessionID = ""
 	}
 	if reply, ok, err := c.tryReuseInFlightSession(ctx, req); err != nil {
@@ -751,12 +757,12 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	// received, so what we compare the wallet's hashes against must be the
 	// bytes we sent, not a later re-encoding.
 	var transactionData, transactionDataModes []string
-	if req.Payment != nil {
+	if transaction {
 		transactionDataModes = c.issuedResponseModes()
 		var err error
-		transactionData, err = c.buildPaymentTransactionData(req.Payment, req.DCQLQuery)
+		transactionData, err = c.buildTransactionData(req)
 		if err != nil {
-			c.log.Error(err, "rejected a payment request")
+			c.log.Error(err, "rejected a TS12 transaction request")
 			return nil, err
 		}
 	}
@@ -838,6 +844,9 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	// has to read back what was SENT rather than recompute it from a
 	// configuration that may have moved.
 	authorizationContext.ZkResponseURI = responseURI
+	if c.cfg.Verifier.DigitalCredentials.Enable {
+		authorizationContext.DCAPIRefusalToken = rand.Text()
+	}
 	// And the DC API channel's other half. An error here is not fatal:
 	// the object below is only minted when the DC API is in play, and the
 	// verification path falls back to the configuration and reports the
@@ -960,6 +969,7 @@ func (c *Client) UIInteraction(ctx context.Context, req *UIInteractionRequest) (
 	}
 
 	if c.cfg.Verifier.DigitalCredentials.Enable {
+		reply.DCAPIRefusalToken = authorizationContext.DCAPIRefusalToken
 		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authorizationContext)
 		if err != nil {
 			return nil, err
@@ -1048,6 +1058,7 @@ func (c *Client) tryReuseInFlightSession(ctx context.Context, req *UIInteraction
 	// request each time so the in-tab attempt has a valid request_uri; the
 	// existing entry (if any) times out on its own.
 	if c.cfg.Verifier.DigitalCredentials.Enable {
+		reply.DCAPIRefusalToken = authCtx.DCAPIRefusalToken
 		reply.DCAPIAuthorizationRequest, err = c.dcAPIAuthorizationRequest(ctx, requestObject, authCtx)
 		if err != nil {
 			return nil, false, err

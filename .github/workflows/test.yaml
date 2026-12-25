@@ -174,11 +174,11 @@ jobs:
           fi
 
   wallet-core:
-    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@53d8e48e841d02a02b34db6a6a918d0c891e38ca
+    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@835799d638bdc75baa492911876bcdfaaf582a57
     permissions:
       contents: read
     with:
-      revision: 53d8e48e841d02a02b34db6a6a918d0c891e38ca
+      revision: 835799d638bdc75baa492911876bcdfaaf582a57
 
   wallet-core-arm64:
     needs: wallet-core
@@ -316,8 +316,8 @@ jobs:
           name: siros-zkp-go-linux-amd64
           path: third_party/siros-zkp-go-ffi
       - name: Verify the wallet-core backend with external circuits
-        run: make test-nymv2 NYMV2_BUNDLE=0
-      - name: Test Longfellow, Vega and wallet-core together with embedded circuits
+        run: make test-nymv2
+      - name: Test Longfellow, Vega and wallet-core together with catalogue circuits
         run: make test-zknative WITH_NYMV2=1
 
       # Compiling the tests is not the same as compiling the binary that

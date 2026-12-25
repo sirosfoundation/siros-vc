@@ -90,16 +90,6 @@
                     </form>
                 </div>
             </template>
-            <template x-if="dcApiVerified">
-                <div class="box container">
-                    <div class="notification is-success">
-                        <p>Presentation verified successfully.</p>
-                    </div>
-                    <div class="mt-5 is-flex is-justify-content-flex-start is-align-items-center">
-                        <button class="button is-small is-light" @click.prevent="handleBackToMenu">Back to menu</button>
-                    </div>
-                </div>
-            </template>
             <template x-if="verificationResult">
                 <div class="box container">
                     <div class="block is-flex is-justify-content-center is-align-items-center is-flex-direction-column is-fullwidth">
@@ -164,7 +154,7 @@
                     </div>
                 </div>
             </template>
-            <template x-if="!loading && credentialsList && credentialAttributes && !presentationDefinition && !dcApiVerified && !verificationResult && !verificationExpired && !sessionExpired && !declinedError">
+            <template x-if="!loading && credentialsList && credentialAttributes && !presentationDefinition && !verificationResult && !verificationExpired && !sessionExpired && !declinedError">
                 <div class="box container">
                     <form x-ref="attributesSelectionForm" @submit.prevent="handleAttributesSelectionForm">
                         <div class="field block">
@@ -216,7 +206,7 @@
                     </form>
                 </div>
             </template>
-            <template x-if="!loading && credentialsList && credentialAttributes && presentationDefinition && !dcApiVerified && !verificationResult && !verificationExpired && !sessionExpired && !declinedError">
+            <template x-if="!loading && credentialsList && credentialAttributes && presentationDefinition && !verificationResult && !verificationExpired && !sessionExpired && !declinedError">
                 <div class="box container">
                     <div class="block is-flex is-justify-content-center">
                         <a :href="presentationDefinition.authorization_request" target="_blank" rel="noopener noreferrer" @click="handleWalletClick">

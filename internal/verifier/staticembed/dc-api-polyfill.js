@@ -121,10 +121,8 @@ export function configure(config) {
  * `_config.timeoutMs` (default 5 minutes) waiting on a cross-device
  * SSE/poll response; silently entering that wait after the user already
  * responded to the native picker left the page stuck on a loading spinner
- * with no way to reach the traditional QR/wallet-link UI. Callers already
- * handle a rejection here by falling back to their own QR/wallet-link UI
- * immediately, which is the correct behavior for both "user declined" and
- * "no wallet available" outcomes.
+ * with no way to reach the traditional QR/wallet-link UI. The caller can
+ * end a dismissed request and reserve QR fallback for an unavailable channel.
  *
  * Polyfill fallback:
  *   a. Same-device redirect (openid4vp:// on mobile)

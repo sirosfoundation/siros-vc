@@ -100,6 +100,28 @@ func NewTS12PaymentTransactionData(payload TS12PaymentPayload, credentialIDs []s
 	if err := payload.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid payment payload: %w", err)
 	}
+	return newTS12TransactionData(TS12TypePayment, payload, credentialIDs, hashAlgs)
+}
+
+// TS12LoginRiskPayload describes the action the user approves (TS12 section 4.3.2).
+type TS12LoginRiskPayload struct {
+	TransactionID string `json:"transaction_id"`
+	Service       string `json:"service,omitempty"`
+	Action        string `json:"action"`
+}
+
+// NewTS12LoginRiskTransactionData binds a login or other risk-based action to an SCA attestation.
+func NewTS12LoginRiskTransactionData(payload TS12LoginRiskPayload, credentialIDs, hashAlgs []string) (*TransactionData, error) {
+	if strings.TrimSpace(payload.TransactionID) == "" || utf8.RuneCountInString(payload.TransactionID) > MaxTS12TransactionIDLength {
+		return nil, fmt.Errorf("invalid transaction_id")
+	}
+	if strings.TrimSpace(payload.Action) == "" || utf8.RuneCountInString(payload.Action) > 140 || utf8.RuneCountInString(payload.Service) > 100 {
+		return nil, fmt.Errorf("invalid login risk action or service")
+	}
+	return newTS12TransactionData("urn:eudi:sca:login_risk_transaction:1", payload, credentialIDs, hashAlgs)
+}
+
+func newTS12TransactionData(kind string, payload any, credentialIDs, hashAlgs []string) (*TransactionData, error) {
 	if len(credentialIDs) == 0 {
 		return nil, fmt.Errorf("credential_ids must not be empty")
 	}
@@ -115,7 +137,7 @@ func NewTS12PaymentTransactionData(payload TS12PaymentPayload, credentialIDs []s
 		}
 	}
 	return &TransactionData{
-		Type:                     TS12TypePayment,
+		Type:                     kind,
 		CredentialIDS:            credentialIDs,
 		TransactionDataHashesAlg: hashAlgs,
 		Payload:                  payload,

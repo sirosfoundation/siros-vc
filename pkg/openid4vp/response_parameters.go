@@ -57,6 +57,17 @@ type VPResponse struct {
 // the fail-closed half rather than the only check; what it fixes is a parser
 // that accepted a response contradicting its own "missing or empty" rule.
 func (v *VPResponse) UnmarshalJSON(data []byte) error {
+	return v.unmarshal(data, true)
+}
+
+// UnmarshalDCAPI parses the decrypted DC API response. OpenID4VP Appendix A
+// does not define state here. The caller must bind the response to the
+// session using the request's encryption key before accepting any claims.
+func (v *VPResponse) UnmarshalDCAPI(data []byte) error {
+	return v.unmarshal(data, false)
+}
+
+func (v *VPResponse) unmarshal(data []byte, requireState bool) error {
 	// Use a raw intermediary to handle flexible vp_token types
 	var raw struct {
 		VPToken json.RawMessage `json:"vp_token"`
@@ -66,7 +77,7 @@ func (v *VPResponse) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	if raw.State == "" {
+	if requireState && raw.State == "" {
 		return fmt.Errorf("state: missing or empty")
 	}
 	v.State = raw.State

@@ -12,6 +12,10 @@ import (
 	"github.com/sirosfoundation/siros-vc/pkg/openid4vp"
 )
 
+func (c *Client) oidcResponseURI() (string, error) {
+	return url.JoinPath(c.cfg.Verifier.PublicURL, "/verification/oidc-direct_post")
+}
+
 // CreateRequestObject creates and signs an OpenID4VP request object
 func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcqlQuery *openid4vp.DCQL, nonce, clientID string, transactionData []openid4vp.TransactionData) (string, error) {
 	ctx, span := c.tracer.Start(ctx, "apiv1:create_request_object")
@@ -26,7 +30,7 @@ func (c *Client) CreateRequestObject(ctx context.Context, sessionID string, dcql
 	// Create request object
 	// Use the OIDC direct_post endpoint which does not require a browser session,
 	// so that external wallets can POST the VP token back.
-	responseURI, err := url.JoinPath(c.cfg.Verifier.PublicURL, "/verification/oidc-direct_post")
+	responseURI, err := c.oidcResponseURI()
 	if err != nil {
 		c.log.Error(err, "Failed to construct response URI")
 		return "", err

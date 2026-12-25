@@ -97,12 +97,14 @@ ARG WITH_NYMV2=0
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     if [ "$SERVICE_NAME" = "verifier" ]; then \
+        mkdir -p /etc/vc/nym-v2 || exit 1; \
         TAGS="$BUILD_TAGS,zknative"; \
         export CGO_CFLAGS="-I/go/src/app/third_party/zk-cred-longfellow/include"; \
         export CGO_LDFLAGS="-L/go/src/app/third_party/zk-cred-longfellow/lib -lzk_cred_longfellow"; \
         if [ "$WITH_NYMV2" = 1 ]; then \
             make zk-native-lib-v2-staged || exit 1; \
-            TAGS="$TAGS,nymv2,nymv2bundle"; \
+            cp third_party/siros-zkp-go-ffi/artifacts/longfellow-v2/*.lfa2.zst /etc/vc/nym-v2/ || exit 1; \
+            TAGS="$TAGS,nymv2"; \
             export CGO_LDFLAGS="$CGO_LDFLAGS -L$PWD/third_party/siros-zkp-go-ffi/lib"; \
         fi; \
     else \
@@ -146,6 +148,7 @@ COPY --from=builder /go/src/app/standards /standards
 COPY --from=builder /go/src/app/metadata /metadata
 COPY --from=builder /go/src/app/third_party/zk-cred-longfellow/lib/libzk_cred_longfellow.so /usr/lib/
 COPY --from=builder /go/src/app/third_party/zk-cred-vega/lib/libzk_cred_vega.so /usr/lib/
+COPY --from=builder /etc/vc/nym-v2/ /etc/vc/nym-v2/
 COPY --from=builder /go/src/app/bin/zkvegaverifyworker /usr/local/bin/zkvegaverifyworker
 EXPOSE 8080
 CMD ["/vc_service"]

@@ -1,6 +1,7 @@
 package circuits
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"iter"
@@ -82,10 +83,7 @@ func NewVerifierAllowlist(ctx context.Context, cfg *model.Verifier) (*Allowlist,
 	if !nymv2.Available() {
 		return nil, fmt.Errorf("verifier.nym_auth.v2 requires the nymv2 build tag, cgo and a supported CPU")
 	}
-	var loader nymv2.Loader
-	if dir := options.V2.CircuitDir; dir != "" {
-		loader = nymv2.Directory(dir)
-	}
+	loader := nymv2.Directory(cmp.Or(options.V2.CircuitDir, "/etc/vc/nym-v2"))
 	list.pinned = make(map[string]*nymv2.Verifier, len(ids))
 	for _, id := range ids {
 		if list.pinned[id] != nil {
