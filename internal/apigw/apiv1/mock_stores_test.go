@@ -16,6 +16,13 @@ import (
 type memoryDatastoreStore struct {
 	mu   sync.RWMutex
 	docs map[string]*model.CompleteDocument // key: "authentic_source|scope|document_id"
+
+	// retention, when set, is what MarkIssued applies. Left zero the
+	// store keeps documents indefinitely, as the real one does.
+	retention model.Retention
+
+	// issued records the keys MarkIssued was called for, in order.
+	issued []string
 }
 
 func newMemoryDatastoreStore() *memoryDatastoreStore {
@@ -354,4 +361,103 @@ func (m *memoryIdentityMappingStore) CreateMappings(ctx context.Context, mapping
 		}
 	}
 	return nil
+}
+
+// MarkIssued mirrors the real stores: it records that an issuance happened
+// and writes the deadline the on_issuance rule produces.
+func (m *memoryDatastoreStore) MarkIssued(_ context.Context, meta *model.MetaData, issuance db.Issuance) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	key := docKey(meta.AuthenticSource, meta.Scope, meta.DocumentID)
+	doc, ok := m.docs[key]
+	if !ok {
+		return helpers.ErrNoDocumentFound
+	}
+	m.issued = append(m.issued, key)
+
+	rule, ok := m.retention.RuleFor(model.RetentionOnIssuance)
+	if !ok {
+		return nil
+	}
+	deadline := rule.DeadlineFrom(issuance.At.UTC())
+	// The horizon floor and the deadline guard, mirrored from the real
+	// stores: a fake that stamps whatever it is handed would let a test
+	// of either pass against behaviour no backend has. A document never
+	// issued may have its deadline shortened; once issued the deadline
+	// only moves later, because it is a promise to a context that may
+	// outlive a later issuance's.
+	if deadline.Before(issuance.Horizon) {
+		deadline = issuance.Horizon.UTC()
+	}
+	issuedAt := issuance.At.UTC()
+	if doc.Meta.IssuedAt != nil && doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.Before(deadline) {
+		return nil
+	}
+	doc.Meta.DeleteAfter = &deadline
+	doc.Meta.IssuedAt = &issuedAt
+	return nil
+}
+
+func (m *memoryDatastoreStore) SweepExpired(_ context.Context, now time.Time, scopes db.RetentionScopes) (int64, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if scopes.Empty() {
+		return 0, 0, nil
+	}
+	var n int64
+	for key, doc := range m.docs {
+		if !memoryScopeSelected(scopes, doc.Meta.Scope) {
+			continue
+		}
+		if doc.Meta.DeleteAfter != nil && !doc.Meta.DeleteAfter.After(now) {
+			delete(m.docs, key)
+			n++
+		}
+	}
+	// Nothing here is swept concurrently, so the selection is what was
+	// deleted.
+	return n, n, nil
+}
+
+// memoryScopeSelected mirrors the backends' scope filter.
+func memoryScopeSelected(scopes db.RetentionScopes, scope string) bool {
+	if scopes.All {
+		return !slices.Contains(scopes.Except, scope)
+	}
+	return slices.Contains(scopes.Only, scope)
+}
+
+// BackfillDeadlines is a no-op here: these tests stamp deadlines through
+// Save and MarkIssued, which is the path they are about.
+func (m *memoryDatastoreStore) BackfillDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+// ClearDeadlines withdraws the deadline from the selected scopes, the way
+// the reconcile pass does.
+func (m *memoryDatastoreStore) ClearDeadlines(_ context.Context, scopes db.RetentionScopes, limit int64) (int64, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if scopes.Empty() || limit <= 0 {
+		return 0, 0, nil
+	}
+	var cleared int64
+	for _, doc := range m.docs {
+		if cleared >= limit {
+			break
+		}
+		if doc.Meta.DeleteAfter == nil || !memoryScopeSelected(scopes, doc.Meta.Scope) {
+			continue
+		}
+		// The issuance stamp goes with the deadline it describes,
+		// mirrored from the real stores: a fake that kept it would let
+		// a test pass against behaviour no backend has.
+		doc.Meta.DeleteAfter = nil
+		doc.Meta.IssuedAt = nil
+		cleared++
+	}
+	return cleared, cleared, nil
 }

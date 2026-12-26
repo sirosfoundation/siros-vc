@@ -35,6 +35,32 @@ type DatastoreConfig struct {
 	// Scopes maps credential scope names to their datastore configuration
 	Scopes map[string]DatastoreScope `yaml:"scopes,omitempty" validate:"omitempty,dive" doc_key:"credential scope"`
 
+	// Retention is when the datastore stops holding a document, for every
+	// scope that does not set its own. See ParseRetention for the
+	// expression language.
+	//
+	// The default is "on_expiry": a document is removed once the
+	// valid_not_after it was stored with has passed. That timestamp is
+	// optional and most documents carry none, and those are kept
+	// indefinitely under this default as under any other - it only
+	// governs documents an operator has already dated. Keeping a document
+	// the issuer has been told to stop issuing from is the odd choice;
+	// "indefinite" is there for deployments that want it anyway.
+	//
+	// Turning retention on reaches documents already in the datastore:
+	// a deadline is normally stamped when a document is written or
+	// issued, so a one-off pass at startup stamps the ones that predate
+	// the setting. Only on_expiry can be reconstructed that way - the
+	// time a past issuance happened was never recorded - so a scope
+	// whose retention is on_issuance alone starts from the next
+	// issuance.
+	//
+	// A deadline reached here never stands in the way of an operator:
+	// /api/v1/datastore/delete and /api/v1/datastore/delete_by_key remove
+	// a document whatever its retention, and whether or not it is already
+	// carrying a deadline.
+	Retention string `yaml:"retention,omitempty" default:"on_expiry" doc_example:"\"on_issuance+7D, on_expiry+30D\""`
+
 	// Import configures automatic data import from JSON files at startup.
 	// When configured, APIGW reads JSON files on every startup and inserts
 	// each document whose natural key is absent, so newly added fixtures (or a
@@ -83,6 +109,13 @@ type DatastoreScope struct {
 	// to pre-authorized credential offers only; wallet-initiated PAR/authorize
 	// requests for such a scope are rejected.
 	AuthProvider string `yaml:"auth_provider" validate:"required,oneof=openid4vp saml oidc preauth"`
+
+	// Retention overrides data_sources.datastore.retention for this
+	// scope, because how long a source document is worth keeping is a
+	// property of the credential rather than of the deployment: a
+	// one-shot attestation and a long-lived registry record live in the
+	// same datastore. Empty inherits the default.
+	Retention string `yaml:"retention,omitempty" doc_example:"\"on_issuance+7D\""`
 
 	// AllowPreAuthOffer lets an operator mint a pre-authorized credential
 	// offer for this scope WITHOUT making the scope pre-authorized.

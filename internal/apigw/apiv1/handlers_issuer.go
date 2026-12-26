@@ -599,6 +599,7 @@ func (c *Client) VCICredential(ctx context.Context, req *openid4vci.CredentialRe
 		response.NotificationID = notificationID
 	}
 	c.recordIssuanceStatus(ctx, authContext.IssuanceID, IssuanceStatusCredentialIssued, "", 0)
+	c.markSourceDocumentIssued(ctx, document, authContext)
 	if len(applied.toWallet) > 0 {
 		response.AddAuxiliaryData(applied.toWallet...)
 	}
@@ -633,6 +634,89 @@ func (c *Client) refuseExpiredBeforeRedemption(ctx context.Context, authContext 
 		Err:              openid4vci.ErrCredentialRequestDenied,
 		ErrorDescription: "the document this credential would be issued from expired before the offer was redeemed",
 	}
+}
+
+// markSourceDocumentIssued starts the clock on an on_issuance retention
+// rule for the datastore document this credential was built from.
+//
+// Called once the credential exists, and never allowed to fail the request:
+// the wallet has its credential either way, and a deadline that was not
+// written is a document kept too long, which the next issuance or the
+// on_expiry rule still catches. Failing here would turn that into a
+// credential the holder was refused.
+//
+// Only datastore-backed documents have a natural key to stamp. A document
+// assembled from an assertion or an external API carries no document_id,
+// and there is nothing in the datastore for it to schedule.
+func (c *Client) markSourceDocumentIssued(ctx context.Context, document *model.CompleteDocument, authContext *cache.AuthorizationContext) {
+	if document == nil || document.Meta == nil {
+		return
+	}
+	meta := document.Meta
+	if meta.AuthenticSource == "" || meta.Scope == "" || meta.DocumentID == "" {
+		return
+	}
+	issuance := db.Issuance{At: time.Now().UTC(), Horizon: issuanceHorizon(authContext)}
+	if err := c.datastoreStore.MarkIssued(ctx, meta, issuance); err != nil {
+		c.log.Debug("could not schedule the source document for deletion after issuance",
+			"authentic_source", meta.AuthenticSource, "scope", meta.Scope,
+			"document_id", meta.DocumentID, "error", err.Error())
+	}
+}
+
+// issuanceHorizon is the last moment this authorization context can still
+// produce a credential.
+//
+// It is the floor under an on_issuance deadline. The same context serves
+// the rest of a batch and the refresh-token path, so a deadline that
+// falls inside its life would delete the source document from under an
+// issuance the wallet is still entitled to make - which is what issue
+// #152 means by anchoring on_issuance to the context rather than to the
+// first credential response.
+//
+// Whichever token reaches furthest decides it, capped by the context's
+// own physical life: the cache expires it on created_at, so a token
+// deadline past that names a context that is already gone.
+//
+// Zero when the context says nothing - no floor, and the rule's own
+// deadline stands.
+func issuanceHorizon(authContext *cache.AuthorizationContext) time.Time {
+	if authContext == nil {
+		return time.Time{}
+	}
+	// Every deadline the context carries, because no one path sets them
+	// all - and the issuer's path set neither of the two originally read
+	// here.
+	//
+	// ExpiresAt is the context's own, and the only one the issuer's
+	// token endpoint sets on the context itself; the access token's is
+	// on Token, where OAuthToken writes it. AccessTokenExpiresAt is the
+	// verifier's field of the same name and is not written on this path
+	// at all. Reading only the last two therefore returned a zero
+	// horizon for every issuance without a refresh token, which is no
+	// floor at all - a bare on_issuance rule deleted the source document
+	// while the access token that would fetch the rest of the batch was
+	// still valid.
+	furthest := authContext.ExpiresAt
+	if authContext.Token != nil && authContext.Token.ExpiresAt > furthest {
+		furthest = authContext.Token.ExpiresAt
+	}
+	if authContext.AccessTokenExpiresAt > furthest {
+		furthest = authContext.AccessTokenExpiresAt
+	}
+	if authContext.RefreshTokenExpiresAt > furthest {
+		furthest = authContext.RefreshTokenExpiresAt
+	}
+	if furthest <= 0 {
+		return time.Time{}
+	}
+	horizon := time.Unix(furthest, 0).UTC()
+	if !authContext.CreatedAt.IsZero() {
+		if physical := authContext.CreatedAt.Add(cache.AuthContextTTL).UTC(); physical.Before(horizon) {
+			horizon = physical
+		}
+	}
+	return horizon
 }
 
 // newCredentialResponse assembles the Credential Response.

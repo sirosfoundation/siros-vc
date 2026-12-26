@@ -337,6 +337,10 @@ func New(ctx context.Context, serviceName string) (*model.Cfg, error) {
 		return nil, err
 	}
 
+	if err := checkDatastoreRetention(cfg, serviceName, log); err != nil {
+		return nil, err
+	}
+
 	if err := checkPresentationScopeFromScope(cfg, serviceName); err != nil {
 		return nil, err
 	}
@@ -1996,4 +2000,41 @@ func refuseUnbindableZkpReqOffer(formats *openid4vp.VPFormatsSupported) error {
 // check that passes for everyone.
 func apiAuthenticationConfigured(apiAuth model.APIAuth) bool {
 	return apiAuth.JWKS.Enable || apiAuth.OIDC.Enable
+}
+
+// checkDatastoreRetention refuses a configuration whose retention
+// expressions cannot be read, and records in the log what the ones that can
+// be read actually mean.
+//
+// The log line is the point of the second half. "m" is minutes and "M" is
+// months, 43200 apart, and a parser cannot tell which an operator meant.
+// Rendering each resolved rule in words at startup puts "delete 7 months
+// after issuance" in front of someone who typed "+7M" for minutes, in the
+// first screen of output, where it costs nothing to notice.
+func checkDatastoreRetention(cfg *model.Cfg, serviceName string, log *logger.Log) error {
+	if serviceName != "apigw" || cfg.APIGW == nil {
+		return nil
+	}
+	datastore := cfg.APIGW.DataSources.Datastore
+
+	defaultRetention, err := model.ParseRetention(datastore.Retention)
+	if err != nil {
+		return fmt.Errorf("apigw.data_sources.datastore.retention: %w", err)
+	}
+	log.Info("datastore retention", "scope", "(default)",
+		"retention", defaultRetention.String(), "meaning", defaultRetention.Describe())
+
+	for _, scope := range slices.Sorted(maps.Keys(datastore.Scopes)) {
+		entry := datastore.Scopes[scope]
+		if strings.TrimSpace(entry.Retention) == "" {
+			continue
+		}
+		retention, err := model.ParseRetention(entry.Retention)
+		if err != nil {
+			return fmt.Errorf("apigw.data_sources.datastore.scopes.%s.retention: %w", scope, err)
+		}
+		log.Info("datastore retention", "scope", scope,
+			"retention", retention.String(), "meaning", retention.Describe())
+	}
+	return nil
 }

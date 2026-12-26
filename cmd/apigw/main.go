@@ -82,6 +82,15 @@ func main() {
 		}
 	}
 
+	// Started after the import, not before it. A replacement import
+	// reads the document, finds it present and calls Replace, and
+	// Replace writes nothing when the key has gone - so a sweep landing
+	// in that window dropped a regenerated fixture and the import
+	// counted it as replaced. The importer re-checks and re-saves, which
+	// is what covers another replica sweeping concurrently; this
+	// ordering is what stops a node racing itself on every restart.
+	dbService.StartRetentionSweep(ctx)
+
 	cacheService, err := cache.New(ctx, cfg, dbService, tracer, log)
 	if err != nil {
 		panic(err)
