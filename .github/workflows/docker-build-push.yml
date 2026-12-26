@@ -82,7 +82,7 @@ jobs:
           echo "vega_sha=$(resolve zk-cred-vega https://github.com/sirosfoundation/zk-cred-vega.git "$VEGA_REF")" >> "$GITHUB_OUTPUT"
 
   wallet-core:
-    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@53d8e48e841d02a02b34db6a6a918d0c891e38ca
+    uses: sirosfoundation/siros-wallet-core/.github/workflows/zkp-go.yml@835799d638bdc75baa492911876bcdfaaf582a57
     permissions:
       contents: read
     with:
