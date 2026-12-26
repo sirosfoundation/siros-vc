@@ -4,6 +4,32 @@
      `release-notes:<tag>` markers; edit the prose inside a fence freely —
      regeneration only ever rewrites the fence it was asked to rewrite. -->
 
+<!-- release-notes:v1.0.0-pre.7:start -->
+## [v1.0.0-pre.7] - 2026-12-22
+
+### Added
+
+- **Longfellow v2 zero-knowledge proof verification.** The verifier now supports experimental Longfellow v2 `nym_auth` and age-only proofs alongside existing Longfellow v1 and Vega backends. A presentation selects its backend using the original offer and system ID; the verifier validates statements and proofs through a Rust core with Go bindings, checking exact signer certificates against issuer trust policy. Longfellow v2 is opt-in via configuration and can be built standalone or combined with native proof systems. (#103, #144)
+
+- **Direct ECDH-ES key agreement for credential issuance.** Wallets performing direct `ECDH-ES` (RFC 7518 §4.6.2) can now complete both credential request and response encryption. The issuer metadata offers `ECDH-ES` with `A128GCM` alongside the existing `ECDH-ES+A256KW` with `A256GCM`, and the request path accepts direct key agreement without key wrapping. Each accepted algorithm is published as its own JWK entry sharing a single `kid` thumbprint. (#148)
+
+### Fixed
+
+- **ZKP results bound to saved OIDC session.** Longfellow v2 verification now uses the client ID and challenge recorded when the request was issued, preventing a changed signing certificate or replica configuration from altering session identity. Result names are validated after the backend returns: pseudonyms must match a requested handle and only requested age predicates can yield `age_check`. (#144)
+
+- **Token endpoint errors return RFC 6749 status codes.** The verifier now answers OAuth token endpoint errors with the HTTP status specified in RFC 6749 rather than a generic error response. (#139)
+
+- **JWKS lookup race condition eliminated.** Closed a window where a burst of requests could trigger two concurrent JWKS lookups for the same key. (#138)
+
+### Changed
+
+- **Revoked certificates now fail closed.** The verifier denies revoked certificates rather than reporting them with a warning. A revocation check that never validated anything was removed from the mdoc path. (#141, #143)
+
+- **Improved ZKP failure diagnostics.** Native Longfellow v1 and Vega proof failures now include the trusted issuer key thumbprint when available. The canonical claimed proof time and its source are restored before verification and on failure. Diagnostics remain in server logs; wallets see the existing refusal code. (#144)
+
+- Dependency updates: `github.com/coreos/go-oidc/v3` to 3.22.0, `github.com/kaptinlin/jsonschema` to 0.9.14, `github.com/xdg-go/scram` to 1.4.1, `github.com/chromedp/cdproto` to 0.161.9, `github.com/chromedp/chromedp` to 0.24.8, and `go-cryptoutil` pinned to v0.15.0. (#131, #133, #134, #136, #137, #146, #149)
+<!-- release-notes:v1.0.0-pre.7:end -->
+
 <!-- release-notes:v1.0.0-pre.6:start -->
 ## [v1.0.0-pre.6] - 2026-12-18
 
