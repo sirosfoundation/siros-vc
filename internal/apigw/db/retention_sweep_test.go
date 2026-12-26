@@ -325,7 +325,7 @@ func TestAnUnfinishedBackfillIsRetriedOnTheNextTick(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		svc.runRetentionSweep(ctx, time.Millisecond)
+		svc.runRetentionSweep(ctx, time.Millisecond, time.Hour)
 		close(done)
 	}()
 
@@ -346,6 +346,49 @@ func TestAnUnfinishedBackfillIsRetriedOnTheNextTick(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the sweep loop did not stop when its context was cancelled")
 	}
+}
+
+// A finished reconcile pass is re-armed, not latched for the life of the
+// process.
+//
+// During a rolling upgrade the replicas still running the previous
+// version save documents with no deadline, and a pass that finished
+// before the last of them stopped would never see those: the sweep reads
+// delete_after and nothing else, so they would be kept until some replica
+// happened to restart.
+func TestAFinishedBackfillComesRoundAgain(t *testing.T) {
+	store := &fakeBackfiller{selected: []int64{0}}
+	svc := backfillService(t, "on_expiry", store)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The reconcile interval is longer than the tick, so this is the
+	// re-arm and not merely every tick running a pass.
+	go svc.runRetentionSweep(ctx, time.Millisecond, 20*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		calls, _ := store.counts()
+		return calls >= 3
+	}, 5*time.Second, time.Millisecond,
+		"a backfill that finished at startup must be run again after the reconcile interval")
+}
+
+// The same for the pass that withdraws deadlines from scopes kept
+// indefinitely: a scope moved to "indefinite" after the startup pass
+// finished would otherwise keep its stamped deadlines until a restart.
+func TestAFinishedReconcileComesRoundAgain(t *testing.T) {
+	store := &fakeClearer{selected: []int64{0}}
+	svc := backfillService(t, "indefinite", store)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go svc.runRetentionSweep(ctx, time.Millisecond, 20*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		calls, _ := store.counts()
+		return calls >= 3
+	}, 5*time.Second, time.Millisecond,
+		"a reconcile pass that finished at startup must be run again after the reconcile interval")
 }
 
 // The loop is started in the background and left running; the only thing
@@ -513,7 +556,7 @@ func TestAnUnfinishedReconcileIsRetriedOnTheNextTick(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go s.runRetentionSweep(ctx, time.Millisecond)
+	go s.runRetentionSweep(ctx, time.Millisecond, time.Hour)
 
 	require.Eventually(t, func() bool {
 		calls, _ := store.counts()
