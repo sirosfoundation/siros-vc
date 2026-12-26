@@ -20,10 +20,28 @@ const minRetentionSweepInterval = 10 * time.Second
 // into the next one.
 const maxRetentionSweepPasses = 20
 
-// maxRetentionBackfillPasses bounds the one-off startup backfill, and the
+// maxRetentionBackfillPasses bounds one run of the backfill, and of the
 // reconcile pass that withdraws deadlines from scopes now kept
 // indefinitely.
 const maxRetentionBackfillPasses = 1000
+
+// retentionReconcileInterval is how long a finished reconcile pass stands
+// before it is run again.
+//
+// A finished pass is re-armed rather than latched for the life of the
+// process. During a rolling upgrade the replicas still running the
+// previous version save documents with no deadline at all, and a pass
+// that finished before the last of them stopped would never see them: the
+// sweep reads delete_after and nothing else, so those documents would be
+// kept until some replica happened to restart. Re-arming closes that
+// window without one.
+//
+// An hour because that is also the sweep's own default interval: a
+// deployment whose retention is written in months reconciles once an hour
+// like everything else, and one written in minutes runs its sweep far
+// more often than it reconciles. A run that finds nothing is one
+// selecting query that returns no rows.
+const retentionReconcileInterval = time.Hour
 
 // StartRetentionSweep runs the datastore's retention sweep until ctx is
 // done.
@@ -40,24 +58,43 @@ const maxRetentionBackfillPasses = 1000
 func (s *Service) StartRetentionSweep(ctx context.Context) {
 	interval := s.retentionSweepInterval()
 	s.log.Info("retention sweep started", "interval", interval.String())
-	go s.runRetentionSweep(ctx, interval)
+	go s.runRetentionSweep(ctx, interval, retentionReconcileInterval)
 }
 
-// runRetentionSweep is the sweep loop itself, taking the interval as an
-// argument so a test can drive it without waiting one out.
-func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration) {
+// reconcileDue reports whether a reconcile pass should run on this tick.
+// A pass that has not finished runs every tick until it does; a finished
+// one stands for reconcileEvery and is then run again. The zero time is
+// "never finished".
+func reconcileDue(lastFinished, now time.Time, reconcileEvery time.Duration) bool {
+	return lastFinished.IsZero() || now.Sub(lastFinished) >= reconcileEvery
+}
+
+// reconcileFinishedAt records the outcome of a pass as the time to hold
+// it against: a finished one stands from now, an unfinished one is zeroed
+// so the next tick retries it.
+func reconcileFinishedAt(now time.Time, finished bool) time.Time {
+	if finished {
+		return now
+	}
+	return time.Time{}
+}
+
+// runRetentionSweep is the sweep loop itself, taking the intervals as
+// arguments so a test can drive it without waiting one out.
+func (s *Service) runRetentionSweep(ctx context.Context, interval, reconcileEvery time.Duration) {
 	// Documents already in the datastore carry no deadline: one is
 	// stamped when a document is written or issued, and these were
 	// written before retention was configured. Reaching them is the
 	// point of turning retention on, so stamp them once at startup
 	// rather than wait for a rewrite that may never come.
-	backfilled := s.backfillDeadlines(ctx)
+	start := time.Now()
+	backfilledAt := reconcileFinishedAt(start, s.backfillDeadlines(ctx))
 	// The mirror of the backfill, and it runs before the first sweep for
 	// the same reason: a deadline is stamped under the configuration in
 	// force when the document was written or issued, so moving a scope to
 	// "indefinite" leaves its documents carrying deadlines that say
 	// otherwise.
-	cleared := s.clearIndefiniteDeadlines(ctx)
+	clearedAt := reconcileFinishedAt(start, s.clearIndefiniteDeadlines(ctx))
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -66,7 +103,7 @@ func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration)
 		case <-ctx.Done():
 			s.log.Info("retention sweep stopped")
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			// A backfill that ran out of passes, or failed, left
 			// documents without a deadline, and the ordinary sweep
 			// cannot collect those - it reads delete_after and
@@ -74,11 +111,15 @@ func (s *Service) runRetentionSweep(ctx context.Context, interval time.Duration)
 			// makes a datastore larger than one startup's worth of
 			// passes, or a backfill that met a transient error,
 			// finish rather than wait for a restart.
-			if !backfilled {
-				backfilled = s.backfillDeadlines(ctx)
+			//
+			// A finished one comes round again on
+			// reconcileEvery, for the reason
+			// retentionReconcileInterval gives.
+			if reconcileDue(backfilledAt, now, reconcileEvery) {
+				backfilledAt = reconcileFinishedAt(now, s.backfillDeadlines(ctx))
 			}
-			if !cleared {
-				cleared = s.clearIndefiniteDeadlines(ctx)
+			if reconcileDue(clearedAt, now, reconcileEvery) {
+				clearedAt = reconcileFinishedAt(now, s.clearIndefiniteDeadlines(ctx))
 			}
 			s.sweepOnce(ctx)
 		}
