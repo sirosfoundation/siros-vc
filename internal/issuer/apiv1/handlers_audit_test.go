@@ -282,3 +282,66 @@ func TestDocumentDataWithTrailingContentIsRefused(t *testing.T) {
 		t.Fatal("document data with a second object was accepted")
 	}
 }
+
+// TestARefusedIssuanceSaysNothingAboutWhy.
+//
+// Every caller of recordIssuance is a gRPC handler whose error crosses
+// into the APIGW and leaves the credential endpoint as a wallet's
+// response, and one of them passes it to grpcstatus.Error verbatim. The
+// causes name internal structure - the audit destination's path, a
+// sink's write failure, the shape of the document data - so the detail
+// belongs in the log and not in the error.
+func TestARefusedIssuanceSaysNothingAboutWhy(t *testing.T) {
+	c := &Client{audit: failClosedTestAudit(t, true), log: testLogger(t)}
+
+	err := c.recordIssuance(issuedCredential{
+		Format:       "dc+sd-jwt",
+		Type:         "urn:eudi:pid:1",
+		Scope:        "pid",
+		DocumentData: []byte(`not json at all`),
+	}, &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         1,
+		StatusListUri: "https://status.example/lists/1",
+	})
+	if err == nil {
+		t.Fatal("a fail-closed deployment accepted an issuance it could not record")
+	}
+	for _, leak := range []string{"not json at all", "invalid character", "document data"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("the error carries the cause %q to the caller: %s", leak, err)
+		}
+	}
+}
+
+// TestARefusedBBSIssuanceHandsBackItsStatusEntry.
+//
+// MakeJWP allocates a status entry marked VALID before the credential
+// exists, and the comment where it does so states the rule: every path
+// from there that fails hands it back. A fail-closed audit refusal is
+// such a path - it withholds the credential - and was the one exception,
+// leaving the registry answering VALID for an issuance that did not
+// happen.
+//
+// Read from the source because the alternative is standing up a BBS
+// issuer to exercise one branch, and because what is being pinned is the
+// shape of the handler rather than a value it computes - the same reason
+// TestEveryIssuancePathRecordsItsCredential reads it this way.
+func TestARefusedBBSIssuanceHandsBackItsStatusEntry(t *testing.T) {
+	body := functionBody(t, "handlers_bbs.go", "MakeJWP")
+
+	i := strings.Index(body, "recordIssuance")
+	if i < 0 {
+		t.Fatal("MakeJWP no longer calls recordIssuance")
+	}
+	branch := body[i:]
+	end := strings.Index(branch, "\n\treturn &CreateJWPReply{")
+	if end < 0 {
+		t.Fatal("MakeJWP no longer returns a CreateJWPReply after recording")
+	}
+	branch = branch[:end]
+
+	if !strings.Contains(branch, "invalidateStatusEntry") {
+		t.Errorf("the audit-refusal path does not hand back the status entry, "+
+			"so the registry keeps a VALID entry for a credential that was withheld:\n%s", branch)
+	}
+}

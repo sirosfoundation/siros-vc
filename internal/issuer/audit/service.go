@@ -82,17 +82,22 @@ func New(cfg *model.Cfg, signer pki.Signer, issuer string, log *logger.Log) (*Se
 		return nil, fmt.Errorf("building the audit signer: %w", err)
 	}
 
+	// The claim policy is checked before the destination is opened, not
+	// after. Opening a file destination can start a periodic-sync
+	// goroutine, and there is no sink to close on a path that returns
+	// without one - so a configuration this function is going to refuse
+	// should be refused before anything is acquired.
+	policy, err := claimPolicy(ac.Claims)
+	if err != nil {
+		return nil, err
+	}
+
 	sink, err := emit.FromConfig(emit.AuditCfg{
 		Destination: ac.Destination,
 		FailClosed:  ac.FailClosed,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("opening the audit destination %q: %w", ac.Destination, err)
-	}
-
-	policy, err := claimPolicy(ac.Claims)
-	if err != nil {
-		return nil, err
 	}
 
 	l.Info("Audit log enabled", "destination", ac.Destination,

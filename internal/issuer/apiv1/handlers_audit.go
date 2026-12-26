@@ -3,6 +3,7 @@ package apiv1
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 
@@ -108,11 +109,23 @@ func (c *Client) recordIssuance(cred issuedCredential, reply *apiv1_registry.Tok
 		c.log.Error(err, "failed to record credential issuance in the audit log",
 			"scope", cred.Scope, "format", cred.Format, "fail_closed", c.audit.FailClosed())
 		if c.audit.FailClosed() {
-			return fmt.Errorf("the credential could not be recorded in the audit log: %w", err)
+			// The cause stays in the line above and does not go into
+			// this error. Every caller is a gRPC handler whose error
+			// crosses into the APIGW and out of the credential endpoint
+			// to a wallet, and the causes here name internal structure:
+			// the audit destination's path, a sink's write failure, the
+			// shape of the document data. The wallet can do nothing with
+			// any of it, and one of the handlers passes this straight to
+			// grpcstatus.Error.
+			return errAuditRefused
 		}
 	}
 	return nil
 }
+
+// errAuditRefused is what a caller may show for an issuance that could
+// not be recorded. It says what happened and nothing about how.
+var errAuditRefused = errors.New("the credential could not be recorded in the audit log")
 
 // vc20Type names a W3C credential in one string.
 //

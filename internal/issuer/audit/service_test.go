@@ -441,3 +441,32 @@ func TestAKeyNoReaderCanVerifyStopsStartup(t *testing.T) {
 		})
 	}
 }
+
+// TestARejectedClaimPolicyOpensNothing.
+//
+// New used to open the destination first and check the claim policy
+// after, so a configuration it was going to refuse had already created a
+// file - and, with fsync=interval, started a goroutine syncing it - that
+// nothing then closed, because the error path has no sink to close.
+func TestARejectedClaimPolicyOpensNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+
+	cfg := &model.Cfg{Issuer: &model.Issuer{AuditLog: &model.AuditLog{
+		Enable:      true,
+		Destination: "file://" + path + "?fsync=interval:30s",
+		// Hashing on with no salt: refused by claimPolicy.
+		Claims: &model.AuditClaims{Hash: boolPtr(true)},
+	}}}
+
+	signer, _ := testSigner(t)
+	if _, err := New(cfg, signer, "https://issuer.example", testLog(t)); err == nil {
+		t.Fatal("an unsalted hashing policy was accepted")
+	}
+
+	if _, err := os.Stat(path); err == nil {
+		t.Errorf("the destination %s was created for a configuration that was refused", path)
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}

@@ -187,6 +187,11 @@ func (c *Client) MakeJWP(ctx context.Context, req *CreateJWPRequest) (*CreateJWP
 		Scope:        req.Scope,
 		DocumentData: req.DocumentData,
 	}, statusEntry); err != nil {
+		// The same hand-back every other failing path below the
+		// allocation does: the credential is withheld, so an entry
+		// marked VALID for it is the registry answering a question
+		// about an issuance that did not happen.
+		c.invalidateStatusEntry(ctx, statusEntry)
 		return nil, grpcstatus.Error(codes.Internal, err.Error())
 	}
 
