@@ -10,6 +10,10 @@ package audit
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
+
+	gojose "github.com/go-jose/go-jose/v4"
 
 	"github.com/sirosfoundation/go-siros-set/emit"
 	"github.com/sirosfoundation/go-siros-set/set"
@@ -40,6 +44,16 @@ type Service struct {
 // The destination is opened here rather than lazily, so a deployment
 // that named something unusable is told at startup instead of at the
 // first credential it tries to issue.
+//
+// How much that catches depends on the scheme. A file is created and a
+// unix socket is dialled, so an unwritable path or a collector that is
+// not listening fails here. An https destination is only parsed:
+// emit.Open builds an HTTP client for it and does not contact the
+// collector, so a wrong host, an expired certificate or a collector
+// that is down is discovered at the first record instead - as a
+// delivery failure, which fail_closed then turns into a refusal to
+// issue. Startup says the destination is well formed, not that the
+// collector answers.
 func New(cfg *model.Cfg, signer pki.Signer, issuer string, log *logger.Log) (*Service, error) {
 	l := log.New("audit")
 
@@ -59,7 +73,11 @@ func New(cfg *model.Cfg, signer pki.Signer, issuer string, log *logger.Log) (*Se
 	if err != nil {
 		return nil, fmt.Errorf("preparing the audit signing key: %w", err)
 	}
-	joseSigner, err := set.NewOpaqueSigner(opaque, opaque.Algs()[0], signer.KeyID())
+	alg := opaque.Algs()[0]
+	if err := verifiableByReaders(alg); err != nil {
+		return nil, err
+	}
+	joseSigner, err := set.NewOpaqueSigner(opaque, alg, signer.KeyID())
 	if err != nil {
 		return nil, fmt.Errorf("building the audit signer: %w", err)
 	}
@@ -92,6 +110,49 @@ func New(cfg *model.Cfg, signer pki.Signer, issuer string, log *logger.Log) (*Se
 	}, nil
 }
 
+// auditVerifiableAlgs is every signature algorithm a reader of these
+// records can actually verify.
+//
+// set.Parse hands go-jose a closed list of accepted algorithms -
+// ES256, ES384, PS256 and EdDSA in go-siros-set v0.4.0 - and refuses
+// anything else before it looks at the signature. pkg/jose's adapter
+// will sign with more than that: it carries RS256, RS384, RS512 and
+// ES512 too, because those are algorithms a pki.Signer may report.
+//
+// The overlap is what belongs here. An issuer whose key reports RS256
+// would otherwise start, sign, and fill a chain with records that the
+// library written to read them cannot parse - evidence that is
+// permanent, tamper-evident, and worthless. Better to refuse at
+// startup, where an operator can still choose a different key.
+//
+// PS256 and EdDSA are missing from the other side: a reader accepts
+// them but this adapter cannot produce them, so they are not listed.
+// TestTheVerifiableSetIsExactlyWhatReadersAccept measures all of this
+// against set.Parse rather than trusting this comment, so a library
+// bump that widens or narrows the reader shows up as a failing test.
+var auditVerifiableAlgs = map[gojose.SignatureAlgorithm]bool{
+	gojose.ES256: true,
+	gojose.ES384: true,
+}
+
+// verifiableByReaders refuses an algorithm whose records could not be
+// read back.
+func verifiableByReaders(alg gojose.SignatureAlgorithm) error {
+	if auditVerifiableAlgs[alg] {
+		return nil
+	}
+	accepted := make([]string, 0, len(auditVerifiableAlgs))
+	for a := range auditVerifiableAlgs {
+		accepted = append(accepted, string(a))
+	}
+	sort.Strings(accepted)
+	return fmt.Errorf(
+		"the audit signing key uses %s, which go-siros-set cannot verify; "+
+			"records signed with it would be unreadable evidence. "+
+			"Use a key whose algorithm is one of %s",
+		alg, strings.Join(accepted, ", "))
+}
+
 // claimPolicy turns the deployment's claim configuration into the
 // library's policy.
 //
@@ -104,8 +165,8 @@ func claimPolicy(c *model.AuditClaims) (set.ClaimPolicy, error) {
 	if c == nil {
 		return set.ClaimPolicy{}, fmt.Errorf(
 			"audit logging is enabled but issuer.audit_log.claims is unset; " +
-				"say claims.hash with a salt to record matched identities as salted digests, " +
-				"or claims.include: [] with hash: false to record none")
+				"say claims.hash: true with a salt to record matched identities as salted digests, " +
+				"or claims.hash: false with claims.include naming the claims to record in the clear")
 	}
 	// BoolVal, not c.Hash: the field is a *bool so that an operator
 	// turning hashing off is distinguishable from one who never

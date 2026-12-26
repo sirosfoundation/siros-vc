@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -201,5 +202,83 @@ func TestAnUnauditedIssuanceIsRefusedOnlyWhenFailClosed(t *testing.T) {
 				t.Fatalf("fail_closed is off, so the issuance must proceed: %v", err)
 			}
 		})
+	}
+}
+
+// TestALargeIntegerClaimIsRecordedExactly.
+//
+// Document data is decoded on its way into a record that is signed and
+// hash-chained, so a value that changes in transit is wrong permanently
+// and cannot be corrected without breaking the chain that proves nothing
+// was changed. Decoding into map[string]any makes every JSON number a
+// float64, which holds integers exactly only below 2^53: a national
+// identifier or an account number above that comes back as a neighbouring
+// value, and a revocation backend hashing the real one would never match
+// the record.
+//
+// 9007199254740993 is 2^53+1, the smallest integer a float64 cannot hold:
+// it rounds to 9007199254740992.
+func TestALargeIntegerClaimIsRecordedExactly(t *testing.T) {
+	a, read := recordingTestAudit(t)
+	c := &Client{audit: a, log: testLogger(t)}
+
+	const exact = "9007199254740993"
+	err := c.auditCredentialIssued(issuedCredential{
+		Format:       "dc+sd-jwt",
+		Type:         "urn:eudi:pid:1",
+		Scope:        "pid",
+		DocumentData: []byte(`{"account_number":` + exact + `}`),
+	}, &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         1,
+		StatusListUri: "https://status.example/lists/1",
+	})
+	if err != nil {
+		t.Fatalf("auditCredentialIssued: %v", err)
+	}
+
+	recs := read(t)
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want 1", len(recs))
+	}
+	// Read the value out of the parsed record itself rather than
+	// re-decoding the event into set.CredentialIssued: that struct's
+	// Claims is a map[string]any, so a plain json.Unmarshal of it would
+	// turn the number back into a float64 and the assertion would be
+	// measuring the test instead of the record. set.Parse already
+	// decodes with UseNumber, so what it holds is what was signed.
+	ev := recs[0].Events[set.EventCredentialIssued]
+	identity, ok := ev["identity"].(map[string]any)
+	if !ok {
+		t.Fatalf("the record carries no matched identity: %v", ev)
+	}
+	claims, ok := identity["claims"].(map[string]any)
+	if !ok {
+		t.Fatalf("the matched identity carries no claims: %v", identity)
+	}
+
+	// Compared as text, because that is what a consumer joins on. A
+	// float64 renders here as 9.007199254740992e+15.
+	if v := fmt.Sprintf("%v", claims["account_number"]); v != exact {
+		t.Errorf("account_number = %s, want %s: the number was rounded before it was signed", v, exact)
+	}
+}
+
+// TestDocumentDataWithTrailingContentIsRefused keeps the switch to a
+// streaming decoder from quietly widening what is accepted: json.Unmarshal
+// refuses anything after the object, and a decoder reads one value and
+// stops. Document data holding two objects is not something to sign half of.
+func TestDocumentDataWithTrailingContentIsRefused(t *testing.T) {
+	c := &Client{audit: enabledTestAudit(t)}
+	err := c.auditCredentialIssued(issuedCredential{
+		Format:       "dc+sd-jwt",
+		Type:         "urn:eudi:pid:1",
+		Scope:        "pid",
+		DocumentData: []byte(`{"a":1}{"b":2}`),
+	}, &apiv1_registry.TokenStatusListAddStatusReply{
+		Index:         1,
+		StatusListUri: "https://status.example/lists/1",
+	})
+	if err == nil {
+		t.Fatal("document data with a second object was accepted")
 	}
 }

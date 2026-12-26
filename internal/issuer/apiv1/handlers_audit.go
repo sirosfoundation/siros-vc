@@ -1,6 +1,7 @@
 package apiv1
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -58,8 +59,27 @@ func (c *Client) auditCredentialIssued(cred issuedCredential, reply *apiv1_regis
 
 	var claims map[string]any
 	if len(cred.DocumentData) > 0 {
-		if err := json.Unmarshal(cred.DocumentData, &claims); err != nil {
+		// UseNumber, because the claim values are about to be hashed
+		// into a signed record. A plain decode turns every JSON number
+		// into a float64, which holds integers exactly only below 2^53:
+		// an identity claim of 9007199254740993 comes back as
+		// ...992, and the digest then stands for a value nobody
+		// supplied. The record is signed and chained, so that is
+		// permanent, and a revocation backend hashing the real
+		// identifier would never match it.
+		//
+		// set.Parse already decodes this way for the same reason; the
+		// reader's care is no use if the writer has already rounded.
+		dec := json.NewDecoder(bytes.NewReader(cred.DocumentData))
+		dec.UseNumber()
+		if err := dec.Decode(&claims); err != nil {
 			return fmt.Errorf("reading the document data: %w", err)
+		}
+		// Decode stops after one value where Unmarshal refuses trailing
+		// data. Keep refusing it: document data holding a second object
+		// is not something to sign half of.
+		if dec.More() {
+			return fmt.Errorf("reading the document data: trailing data after the object")
 		}
 	}
 

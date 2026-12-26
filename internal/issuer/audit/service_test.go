@@ -1,9 +1,11 @@
 package audit
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -321,5 +323,121 @@ func TestHashingIsOnWhenUnset(t *testing.T) {
 	if _, err := New(cfgWith("stderr", &model.AuditClaims{Hash: ptrTo(false)}, false),
 		signer, "https://i.example", testLog(t)); err != nil {
 		t.Errorf("hash explicitly off needs no salt: %v", err)
+	}
+}
+
+// TestAnEmptyIncludeRecordsEveryClaim pins the semantics the startup
+// error used to get backwards.
+//
+// set.ClaimPolicy treats an empty Include as "every claim the caller
+// supplied", not "none" - so claims.include: [] together with hash:
+// false writes every matched claim into the record in the clear. The
+// message an operator sees when they configure nothing at all once
+// offered exactly that as the way to record none, which would have
+// published the values it was meant to withhold, permanently, in records
+// that cannot be rewritten.
+//
+// There is no setting that records no claims: the privacy answer is
+// hashing with a salt, which is the default. This test fails if the
+// library's meaning of an empty allowlist ever changes, which is the
+// event that would make the advice safe - or make some other advice
+// wrong.
+func TestAnEmptyIncludeRecordsEveryClaim(t *testing.T) {
+	policy, err := claimPolicy(&model.AuditClaims{
+		Include: []string{},
+		Hash:    boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("claimPolicy: %v", err)
+	}
+
+	got, err := policy.Apply(map[string]any{
+		"personal_number": "199001011234",
+		"given_name":      "Ada",
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("an empty allowlist kept %d claims, want 2 - the meaning of include: [] has changed", len(got))
+	}
+	if got["personal_number"] != "199001011234" {
+		t.Errorf("personal_number = %v, want the value in the clear", got["personal_number"])
+	}
+}
+
+// TestTheMissingPolicyErrorDoesNotAdviseAnEmptyAllowlist, because
+// following that advice is what records everything.
+func TestTheMissingPolicyErrorDoesNotAdviseAnEmptyAllowlist(t *testing.T) {
+	_, err := claimPolicy(nil)
+	if err == nil {
+		t.Fatal("a missing claim policy was accepted")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "include: []") {
+		t.Errorf("the error still offers an empty allowlist as a way to record nothing: %s", msg)
+	}
+	for _, want := range []string{"hash", "salt"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the error does not mention %q: %s", want, msg)
+		}
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// TestAKeyNoReaderCanVerifyStopsStartup.
+//
+// The adapter in pkg/jose signs with any algorithm a pki.Signer reports,
+// including RS256 and ES512. go-siros-set's reader accepts neither. An
+// issuer configured with such a key would start, sign, and fill a chain
+// with records that the library written to read them refuses before it
+// even looks at the signature - evidence that is permanent, tamper
+// evident, and unreadable. Startup is the last point where an operator
+// can still choose a different key.
+func TestAKeyNoReaderCanVerifyStopsStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  func(*testing.T) crypto.Signer
+		alg  string
+	}{
+		{"RSA", func(t *testing.T) crypto.Signer {
+			k, err := rsa.GenerateKey(rand.Reader, 2048)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}, "RS256"},
+		{"P-521", func(t *testing.T) crypto.Signer {
+			k, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}, "ES512"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signer, err := pki.NewSoftwareSigner(tc.key(t), "audit-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if signer.Algorithm() != tc.alg {
+				t.Skipf("this key reports %s, not %s", signer.Algorithm(), tc.alg)
+			}
+
+			cfg := &model.Cfg{Issuer: &model.Issuer{AuditLog: &model.AuditLog{
+				Enable:      true,
+				Destination: "stderr",
+				Claims:      &model.AuditClaims{Hash: boolPtr(false)},
+			}}}
+			_, err = New(cfg, signer, "https://issuer.example", testLog(t))
+			if err == nil {
+				t.Fatalf("an issuer signing with %s started; its audit chain would be unverifiable", tc.alg)
+			}
+			if !strings.Contains(err.Error(), tc.alg) {
+				t.Errorf("the refusal does not name the algorithm: %v", err)
+			}
+		})
 	}
 }

@@ -57,12 +57,6 @@ func main() {
 		panic(err)
 	}
 
-	// The audit emitter is built inside apiv1 - it signs with the
-	// issuer's key, which does not exist until then - but its
-	// destination is a file handle or a socket this process owns, so it
-	// is registered here to be closed with everything else.
-	services["auditService"] = apiv1Client.AuditService()
-
 	httpService, err := httpserver.New(ctx, cfg, apiv1Client, tracer, log)
 	services["httpService"] = httpService
 	if err != nil {
@@ -87,6 +81,25 @@ func main() {
 		if err := service.Close(ctx); err != nil {
 			mainLog.Trace("serviceName", serviceName, "error", err)
 		}
+	}
+
+	// The audit sink closes after the request servers, not with them.
+	//
+	// It is built inside apiv1 - it signs with the issuer's key, which
+	// does not exist until then - but its destination is a file handle
+	// or a socket this process owns, so closing it is this function's
+	// job.
+	//
+	// Afterwards, because grpcService.Close is a GracefulStop: it
+	// blocks while issuance requests already in flight finish, and each
+	// of those still records what it issued. Closing the sink in the
+	// loop above would have done it in map order, which Go randomises,
+	// so roughly a third of shutdowns closed the sink first and left
+	// those in-flight issuances writing to a closed file or socket -
+	// returning an unaudited credential where the deployment fails
+	// open, and refusing an already-signed one where it fails closed.
+	if err := apiv1Client.AuditService().Close(ctx); err != nil {
+		mainLog.Trace("serviceName", "auditService", "error", err)
 	}
 
 	if err := tracer.Shutdown(ctx); err != nil {
