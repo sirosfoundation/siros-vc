@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -647,5 +648,96 @@ func TestADeliveryFailureIsReportedAsItself(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "status") {
 		t.Errorf("the error must still say what went wrong, got: %v", err)
+	}
+}
+
+// TestIntegerSpellingsAreRecognisedAndFractionsAreNot covers the
+// normaliser directly, because the interesting inputs are spellings
+// rather than values and an end-to-end test of each would say less.
+func TestIntegerSpellingsAreRecognisedAndFractionsAreNot(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+	}{
+		// Already readable as integers: left exactly as they came.
+		{"0", "0"}, {"-0", "-0"}, {"42", "42"},
+		{"9007199254740993", "9007199254740993"},
+		{"18446744073709551615", "18446744073709551615"},
+
+		// Integers wearing a decimal point or an exponent.
+		{"18.0", "18"}, {"1e3", "1000"}, {"1.8e1", "18"}, {"1.80E+1", "18"},
+		{"-18.00", "-18"}, {"0.0", "0"}, {"-0.0", "0"}, {"0e100", "0"},
+		{"9007199254740993.0", "9007199254740993"},
+		{"2.5e1", "25"},
+
+		// Not integers: left alone, for the library to refuse by name.
+		{"1.5", "1.5"}, {"-0.5", "-0.5"}, {"1e-3", "1e-3"},
+
+		// Integers too large for the library to read as one however
+		// they are spelled, so there is nothing to gain by rewriting.
+		{"1e30", "1e30"}, {"18446744073709551616.0", "18446744073709551616.0"},
+
+		// Bounded: an exponent this long cannot produce a recordable
+		// number, and is refused without being expanded.
+		{"1e-1000000", "1e-1000000"}, {"1e1000000", "1e1000000"},
+	} {
+		if got := canonicalNumber(json.Number(c.in)); string(got) != c.want {
+			t.Errorf("canonicalNumber(%s) = %s, want %s", c.in, got, c.want)
+		}
+	}
+}
+
+// TestAHugeExponentIsNotExpanded.
+//
+// "1e-1000000" is ten bytes of document data. Asking math/big whether it
+// is an integer builds a denominator of 10^1000000 to answer no: 15ms of
+// CPU and 2.8MiB, per claim, on an issuance path a caller reaches before
+// any allowlist applies.
+//
+// Asserted on allocation rather than on the clock, because a budget
+// forty times under the cheap answer and two hundred times under the
+// expensive one does not depend on how loaded the machine is.
+func TestAHugeExponentIsNotExpanded(t *testing.T) {
+	const literal = "1e-1000000"
+	const budget = 64 << 10
+
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	got := canonicalNumber(json.Number(literal))
+	runtime.ReadMemStats(&m1)
+
+	if string(got) != literal {
+		t.Errorf("canonicalNumber(%s) = %s, want it left alone", literal, got)
+	}
+	if used := m1.TotalAlloc - m0.TotalAlloc; used > budget {
+		t.Errorf("normalising %s allocated %d bytes, over the %d-byte budget: "+
+			"a short literal is being expanded into a long number", literal, used, budget)
+	}
+}
+
+// TestAnExcludedClaimIsNotNormalised: a claim the allowlist leaves out
+// is never recorded, so it is not worth touching an attacker's input
+// for. The claims map itself is the caller's and is not written to.
+//
+// Defence in depth rather than the bound itself - integerText is what
+// makes a hostile literal cheap - but normalising a value that is about
+// to be discarded is work an attacker chooses the size of.
+func TestAnExcludedClaimIsNotNormalised(t *testing.T) {
+	// Both claims are spelled the same way, so the only thing that can
+	// make them come out differently is the allowlist.
+	claims := map[string]any{
+		"recorded": json.Number("18.0"),
+		"excluded": json.Number("18.0"),
+	}
+	out := canonicalNumbers(claims, []string{"recorded"})
+
+	if got := out["recorded"]; got != json.Number("18") {
+		t.Errorf("the allowed claim = %v, want 18", got)
+	}
+	if got := out["excluded"]; got != json.Number("18.0") {
+		t.Errorf("the excluded claim = %v, want it untouched", got)
+	}
+	if got := claims["recorded"]; got != json.Number("18.0") {
+		t.Errorf("the caller's map was modified: recorded = %v", got)
 	}
 }

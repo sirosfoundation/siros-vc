@@ -3,7 +3,6 @@ package audit
 import (
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ func (s *Service) CredentialIssued(subject string, c set.CredentialIssued, claim
 	// rewriting the spelling there would edit a recorded value for no
 	// reason.
 	if s.policy.Hash {
-		claims = canonicalNumbers(claims)
+		claims = canonicalNumbers(claims, s.policy.Include)
 	}
 	if err := s.emitter.EmitCredentialIssued(subject, c, claims, s.policy); err != nil {
 		// A failure here is one of two things, and they are not
@@ -100,9 +99,34 @@ func quoted(names []string) []string {
 // one too large for the library to read as one, is left exactly as it
 // came - inventing a canonical form for it here would produce digests
 // that only this issuer could reproduce.
-func canonicalNumbers(v any) map[string]any {
-	m, _ := canonicalise(v).(map[string]any)
-	return m
+//
+// Claims the allowlist excludes are left untouched: they are never
+// recorded, so normalising them is work done on an attacker's input for
+// a value that is about to be thrown away.
+//
+// Nothing here is modified in place. The claims belong to the caller,
+// and a record is not the place to find out that building it edited the
+// credential it describes.
+func canonicalNumbers(claims map[string]any, include []string) map[string]any {
+	if len(claims) == 0 {
+		return claims
+	}
+	out := make(map[string]any, len(claims))
+	for k, v := range claims {
+		out[k] = v
+	}
+	if len(include) > 0 {
+		for _, name := range include {
+			if v, ok := out[name]; ok {
+				out[name] = canonicalise(v)
+			}
+		}
+		return out
+	}
+	for k, v := range out {
+		out[k] = canonicalise(v)
+	}
+	return out
 }
 
 func canonicalise(v any) any {
@@ -110,15 +134,17 @@ func canonicalise(v any) any {
 	case json.Number:
 		return canonicalNumber(t)
 	case map[string]any:
+		out := make(map[string]any, len(t))
 		for k, e := range t {
-			t[k] = canonicalise(e)
+			out[k] = canonicalise(e)
 		}
-		return t
+		return out
 	case []any:
+		out := make([]any, len(t))
 		for i, e := range t {
-			t[i] = canonicalise(e)
+			out[i] = canonicalise(e)
 		}
-		return t
+		return out
 	default:
 		return v
 	}
@@ -133,15 +159,104 @@ func canonicalNumber(n json.Number) json.Number {
 	if _, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
 		return n
 	}
-	r, ok := new(big.Rat).SetString(n.String())
-	if !ok || !r.IsInt() {
+	s, ok := integerText(n.String())
+	if !ok {
 		return n
 	}
-	i := r.Num()
-	if !i.IsInt64() && !i.IsUint64() {
-		return n
+	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return json.Number(s)
 	}
-	return json.Number(i.String())
+	if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+		return json.Number(s)
+	}
+	return n
+}
+
+// maxIntegerDigits is what an unsigned 64-bit integer takes to write:
+// 18446744073709551615. Past that, go-siros-set cannot read the number
+// as an integer however it is spelled, so there is nothing to gain by
+// building the digits.
+const maxIntegerDigits = 20
+
+// maxExponentDigits bounds the exponent before it is read. Three digits
+// reaches 10^999, far past anything that fits the length above, and the
+// bound is the point: it is what keeps a ten-byte literal from becoming
+// a long computation.
+const maxExponentDigits = 3
+
+// integerText returns the plain integer spelling of a JSON number
+// literal, if it has one.
+//
+// Textual, and bounded by the length of the literal. The obvious
+// implementation - hand the text to big.Rat and ask whether it is an
+// integer - answers correctly but builds the number first: "1e-1000000"
+// is ten bytes of document data that construct a denominator of
+// 10^1000000, measured at 15ms of CPU and 2.8MiB, for every such claim,
+// and the answer is then no. Nothing below expands a power of ten.
+func integerText(lit string) (string, bool) {
+	s := lit
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+
+	mantissa, exp := s, 0
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		mantissa = s[:i]
+		e := strings.TrimPrefix(s[i+1:], "+")
+		if n := len(strings.TrimPrefix(e, "-")); n == 0 || n > maxExponentDigits {
+			return "", false
+		}
+		v, err := strconv.Atoi(e)
+		if err != nil {
+			return "", false
+		}
+		exp = v
+	}
+
+	intPart, fracPart := mantissa, ""
+	if i := strings.IndexByte(mantissa, '.'); i >= 0 {
+		intPart, fracPart = mantissa[:i], mantissa[i+1:]
+	}
+	digits := intPart + fracPart
+	if digits == "" || strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
+		return "", false
+	}
+
+	// Where the point sits, counted in digits from the right.
+	shift := exp - len(fracPart)
+
+	trimmed := strings.TrimLeft(digits, "0")
+	if trimmed == "" {
+		// Every spelling of zero is zero, however long its exponent.
+		return "0", true
+	}
+
+	switch {
+	case shift > 0:
+		if len(trimmed)+shift > maxIntegerDigits {
+			return "", false
+		}
+		trimmed += strings.Repeat("0", shift)
+	case shift < 0:
+		drop := -shift
+		if drop > len(trimmed) || strings.Trim(trimmed[len(trimmed)-drop:], "0") != "" {
+			// Something after the point that is not a zero: a fraction,
+			// and no integer spelling of it exists.
+			return "", false
+		}
+		trimmed = trimmed[:len(trimmed)-drop]
+		if trimmed == "" {
+			return "0", true
+		}
+	}
+	if len(trimmed) > maxIntegerDigits {
+		return "", false
+	}
+	if neg {
+		return "-" + trimmed, true
+	}
+	return trimmed, true
 }
 
 // CredentialFailed records an issuance that did not happen.
