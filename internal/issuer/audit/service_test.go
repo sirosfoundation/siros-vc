@@ -691,6 +691,20 @@ func TestIntegerSpellingsAreRecognisedAndFractionsAreNot(t *testing.T) {
 
 		// Not a number: refused outright.
 		{"1e", "1e"}, {"1e+", "1e+"}, {"1ex", "1ex"},
+
+		// A large exponent cancelled by the digits it applies to. Both
+		// of these are the integer 1, and a bound read off the
+		// exponent's length alone would refuse them.
+		{"1" + strings.Repeat("0", 1000) + "e-1000", "1"},
+		{"0." + strings.Repeat("0", 999) + "1e1000", "1"},
+
+		{"1" + strings.Repeat("0", 1000) + "e-999", "10"},
+
+		// A large exponent only partly cancelled: a fraction, and a
+		// number too large to record. Both refused, and both without
+		// building the number.
+		{"1" + strings.Repeat("0", 1000) + "e-1001", "1" + strings.Repeat("0", 1000) + "e-1001"},
+		{"1" + strings.Repeat("0", 1000) + "e-900", "1" + strings.Repeat("0", 1000) + "e-900"},
 	} {
 		if got := canonicalNumber(json.Number(c.in)); string(got) != c.want {
 			t.Errorf("canonicalNumber(%s) = %s, want %s", c.in, got, c.want)
@@ -709,21 +723,26 @@ func TestIntegerSpellingsAreRecognisedAndFractionsAreNot(t *testing.T) {
 // forty times under the cheap answer and two hundred times under the
 // expensive one does not depend on how loaded the machine is.
 func TestAHugeExponentIsNotExpanded(t *testing.T) {
-	const literal = "1e-1000000"
 	const budget = 64 << 10
 
-	var m0, m1 runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&m0)
-	got := canonicalNumber(json.Number(literal))
-	runtime.ReadMemStats(&m1)
+	// Both signs. The negative one is what math/big turned into a
+	// denominator; the positive one is what a digit-by-digit
+	// normalisation turns into a million zeros, and the exponent
+	// saturating just past the literal's length is all that stops it.
+	for _, literal := range []string{"1e-1000000", "1e1000000", "-1e1000000", "9e999999999999999999999"} {
+		var m0, m1 runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m0)
+		got := canonicalNumber(json.Number(literal))
+		runtime.ReadMemStats(&m1)
 
-	if string(got) != literal {
-		t.Errorf("canonicalNumber(%s) = %s, want it left alone", literal, got)
-	}
-	if used := m1.TotalAlloc - m0.TotalAlloc; used > budget {
-		t.Errorf("normalising %s allocated %d bytes, over the %d-byte budget: "+
-			"a short literal is being expanded into a long number", literal, used, budget)
+		if string(got) != literal {
+			t.Errorf("canonicalNumber(%s) = %s, want it left alone", literal, got)
+		}
+		if used := m1.TotalAlloc - m0.TotalAlloc; used > budget {
+			t.Errorf("normalising %s allocated %d bytes, over the %d-byte budget: "+
+				"a short literal is being expanded into a long number", literal, used, budget)
+		}
 	}
 }
 

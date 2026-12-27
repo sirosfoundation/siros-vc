@@ -178,12 +178,6 @@ func canonicalNumber(n json.Number) json.Number {
 // building the digits.
 const maxIntegerDigits = 20
 
-// maxExponentDigits bounds the exponent once its leading zeros are
-// gone. Three digits reaches 10^999, far past the length above, and the
-// bound is the point: it is what keeps a ten-byte literal from becoming
-// a long computation.
-const maxExponentDigits = 3
-
 // integerText returns the plain integer spelling of a JSON number
 // literal, if it has one.
 //
@@ -194,12 +188,18 @@ const maxExponentDigits = 3
 // 10^1000000, measured at 15ms of CPU and 2.8MiB, for every such claim,
 // and the answer is then no. Nothing below expands a power of ten.
 //
-// The bound is on the exponent's magnitude, not on how verbosely it is
-// written, and it is applied after the mantissa is read. "18e0000" and
-// "1.8e+0001" are 18 however many zeros they carry, and "0e1000000" is
-// zero whatever follows the e - refusing those would be the same fault
-// this normalisation exists to fix, a credential withheld over the
-// spelling of a number in it.
+// What is bounded is the size of the answer, not the exponent. An
+// exponent is only large in a way that matters relative to the digits
+// it is applied to: "1" followed by a thousand zeros with e-1000 after
+// it is the integer 1, and 1e-1000000 is not an integer at all. Reading
+// the exponent's length alone cannot tell those apart, and refusing the
+// first would be the same fault this normalisation exists to fix - a
+// credential withheld over the spelling of a number in it.
+//
+// So the exponent saturates at a magnitude just past the literal's own
+// length. Beyond that there are not enough digits in the literal to
+// cancel it, so the clamped value and the true one give the same answer,
+// and no number has to be parsed that might not fit an int.
 func integerText(lit string) (string, bool) {
 	s := lit
 	neg := strings.HasPrefix(s, "-")
@@ -239,16 +239,16 @@ func integerText(lit string) (string, bool) {
 		return "0", true
 	}
 
-	if len(expDigits) > maxExponentDigits {
-		return "", false
-	}
+	// Past this, the exponent cannot be cancelled by the digits present.
+	limit := len(lit) + maxIntegerDigits + 1
 	exp := 0
 	if expDigits != "" {
-		v, err := strconv.Atoi(expDigits)
-		if err != nil {
-			return "", false
+		switch v, err := strconv.Atoi(expDigits); {
+		case len(expDigits) > 9 || err != nil || v > limit:
+			exp = limit
+		default:
+			exp = v
 		}
-		exp = v
 		if negExp {
 			exp = -exp
 		}
@@ -259,9 +259,10 @@ func integerText(lit string) (string, bool) {
 
 	switch {
 	case shift > 0:
-		if len(trimmed)+shift > maxIntegerDigits {
-			return "", false
-		}
+		// Bounded by the saturation above: shift cannot exceed the
+		// literal's own length by more than maxIntegerDigits, so this
+		// is at worst proportional to text the request already carried.
+		// The length check below is what refuses the result.
 		trimmed += strings.Repeat("0", shift)
 	case shift < 0:
 		drop := -shift
