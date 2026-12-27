@@ -2,6 +2,8 @@ package jose
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
 	"fmt"
 
 	gojose "github.com/go-jose/go-jose/v4"
@@ -102,9 +104,64 @@ func (o *opaqueSigner) SignPayload(payload []byte, alg gojose.SignatureAlgorithm
 	if err != nil {
 		return nil, fmt.Errorf("signing: %w", err)
 	}
-	normalised, err := ensureJWSSignature(sig, o.inner.Algorithm())
+	normalised, err := o.normalise(sig, payload)
 	if err != nil {
 		return nil, fmt.Errorf("the signer returned a signature JWS cannot carry: %w", err)
 	}
 	return normalised, nil
+}
+
+// normalise converts the signer's ECDSA output to the IEEE P1363 form a
+// JWS carries, deciding the input's encoding by verifying it.
+//
+// ensureJWSSignature, which MakeJWT uses, reads a signature of the right
+// length as P1363 without checking. A DER signature is that length too
+// often enough to matter - a P-256 DER SEQUENCE of two INTEGERs is
+// exactly 64 bytes whenever |r|+|s| == 58 - and here the result would be
+// a record signed with bytes no verifier accepts, reported as a success.
+// With fail_closed the issuance then proceeds on the strength of an
+// audit record that cannot be read back, which is the one outcome
+// fail_closed exists to prevent.
+//
+// pkg/pki already decides this correctly and is the only copy of that
+// reasoning; this adapter has the public key and the payload, which is
+// everything it needs to use it.
+func (o *opaqueSigner) normalise(sig, payload []byte) ([]byte, error) {
+	keySize, isEC := jwsECKeySizes[o.inner.Algorithm()]
+	if !isEC {
+		// RSA and EdDSA need no conversion, and have no ambiguity to
+		// resolve.
+		return sig, nil
+	}
+
+	pub, ok := o.inner.PublicKey().(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("%s needs an ECDSA public key to check the signature's encoding, got %T",
+			o.inner.Algorithm(), o.inner.PublicKey())
+	}
+
+	h, err := ecdsaHashFor(keySize)
+	if err != nil {
+		return nil, err
+	}
+	digest := h.New()
+	digest.Write(payload)
+
+	return pki.NormalizeECDSASignature(sig, pub, digest.Sum(nil))
+}
+
+// ecdsaHashFor is the hash each ECDSA JWS algorithm is defined over
+// (RFC 7518 section 3.4), keyed by the P1363 component size so it cannot
+// drift from jwsECKeySizes.
+func ecdsaHashFor(keySize int) (crypto.Hash, error) {
+	switch keySize {
+	case 32:
+		return crypto.SHA256, nil
+	case 48:
+		return crypto.SHA384, nil
+	case 66:
+		return crypto.SHA512, nil
+	default:
+		return 0, fmt.Errorf("no JWS hash is defined for a %d-byte ECDSA component", keySize)
+	}
 }
