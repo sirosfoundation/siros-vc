@@ -142,11 +142,21 @@ func TestAnEnabledLogWithNoIssuerIsRefused(t *testing.T) {
 }
 
 // TestAnUnusableDestinationStopsStartup rather than the first issuance.
+//
+// The claims policy has to be one New accepts. An empty AuditClaims
+// means hashing with no salt, which New refuses before it opens
+// anything - so with one of those this test passed whether the
+// destination was checked or not.
 func TestAnUnusableDestinationStopsStartup(t *testing.T) {
 	signer, _ := testSigner(t)
-	cfg := cfgWith("file:///this/path/does/not/exist/audit.log", &model.AuditClaims{}, false)
-	if _, err := New(cfg, signer, "https://issuer.example", testLog(t)); err == nil {
+	cfg := cfgWith("file:///this/path/does/not/exist/audit.log",
+		&model.AuditClaims{Hash: ptrTo(true), Salt: "a-real-salt"}, false)
+	_, err := New(cfg, signer, "https://issuer.example", testLog(t))
+	if err == nil {
 		t.Fatal("a destination that cannot be opened must stop startup")
+	}
+	if !strings.Contains(err.Error(), "/this/path/does/not/exist/audit.log") {
+		t.Errorf("the error must name the destination it could not open, got: %v", err)
 	}
 }
 
@@ -345,7 +355,7 @@ func TestHashingIsOnWhenUnset(t *testing.T) {
 func TestAnEmptyIncludeRecordsEveryClaim(t *testing.T) {
 	policy, err := claimPolicy(&model.AuditClaims{
 		Include: []string{},
-		Hash:    boolPtr(false),
+		Hash:    ptrTo(false),
 	})
 	if err != nil {
 		t.Fatalf("claimPolicy: %v", err)
@@ -384,8 +394,6 @@ func TestTheMissingPolicyErrorDoesNotAdviseAnEmptyAllowlist(t *testing.T) {
 		}
 	}
 }
-
-func boolPtr(b bool) *bool { return &b }
 
 // TestAKeyNoReaderCanVerifyStopsStartup.
 //
@@ -429,7 +437,7 @@ func TestAKeyNoReaderCanVerifyStopsStartup(t *testing.T) {
 			cfg := &model.Cfg{Issuer: &model.Issuer{AuditLog: &model.AuditLog{
 				Enable:      true,
 				Destination: "stderr",
-				Claims:      &model.AuditClaims{Hash: boolPtr(false)},
+				Claims:      &model.AuditClaims{Hash: ptrTo(false)},
 			}}}
 			_, err = New(cfg, signer, "https://issuer.example", testLog(t))
 			if err == nil {
@@ -456,7 +464,7 @@ func TestARejectedClaimPolicyOpensNothing(t *testing.T) {
 		Enable:      true,
 		Destination: "file://" + path + "?fsync=interval:30s",
 		// Hashing on with no salt: refused by claimPolicy.
-		Claims: &model.AuditClaims{Hash: boolPtr(true)},
+		Claims: &model.AuditClaims{Hash: ptrTo(true)},
 	}}}
 
 	signer, _ := testSigner(t)
@@ -468,5 +476,176 @@ func TestARejectedClaimPolicyOpensNothing(t *testing.T) {
 		t.Errorf("the destination %s was created for a configuration that was refused", path)
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+// recordedClaim issues one credential whose document data is the given
+// JSON object and returns what the signed record holds for claim n.
+func recordedClaim(t *testing.T, documentData string) any {
+	t.Helper()
+	signer, pub := testSigner(t)
+	path := filepath.Join(t.TempDir(), "audit.log")
+	cfg := cfgWith("file://"+path+"?fsync=always",
+		&model.AuditClaims{Hash: ptrTo(true), Salt: "a-real-salt"}, false)
+
+	s, err := New(cfg, signer, "https://issuer.example", testLog(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decoded the way the issuer decodes document data: UseNumber, so
+	// the literal text reaches the policy exactly as it was written.
+	var claims map[string]any
+	dec := json.NewDecoder(strings.NewReader(documentData))
+	dec.UseNumber()
+	if err := dec.Decode(&claims); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CredentialIssued("", set.CredentialIssued{
+		Type:   "urn:eudi:pid:1",
+		Format: "dc+sd-jwt",
+		Status: &set.CredentialStatus{StatusList: set.StatusListEntry{
+			URI: "https://status.example/lists/7", Index: 42,
+		}},
+	}, claims); err != nil {
+		t.Fatalf("CredentialIssued(%s): %v", documentData, err)
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(path) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	jws, ok := emit.ExtractJWS([]byte(strings.TrimSpace(string(raw))))
+	if !ok {
+		t.Fatalf("the line is not a secevent record: %s", raw)
+	}
+	rec, err := set.Parse(jws, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := rec.Events[set.EventCredentialIssued]["identity"].(map[string]any)
+	if !ok {
+		t.Fatalf("the record carries no matched identity")
+	}
+	recorded, ok := identity["claims"].(map[string]any)
+	if !ok {
+		t.Fatalf("the matched identity carries no claims: %v", identity)
+	}
+	return recorded["n"]
+}
+
+// TestAnIntegerSpelledAsADecimalHashesLikeTheInteger.
+//
+// 18, 18.0 and 1.8e1 are one number written three ways, and a credential
+// request may carry any of them. go-siros-set hashes a number by its
+// integer value and refuses text it cannot read as one, so without
+// normalisation the last two refuse the issuance outright under
+// fail_closed - over the spelling of a number, not its value.
+//
+// The digests must also agree, because a consumer recomputing one from
+// the integer it holds is the whole use for them.
+func TestAnIntegerSpelledAsADecimalHashesLikeTheInteger(t *testing.T) {
+	want := recordedClaim(t, `{"n":18}`)
+	if want == nil || want == "" {
+		t.Fatal("the plain integer was not recorded at all")
+	}
+	for _, spelling := range []string{`{"n":18.0}`, `{"n":1.8e1}`, `{"n":1.80E+1}`} {
+		if got := recordedClaim(t, spelling); got != want {
+			t.Errorf("%s hashed to %v, want %v (the same number must hash alike however it is spelled)",
+				spelling, got, want)
+		}
+	}
+}
+
+// TestALargeIntegerSpelledAsADecimalIsNotRounded.
+//
+// Normalising "18.0" to 18 is only safe if it does not go through
+// float64 to get there. 2^53+1 has no float64 of its own, so a
+// normalisation that parsed the text as one would turn
+// 9007199254740993.0 into ...992 and hash a number nobody supplied -
+// permanently, since the record is signed and chained.
+//
+// Written as a decimal on purpose: the plain integer form never reaches
+// the normalisation at all, so it cannot test it.
+func TestALargeIntegerSpelledAsADecimalIsNotRounded(t *testing.T) {
+	exact := recordedClaim(t, `{"n":9007199254740993}`)
+	if got := recordedClaim(t, `{"n":9007199254740993.0}`); got != exact {
+		t.Errorf("9007199254740993.0 hashed to %v, want %v (the digest of the integer it is)", got, exact)
+	}
+	if got := recordedClaim(t, `{"n":9007199254740992}`); got == exact {
+		t.Error("...993 and ...992 hashed alike: the test cannot tell a rounded value from an exact one")
+	}
+}
+
+// TestARefusedClaimKeepsItsValueOutOfTheError.
+//
+// A fractional claim is one go-siros-set will not hash, because no
+// canonical text for it reproduces across runtimes. Its refusal names
+// the value - and the caller logs this error. A deployment that turned
+// hashing on to keep claim values out of durable storage would find them
+// in the issuer's log instead.
+func TestARefusedClaimKeepsItsValueOutOfTheError(t *testing.T) {
+	signer, _ := testSigner(t)
+	path := filepath.Join(t.TempDir(), "audit.log")
+	cfg := cfgWith("file://"+path+"?fsync=always",
+		&model.AuditClaims{Hash: ptrTo(true), Salt: "a-real-salt"}, false)
+	s, err := New(cfg, signer, "https://issuer.example", testLog(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(t.Context()) })
+
+	const secret = "12345.67"
+	var claims map[string]any
+	dec := json.NewDecoder(strings.NewReader(`{"salary":` + secret + `}`))
+	dec.UseNumber()
+	if err := dec.Decode(&claims); err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.CredentialIssued("", set.CredentialIssued{
+		Type:   "urn:eudi:pid:1",
+		Format: "dc+sd-jwt",
+		Status: &set.CredentialStatus{StatusList: set.StatusListEntry{
+			URI: "https://status.example/lists/7", Index: 42,
+		}},
+	}, claims)
+	if err == nil {
+		t.Fatal("a claim the policy cannot hash must be reported, not recorded")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("the error carries the claim value %s: %v", secret, err)
+	}
+	if !strings.Contains(err.Error(), "salary") {
+		t.Errorf("the error must name the claim it refused, got: %v", err)
+	}
+}
+
+// TestADeliveryFailureIsReportedAsItself: the redaction above must not
+// swallow the errors that have nothing to do with claims.
+func TestADeliveryFailureIsReportedAsItself(t *testing.T) {
+	signer, _ := testSigner(t)
+	cfg := cfgWith("stderr",
+		&model.AuditClaims{Hash: ptrTo(true), Salt: "a-real-salt"}, false)
+	s, err := New(cfg, signer, "https://issuer.example", testLog(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No status list entry: a preparation failure that is not about a
+	// claim, and whose cause the operator needs to read.
+	err = s.CredentialIssued("", set.CredentialIssued{
+		Type:   "urn:eudi:pid:1",
+		Format: "dc+sd-jwt",
+	}, map[string]any{"given_name": "Ada"})
+	if err == nil {
+		t.Fatal("a record with no status list entry must be refused")
+	}
+	if strings.Contains(err.Error(), "claim policy") {
+		t.Errorf("a failure that is not about claims was reported as one: %v", err)
+	}
+	if !strings.Contains(err.Error(), "status") {
+		t.Errorf("the error must still say what went wrong, got: %v", err)
 	}
 }
