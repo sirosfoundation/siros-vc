@@ -345,3 +345,36 @@ func TestARefusedBBSIssuanceHandsBackItsStatusEntry(t *testing.T) {
 			"so the registry keeps a VALID entry for a credential that was withheld:\n%s", branch)
 	}
 }
+
+// TestAFailedStartupClosesTheAuditLog.
+//
+// audit.New opens the destination and, under an interval fsync policy,
+// starts the goroutine that flushes it. Every init after it can fail,
+// and each returns without a Client - so cmd/issuer, which reaches the
+// sink through that Client, never closes it. The handle and the
+// goroutine are abandoned, and whatever is written but unsynced goes
+// with them.
+//
+// Read from the source because the failure is a startup that does not
+// happen: there is no Client left to ask, and the sink is not reachable
+// from outside the function that opened it.
+func TestAFailedStartupClosesTheAuditLog(t *testing.T) {
+	body := functionBody(t, "client.go", "New")
+
+	i := strings.Index(body, "c.audit = auditService")
+	if i < 0 {
+		t.Fatal("New no longer stores the audit service")
+	}
+	after := body[i:]
+
+	if !strings.Contains(after, "auditService.Close(") {
+		t.Errorf("New can return an error after opening the audit destination "+
+			"without closing it, so the file handle and the interval fsync "+
+			"goroutine outlive the failed startup:\n%s", after[:min(len(after), 600)])
+	}
+	// Guarded on the error, not unconditional: a startup that succeeds
+	// must leave the sink open for the issuer to write to.
+	if !strings.Contains(after, "if err == nil {") && !strings.Contains(after, "if err != nil {") {
+		t.Error("the close is not conditional on New having failed")
+	}
+}

@@ -81,7 +81,7 @@ type bbsKeyPair struct {
 }
 
 // New creates a new instance of the public api
-func New(ctx context.Context, cfg *model.Cfg, tracer *trace.Tracer, log *logger.Log) (*Client, error) {
+func New(ctx context.Context, cfg *model.Cfg, tracer *trace.Tracer, log *logger.Log) (_ *Client, err error) {
 	c := &Client{
 		cfg:            cfg,
 		log:            log.New("apiv1"),
@@ -104,6 +104,24 @@ func New(ctx context.Context, cfg *model.Cfg, tracer *trace.Tracer, log *logger.
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
 	c.audit = auditService
+	// Every path below returns without a Client, so nothing afterwards
+	// can close what audit.New just opened: the destination's file
+	// handle, and the goroutine an interval fsync policy runs to flush
+	// it. cmd/issuer reaches the sink through the Client this function
+	// did not return.
+	//
+	// Closing it here also flushes what is already written. Under
+	// fsync=interval - the documented example - a startup that fails
+	// after this point would otherwise drop the records of its own
+	// startup without saying so.
+	defer func() {
+		if err == nil {
+			return
+		}
+		if cerr := auditService.Close(ctx); cerr != nil {
+			c.log.Error(cerr, "closing the audit log after a failed startup")
+		}
+	}()
 
 	if err := c.initAccessCertificate(ctx); err != nil {
 		return nil, err
