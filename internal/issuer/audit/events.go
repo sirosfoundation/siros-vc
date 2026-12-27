@@ -178,8 +178,8 @@ func canonicalNumber(n json.Number) json.Number {
 // building the digits.
 const maxIntegerDigits = 20
 
-// maxExponentDigits bounds the exponent before it is read. Three digits
-// reaches 10^999, far past anything that fits the length above, and the
+// maxExponentDigits bounds the exponent once its leading zeros are
+// gone. Three digits reaches 10^999, far past the length above, and the
 // bound is the point: it is what keeps a ten-byte literal from becoming
 // a long computation.
 const maxExponentDigits = 3
@@ -193,6 +193,13 @@ const maxExponentDigits = 3
 // is ten bytes of document data that construct a denominator of
 // 10^1000000, measured at 15ms of CPU and 2.8MiB, for every such claim,
 // and the answer is then no. Nothing below expands a power of ten.
+//
+// The bound is on the exponent's magnitude, not on how verbosely it is
+// written, and it is applied after the mantissa is read. "18e0000" and
+// "1.8e+0001" are 18 however many zeros they carry, and "0e1000000" is
+// zero whatever follows the e - refusing those would be the same fault
+// this normalisation exists to fix, a credential withheld over the
+// spelling of a number in it.
 func integerText(lit string) (string, bool) {
 	s := lit
 	neg := strings.HasPrefix(s, "-")
@@ -200,18 +207,20 @@ func integerText(lit string) (string, bool) {
 		s = s[1:]
 	}
 
-	mantissa, exp := s, 0
+	mantissa, expDigits, negExp := s, "", false
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
 		mantissa = s[:i]
-		e := strings.TrimPrefix(s[i+1:], "+")
-		if n := len(strings.TrimPrefix(e, "-")); n == 0 || n > maxExponentDigits {
+		e := s[i+1:]
+		switch {
+		case strings.HasPrefix(e, "+"):
+			e = e[1:]
+		case strings.HasPrefix(e, "-"):
+			e, negExp = e[1:], true
+		}
+		if e == "" || !allDigits(e) {
 			return "", false
 		}
-		v, err := strconv.Atoi(e)
-		if err != nil {
-			return "", false
-		}
-		exp = v
+		expDigits = strings.TrimLeft(e, "0")
 	}
 
 	intPart, fracPart := mantissa, ""
@@ -219,18 +228,34 @@ func integerText(lit string) (string, bool) {
 		intPart, fracPart = mantissa[:i], mantissa[i+1:]
 	}
 	digits := intPart + fracPart
-	if digits == "" || strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
+	if digits == "" || !allDigits(digits) {
 		return "", false
+	}
+
+	trimmed := strings.TrimLeft(digits, "0")
+	if trimmed == "" {
+		// Zero is zero however it is spelled, and this is the one case
+		// where the exponent's size does not have to be read at all.
+		return "0", true
+	}
+
+	if len(expDigits) > maxExponentDigits {
+		return "", false
+	}
+	exp := 0
+	if expDigits != "" {
+		v, err := strconv.Atoi(expDigits)
+		if err != nil {
+			return "", false
+		}
+		exp = v
+		if negExp {
+			exp = -exp
+		}
 	}
 
 	// Where the point sits, counted in digits from the right.
 	shift := exp - len(fracPart)
-
-	trimmed := strings.TrimLeft(digits, "0")
-	if trimmed == "" {
-		// Every spelling of zero is zero, however long its exponent.
-		return "0", true
-	}
 
 	switch {
 	case shift > 0:
@@ -257,6 +282,15 @@ func integerText(lit string) (string, bool) {
 		return "-" + trimmed, true
 	}
 	return trimmed, true
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // CredentialFailed records an issuance that did not happen.

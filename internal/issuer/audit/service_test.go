@@ -679,6 +679,18 @@ func TestIntegerSpellingsAreRecognisedAndFractionsAreNot(t *testing.T) {
 		// Bounded: an exponent this long cannot produce a recordable
 		// number, and is refused without being expanded.
 		{"1e-1000000", "1e-1000000"}, {"1e1000000", "1e1000000"},
+
+		// The bound is on how large the exponent is, not on how
+		// verbosely it is written. All of these are valid JSON.
+		{"18e0000", "18"}, {"1.8e+0001", "18"}, {"18e-0000", "18"},
+		{"1e000000000000000000001", "10"},
+
+		// Zero is zero whatever follows the e, and saying so does not
+		// require reading the exponent as a magnitude at all.
+		{"0e1000000", "0"}, {"-0e1000000", "0"}, {"0.0e-1000000", "0"},
+
+		// Not a number: refused outright.
+		{"1e", "1e"}, {"1e+", "1e+"}, {"1ex", "1ex"},
 	} {
 		if got := canonicalNumber(json.Number(c.in)); string(got) != c.want {
 			t.Errorf("canonicalNumber(%s) = %s, want %s", c.in, got, c.want)
