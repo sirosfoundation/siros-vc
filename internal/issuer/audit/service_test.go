@@ -6,6 +6,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -289,12 +291,19 @@ func TestRecordsAreChained(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("got %d records, want 3", len(lines))
 	}
-	var prev string
+	// The link is the hash of the record before it. Checked by
+	// computing that hash, not by seeing that the field is non-empty
+	// and keeps changing - a counter, a timestamp or a random nonce
+	// would satisfy that, and under none of them would removing a
+	// record be detectable, which is the only reason the field exists.
+	jwsOf := make([]string, len(lines))
 	for i, l := range lines {
 		jws, ok := emit.ExtractJWS([]byte(l))
 		if !ok {
 			t.Fatalf("record %d is not a secevent", i)
 		}
+		jwsOf[i] = jws
+
 		rec, err := set.Parse(jws, pub)
 		if err != nil {
 			t.Fatalf("record %d does not verify: %v", i, err)
@@ -303,13 +312,30 @@ func TestRecordsAreChained(t *testing.T) {
 			if rec.Prev != "" {
 				t.Errorf("the first record claims a predecessor: %q", rec.Prev)
 			}
-		} else if rec.Prev == "" {
-			t.Errorf("record %d has no link to the one before it; a deletion would be invisible", i)
-		} else if rec.Prev == prev {
-			t.Errorf("record %d repeats the previous link rather than chaining", i)
+			continue
 		}
-		prev = rec.Prev
+		if want := linkTo(jwsOf[i-1]); rec.Prev != want {
+			t.Errorf("record %d links to %q, want %q - the hash of record %d",
+				i, rec.Prev, want, i-1)
+		}
 	}
+
+	// What the links are for: with the middle record gone, the pair
+	// that survives does not join up.
+	third, err := set.Parse(jwsOf[2], pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Prev == linkTo(jwsOf[0]) {
+		t.Error("the third record links to the first, so deleting the second would leave an intact chain")
+	}
+}
+
+// linkTo is the link a record following this one must carry: the
+// SHA-256 of its compact JWS, hex encoded, as go-siros-set computes it.
+func linkTo(jws string) string {
+	sum := sha256.Sum256([]byte(jws))
+	return hex.EncodeToString(sum[:])
 }
 
 func ptrTo[T any](v T) *T { return &v }
