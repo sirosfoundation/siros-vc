@@ -510,10 +510,24 @@ func TestARejectedClaimPolicyOpensNothing(t *testing.T) {
 // JSON object and returns what the signed record holds for claim n.
 func recordedClaim(t *testing.T, documentData string) any {
 	t.Helper()
+	return recordedClaimSalted(t, documentData, "a-real-salt")
+}
+
+// recordedClaimSalted is recordedClaim with the deployment's salt named,
+// for the tests that are about the salt rather than the number.
+func recordedClaimSalted(t *testing.T, documentData, salt string) any {
+	t.Helper()
+	return recordedClaimsSalted(t, documentData, salt)["n"]
+}
+
+// recordedClaimsSalted returns everything the signed record holds for
+// the claims it was given.
+func recordedClaimsSalted(t *testing.T, documentData, salt string) map[string]any {
+	t.Helper()
 	signer, pub := testSigner(t)
 	path := filepath.Join(t.TempDir(), "audit.log")
 	cfg := cfgWith("file://"+path+"?fsync=always",
-		&model.AuditClaims{Hash: ptrTo(true), Salt: "a-real-salt"}, false)
+		&model.AuditClaims{Hash: ptrTo(true), Salt: salt}, false)
 
 	s, err := New(cfg, signer, "https://issuer.example", testLog(t))
 	if err != nil {
@@ -560,7 +574,7 @@ func recordedClaim(t *testing.T, documentData string) any {
 	if !ok {
 		t.Fatalf("the matched identity carries no claims: %v", identity)
 	}
-	return recorded["n"]
+	return recorded
 }
 
 // TestAnIntegerSpelledAsADecimalHashesLikeTheInteger.
@@ -796,5 +810,64 @@ func TestAnExcludedClaimIsNotNormalised(t *testing.T) {
 	}
 	if got := claims["recorded"]; got != json.Number("18.0") {
 		t.Errorf("the caller's map was modified: recorded = %v", got)
+	}
+}
+
+// TestTheSaltReachesTheDigest.
+//
+// The salt is required at startup, and until now that was all this
+// package checked. An identity claim is a small search space - a
+// personal number has about 1e10 candidates - so an unsalted digest of
+// one is reversible by anyone who can enumerate them, and these records
+// are signed and chained, so a digest written today cannot be taken
+// back. Refusing an empty salt in the configuration means nothing if the
+// value never reaches the hash.
+func TestTheSaltReachesTheDigest(t *testing.T) {
+	const claim = `{"n":"190001011234"}`
+
+	one := recordedClaimSalted(t, claim, "salt-one")
+	two := recordedClaimSalted(t, claim, "salt-two")
+
+	if one == nil || one == "" {
+		t.Fatal("nothing was recorded")
+	}
+	if one == two {
+		t.Errorf("the same claim hashed to %v under two different salts; "+
+			"the salt is not reaching the digest, and the digests are reversible", one)
+	}
+}
+
+// TestOneSaltGivesOneDigest: the other half of the property. A
+// revocation backend matches a subject it already knows by recomputing
+// the digest, so the same claim under the same salt must agree across
+// runs - two processes, two files, two signing keys.
+func TestOneSaltGivesOneDigest(t *testing.T) {
+	const claim = `{"n":"190001011234"}`
+
+	first := recordedClaimSalted(t, claim, "the-deployment-salt")
+	second := recordedClaimSalted(t, claim, "the-deployment-salt")
+
+	if first != second {
+		t.Errorf("the same claim and salt hashed to %v and %v; "+
+			"a consumer could not match a subject it already holds", first, second)
+	}
+}
+
+// TestTwoClaimsDoNotShareADigest: the same value under two names must
+// not collide, or a consumer joining on one claim would match records
+// written about another.
+func TestTwoClaimsDoNotShareADigest(t *testing.T) {
+	const salt = "a-real-salt"
+	const value = "190001011234"
+
+	asN := recordedClaimsSalted(t, `{"n":"`+value+`"}`, salt)["n"]
+	asM := recordedClaimsSalted(t, `{"m":"`+value+`"}`, salt)["m"]
+
+	if asN == nil || asM == nil {
+		t.Fatal("the claim was not recorded")
+	}
+	if asN == asM {
+		t.Errorf("the same value hashed alike under the names n and m (%v); "+
+			"a consumer joining on one claim would match records about another", asN)
 	}
 }
