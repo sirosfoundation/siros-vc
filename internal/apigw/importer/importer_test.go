@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sirosfoundation/siros-vc/internal/apigw/db"
 	"github.com/sirosfoundation/siros-vc/internal/helpers"
@@ -64,6 +65,7 @@ type fakeDatastore struct {
 	replaced []*model.CompleteDocument
 	getByKey func(authenticSource, scope, documentID string) (*model.CompleteDocument, error)
 	save     func(doc *model.CompleteDocument) error
+	replace  func(doc *model.CompleteDocument) error
 
 	// presentExpired holds natural keys whose stored document has passed
 	// its valid_not_after. They occupy their key exactly as present does.
@@ -132,6 +134,9 @@ func (f *fakeDatastore) List(context.Context, *db.ListQuery) ([]*model.DocumentL
 	return nil, nil
 }
 func (f *fakeDatastore) Replace(_ context.Context, doc *model.CompleteDocument) error {
+	if f.replace != nil {
+		return f.replace(doc)
+	}
 	f.replaced = append(f.replaced, doc)
 	return nil
 }
@@ -198,6 +203,74 @@ func TestImportDocuments_ReplaceExistingReplaces(t *testing.T) {
 	assert.Equal(t, "document_id_100", store.replaced[0].Meta.DocumentID)
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, "document_id_101", store.saved[0].Meta.DocumentID)
+}
+
+// Replace writes nothing when the natural key has gone, and reports no
+// error for it: a retention sweep that reached an already-due document
+// between the presence check and the replacement would otherwise lose the
+// regenerated fixture and have the import count it as replaced.
+func TestImportDocuments_ReplaceReSavesADocumentSweptFromUnderIt(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	// The sweep lands here: Replace finds no row and writes nothing.
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.NoError(t, err)
+
+	require.Len(t, store.saved, 1, "the swept document must be re-saved, not silently dropped")
+	assert.Equal(t, "document_id_100", store.saved[0].Meta.DocumentID)
+	assert.True(t, store.present[key], "the fixture is back in the store")
+}
+
+// Every replica importing this file reaches the re-save together when a
+// sweep took the key, and only one insert wins. A loser that reported the
+// uniqueness error would abort the file and leave every later fixture
+// unprocessed - which the first-insert path has always avoided and this
+// one did not.
+func TestImportDocuments_ReSaveLosesTheRaceAndCarriesOn(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+	// Another replica's re-save lands first: this one fails on the
+	// unique key, and the follow-up presence check finds the fixture
+	// already back.
+	store.save = func(d *model.CompleteDocument) error {
+		store.present[naturalKey(d.Meta.AuthenticSource, d.Meta.Scope, d.Meta.DocumentID)] = true
+		return errors.New("duplicate key")
+	}
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.NoError(t, err, "losing the re-save race is not an import failure")
+	assert.True(t, store.present[key], "the fixture is in the store, which is all the import wanted")
+}
+
+// The same re-save with the key still absent is a real failure.
+func TestImportDocuments_ReSaveErrorPropagates(t *testing.T) {
+	path := writeDocsFile(t, map[string]*model.CompleteDocument{"100": doc("100")})
+	key := naturalKey("Ladok", "microcredential", "document_id_100")
+	boom := errors.New("disk full")
+	store := &fakeDatastore{present: map[string]bool{key: true}}
+	store.replace = func(doc *model.CompleteDocument) error {
+		delete(store.present, key)
+		store.replaced = append(store.replaced, doc)
+		return nil
+	}
+	store.save = func(*model.CompleteDocument) error { return boom }
+
+	err := importDocuments(context.Background(), path, "microcredential", nil, true, store, logger.NewSimple("test"))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, boom)
 }
 
 func TestImportDocuments_LookupErrorPropagates(t *testing.T) {
@@ -353,4 +426,22 @@ func TestImportDocuments_ReplacesExistingExpired(t *testing.T) {
 	assert.Empty(t, store.saved, "an existing key is replaced, not inserted")
 	require.Len(t, store.replaced, 1)
 	assert.Equal(t, "document_id_100", store.replaced[0].Meta.DocumentID)
+}
+
+// The importer never issues or sweeps; these exist so the fake satisfies
+// db.DatastoreStore.
+func (f *fakeDatastore) MarkIssued(_ context.Context, _ *model.MetaData, _ db.Issuance) error {
+	return nil
+}
+
+func (f *fakeDatastore) SweepExpired(_ context.Context, _ time.Time, _ db.RetentionScopes) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+func (f *fakeDatastore) BackfillDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+func (f *fakeDatastore) ClearDeadlines(_ context.Context, _ db.RetentionScopes, _ int64) (int64, int64, error) {
+	return 0, 0, nil
 }

@@ -53,6 +53,79 @@ type DatastoreStore interface {
 	DeleteByKey(ctx context.Context, authenticSource, scope, documentID string) error
 	Search(ctx context.Context, query *SearchDocumentsQuery) ([]*model.CompleteDocument, error)
 	ListAuthenticSources(ctx context.Context) ([]string, error)
+
+	// MarkIssued recomputes a document's deletion deadline now that an
+	// issuance has completed, for the on_issuance anchor. A scope whose
+	// retention has no such rule is left alone.
+	//
+	// A document that has never been issued may have its deadline
+	// shortened: it carries the expiry-only one its save stamped, and
+	// retention takes the earliest deadline any rule produces, so under
+	// "on_issuance+7D, on_expiry+30D" the issuance rule is entitled to
+	// win. Once it has been issued the deadline only moves later,
+	// because a deadline is a promise made to a live authorization
+	// context and two contexts can hold one document - the later
+	// issuance's context may well end sooner than the earlier one's.
+	// Implementations hold the stored deadline against the new one and
+	// keep the furthest, which also refuses an issuance that read early
+	// and landed late.
+	MarkIssued(ctx context.Context, meta *model.MetaData, issuance Issuance) error
+
+	// ClearDeadlines removes the deletion deadline from up to limit
+	// documents in the selected scopes that carry one, and returns how
+	// many it cleared and how many it selected.
+	//
+	// It is what makes a scope moved to "indefinite" mean what it says.
+	// A deadline is stamped under the configuration in force when the
+	// document was written or issued, and nothing recomputes it
+	// afterwards, so without this the documents of a scope the operator
+	// has just told the deployment to keep are still carrying deadlines
+	// the sweep would act on.
+	//
+	// It withdraws the record that the deadline was issuance-anchored
+	// along with the deadline itself, so a scope moved to "indefinite"
+	// and later back to a timed policy behaves like one that was never
+	// issued rather than one whose on_issuance rule is dead.
+	ClearDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (cleared, selected int64, err error)
+
+	// SweepExpired removes documents whose deletion deadline has passed
+	// in the selected scopes, and returns how many went and how many it
+	// selected. Idempotent, and safe to call from several replicas at
+	// once: a row deleted by one is simply not found by the next.
+	//
+	// The selection is what keeps a scope moved to "indefinite" from
+	// being swept on a deadline stamped before the move. An empty
+	// selection sweeps nothing rather than everything.
+	//
+	// The two counts differ, and only the second says whether there is
+	// more to do - the same reason BackfillDeadlines returns both. Two
+	// replicas select the same due documents and delete roughly half
+	// each, so a short count of deletions means nothing; a short
+	// selection means there is no more.
+	SweepExpired(ctx context.Context, now time.Time, scopes RetentionScopes) (deleted, selected int64, err error)
+
+	// BackfillDeadlines stamps a deletion deadline on up to limit
+	// documents in the selected scopes that have a valid_not_after but
+	// no deadline yet, and returns how many it stamped and how many it
+	// selected.
+	//
+	// Retention is stamped when a document is written or issued, so
+	// without this a deployment that turns retention on keeps every
+	// document already in the datastore for ever - which is most of
+	// them, and exactly the documents an operator turning it on means to
+	// reach.
+	//
+	// Only on_expiry can be reconstructed: valid_not_after is on the
+	// document, while the time a past issuance happened was never
+	// recorded. Callers therefore select only scopes carrying an
+	// on_expiry rule, which also guarantees every selected document gets
+	// a deadline and the pass makes progress.
+	//
+	// The two counts differ, and only the second says whether there is
+	// more to do. A document selected here can be stamped by another
+	// replica before this one gets to it, so a short count of successful
+	// updates means nothing; a short selection means there is no more.
+	BackfillDeadlines(ctx context.Context, scopes RetentionScopes, limit int64) (stamped, selected int64, err error)
 }
 
 // IdentityMappingStore defines the interface for identity mapping operations
