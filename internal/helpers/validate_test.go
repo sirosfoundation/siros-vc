@@ -970,3 +970,46 @@ func TestEmbeddedPresentationRequiresAnOrigin(t *testing.T) {
 		assert.Contains(t, err.Error(), "embedded_presentation_allowed_origins_required")
 	})
 }
+
+// Audit claims carry identity into records that are signed and
+// hash-chained, so what goes in cannot be taken out afterwards. There is no
+// value to assume on the deployment's behalf: a salt cannot be invented, and
+// writing identities in the clear is a choice to make out loud. The audit
+// service refuses a nil policy at construction; the tag makes configuration
+// loading refuse it first, which is also what makes the generated
+// configuration reference call the field required when enabled.
+func TestAuditLogClaimsValidation(t *testing.T) {
+	validate, err := NewValidator()
+	require.NoError(t, err)
+
+	t.Run("enabled without claims fails", func(t *testing.T) {
+		cfg := model.AuditLog{Enable: true, Destination: "stderr"}
+		err := validate.Struct(cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "required_if")
+	})
+
+	t.Run("enabled with claims is valid", func(t *testing.T) {
+		cfg := model.AuditLog{
+			Enable:      true,
+			Destination: "stderr",
+			Claims:      &model.AuditClaims{Salt: "a-deployment-salt"},
+		}
+		assert.NoError(t, validate.Struct(cfg))
+	})
+
+	t.Run("disabled without claims is valid", func(t *testing.T) {
+		cfg := model.AuditLog{Enable: false}
+		assert.NoError(t, validate.Struct(cfg))
+	})
+
+	// The destination is no longer required_if: it defaults to stderr, and a
+	// tag demanding a value would make that default unreachable.
+	t.Run("enabled without a destination is valid", func(t *testing.T) {
+		cfg := model.AuditLog{
+			Enable: true,
+			Claims: &model.AuditClaims{Salt: "a-deployment-salt"},
+		}
+		assert.NoError(t, validate.Struct(cfg))
+	})
+}

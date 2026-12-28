@@ -51,6 +51,7 @@ require (
 	github.com/russellhaering/goxmldsig v1.6.1
 	github.com/sirosfoundation/go-cryptoutil v0.15.0
 	github.com/sirosfoundation/go-cryptoutil/ed448 v0.15.0
+	github.com/sirosfoundation/go-siros-set v0.4.0
 	github.com/sirosfoundation/go-spocp v0.1.0
 	github.com/sirosfoundation/go-trust v0.34.0
 	github.com/sirosfoundation/go-ts11client v0.0.0-20260821071625-a8d5997107d0

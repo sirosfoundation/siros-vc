@@ -123,3 +123,19 @@ func normalizeECDSASignature(sig []byte, pub *ecdsa.PublicKey, digest []byte) ([
 
 	return EncodeECDSASignature(parsed.R, parsed.S, pub.Curve)
 }
+
+// NormalizeECDSASignature returns an IEEE P1363 signature for a JWS,
+// accepting either P1363 or ASN.1 DER, and telling them apart by
+// verification rather than by length.
+//
+// Exported because the opaque signer in pkg/jose needs exactly this and
+// must not have its own version of it: deciding the encoding by length
+// alone is wrong in the same rare way wherever it is written, and a
+// second copy is a second place for it to be wrong. See
+// normalizeECDSASignature for why length is not enough.
+//
+// digest is what was signed: the hash the algorithm calls for, over the
+// signing input.
+func NormalizeECDSASignature(sig []byte, pub *ecdsa.PublicKey, digest []byte) ([]byte, error) {
+	return normalizeECDSASignature(sig, pub, digest)
+}
