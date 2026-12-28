@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -376,5 +377,63 @@ func TestAFailedStartupClosesTheAuditLog(t *testing.T) {
 	// must leave the sink open for the issuer to write to.
 	if !strings.Contains(after, "if err == nil {") && !strings.Contains(after, "if err != nil {") {
 		t.Error("the close is not conditional on New having failed")
+	}
+}
+
+// TestAnUndeliverableIssuanceIsRefusedOnlyWhenFailClosed is the companion
+// to TestAnUnauditedIssuanceIsRefusedOnlyWhenFailClosed, for the failure
+// that one cannot reach.
+//
+// That test withholds the status entry, so the record is refused before a
+// sink ever sees it. But the reason a deployment under an audit obligation
+// turns fail_closed on is the collector going down, and there the record is
+// built and signed and only the delivery fails. recordIssuance names "a
+// sink's write failure" among the causes it deliberately keeps out of the
+// wallet's error - so that path is intended, and this pins that it behaves
+// the same way: refused when fail_closed, issued when not.
+func TestAnUndeliverableIssuanceIsRefusedOnlyWhenFailClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failClosed bool
+		wantErr    bool
+	}{
+		"fail open issues a credential the collector never got": {false, false},
+		"fail closed refuses it":                                {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Client{audit: deadCollectorTestAudit(t, tc.failClosed), log: testLogger(t)}
+
+			// A complete, valid issuance: the status entry is present and
+			// the index addresses a real bitstring position, so nothing
+			// here can fail on the way to the sink.
+			err := c.recordIssuance(issuedCredential{
+				Format:       "dc+sd-jwt",
+				Type:         "urn:eudi:pid:1",
+				Scope:        "pid",
+				DocumentData: []byte(`{"given_name":"Ada"}`),
+			}, &apiv1_registry.TokenStatusListAddStatusReply{
+				Index:         42,
+				StatusListUri: "https://status.example/lists/7",
+			})
+
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("fail_closed is on, so an issuance whose record could not be delivered must be refused")
+				}
+				// The wallet is told what happened and nothing about the
+				// collector, the socket or the path.
+				if !errors.Is(err, errAuditRefused) {
+					t.Fatalf("the refusal must be errAuditRefused, got: %v", err)
+				}
+				for _, leak := range []string{"socket", "unix", "/tmp", "pipe"} {
+					if strings.Contains(strings.ToLower(err.Error()), leak) {
+						t.Errorf("the error names internal structure (%q): %v", leak, err)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("fail_closed is off, so the issuance must proceed: %v", err)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +159,60 @@ func testPKISigner(t *testing.T) *pki.SoftwareSigner {
 	s, err := pki.NewSoftwareSigner(k, "audit-key")
 	if err != nil {
 		t.Fatal(err)
+	}
+	return s
+}
+
+// deadCollectorTestAudit builds an enabled audit service whose collector
+// accepted the connection at startup and then went away.
+//
+// The stderr helpers above fail a record before it is ever handed to a
+// sink, so what they exercise is record construction. The failure a
+// fail_closed deployment actually buys protection against is the other
+// one: the record was built and signed, and could not be delivered. A
+// unix socket is the cheap way to stage it, because emit dials it while
+// the service is being built - so construction succeeds exactly as it
+// would in production, and only the write fails.
+func deadCollectorTestAudit(t *testing.T, failClosed bool) *audit.Service {
+	t.Helper()
+
+	// Not t.TempDir(): sun_path is about 108 bytes, and a temp directory
+	// named after a long subtest overruns it.
+	dir, err := os.MkdirTemp("", "audit-collector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	sock := filepath.Join(dir, "c.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("staging the collector socket: %v", err)
+	}
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		accepted <- conn
+	}()
+
+	s := testAudit(t, "unix://"+sock, failClosed)
+
+	conn, ok := <-accepted
+	if !ok {
+		t.Fatal("the collector never accepted the audit connection")
+	}
+	// The collector goes away with the record still to come: the next
+	// write to a stream socket whose peer has closed fails.
+	if err := conn.Close(); err != nil {
+		t.Fatalf("closing the collector connection: %v", err)
+	}
+	if err := ln.Close(); err != nil {
+		t.Fatalf("closing the collector listener: %v", err)
 	}
 	return s
 }
