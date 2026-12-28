@@ -363,3 +363,21 @@ func TestCheckIssuancePolicies(t *testing.T) {
 		require.NoError(t, checkIssuancePolicies(withAssertionPolicy(&model.IssuancePolicy{}), "verifier"))
 	})
 }
+
+// Issue #125 settled the audit destination as configuration with stderr as
+// its default, so enabling audit logging and naming nothing has to produce a
+// working stream rather than a startup failure. go-siros-set's
+// emit.FromConfig maps "" to stderr itself, but a required_if tag here would
+// reject the empty value before that code is ever reached - so the default
+// has to be applied on this side.
+func TestAuditLogDestinationDefault(t *testing.T) {
+	cfg := &model.Cfg{
+		Issuer: &model.Issuer{
+			AuditLog: &model.AuditLog{Enable: true},
+		},
+	}
+	require.NoError(t, defaults.Set(cfg))
+
+	assert.Equal(t, "stderr", cfg.Issuer.AuditLog.Destination,
+		"enabling audit logging without naming a destination writes to stderr")
+}

@@ -1028,18 +1028,27 @@ type AuditLog struct {
 	// Destination is where records go, in go-siros-set's grammar:
 	// stderr, stdout, file:///path (optionally ?fsync=always or
 	// ?fsync=interval:30s), unix:///path/to.sock, or https://collector.
-	// It is validated and connected at startup, so a deployment that
-	// named something unusable finds out then rather than at the first
-	// audited operation.
-	Destination string `yaml:"destination" validate:"required_if=Enable true" doc_example:"file:///var/log/siros/audit-set.log?fsync=interval:30s"`
+	// Defaults to stderr, so enabling audit logging alone produces a
+	// working stream that a container runtime already collects; a
+	// deployment that wants durability names a file:// or unix://
+	// destination. It is validated and connected at startup, so a
+	// deployment that named something unusable finds out then rather
+	// than at the first audited operation.
+	Destination string `yaml:"destination" default:"stderr" doc_example:"file:///var/log/siros/audit-set.log?fsync=interval:30s"`
 	// FailClosed refuses an operation whose audit record could not be
 	// written. Off by default: for most deployments an unaudited
 	// issuance beats a refused one. Turn it on where the audit trail is
 	// a requirement rather than a diagnostic.
 	FailClosed bool `yaml:"fail_closed" default:"false"`
 	// Claims controls which matched identity claims enter a
-	// credential:issued record, and in what form.
-	Claims *AuditClaims `yaml:"claims" validate:"omitempty"`
+	// credential:issued record, and in what form. Required whenever
+	// audit logging is enabled: there is no safe value to assume here,
+	// because a salt cannot be invented and writing identities in the
+	// clear is a decision a deployment should make out loud. Say
+	// hash: true with a nonempty salt to record matched identities as
+	// salted digests, or hash: false with include naming the claims to
+	// record in the clear.
+	Claims *AuditClaims `yaml:"claims" validate:"required_if=Enable true"`
 }
 
 // AuditClaims decides how the identity an issuer matched is written into
