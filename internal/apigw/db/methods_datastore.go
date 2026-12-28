@@ -56,9 +56,18 @@ func (c *DatastoreColl) createIndex(ctx context.Context) error {
 	//
 	// The sweep deletes through this index instead, naming every document
 	// it removes. The index is what keeps that sweep's query cheap.
+	//
+	// meta.valid_not_after is the second key part for the backfill, which
+	// reads the other end of the same index: the documents with no
+	// deadline yet, in validity order, a batch at a time. On the leading
+	// key alone that sort has no index behind it, so each batch sorts the
+	// whole unstamped backlog again - draining N legacy documents sorts
+	// them N/500 times. With the second key the batch is read in order
+	// and the scan stops at the limit.
 	indexDeleteAfter := mongo.IndexModel{
 		Keys: bson.D{
 			bson.E{Key: "meta.delete_after", Value: 1},
+			bson.E{Key: "meta.valid_not_after", Value: 1},
 		},
 		Options: options.Index().SetName("datastore_delete_after"),
 	}
@@ -533,6 +542,14 @@ func (c *DatastoreColl) ListAuthenticSources(ctx context.Context) ([]string, err
 func (c *DatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData, issuance Issuance) error {
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:datastore:markIssued")
 	defer span.End()
+
+	// Asked before the read: under the default - on_expiry - and under
+	// indefinite there is nothing an issuance can answer, and the
+	// document load below is then pure cost on every successful
+	// credential response.
+	if issuanceRule, err := scopeHasIssuanceRule(c.Service.cfg, meta.Scope); err != nil || !issuanceRule {
+		return err
+	}
 
 	stored, err := c.GetByKeyIncludingExpired(ctx, meta.AuthenticSource, meta.Scope, meta.DocumentID)
 	if err != nil {

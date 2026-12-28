@@ -807,6 +807,14 @@ func (c *SQLDatastoreColl) MarkIssued(ctx context.Context, meta *model.MetaData,
 	ctx, span := c.Service.tracer.Start(ctx, "db:vc:sql:datastore:markIssued")
 	defer span.End()
 
+	// Asked before the read: under the default - on_expiry - and under
+	// indefinite there is nothing an issuance can answer, and the
+	// document load below is then pure cost on every successful
+	// credential response.
+	if issuanceRule, err := scopeHasIssuanceRule(c.Service.cfg, meta.Scope); err != nil || !issuanceRule {
+		return err
+	}
+
 	stored, err := c.GetByKeyIncludingExpired(ctx, meta.AuthenticSource, meta.Scope, meta.DocumentID)
 	if err != nil {
 		return err

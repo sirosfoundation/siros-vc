@@ -13,6 +13,7 @@ import (
 	"github.com/creasty/defaults"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // retentionCfg is a configuration whose datastore default is the given
@@ -724,6 +725,73 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 		require.Error(t, err)
 	})
 
+	// The case above builds the replacement with mkDoc, so its metadata
+	// carries no stamp whatever the store does with it. A caller that
+	// fetched the document first, changed it and wrote it back hands
+	// Replace a stamp, and the two stores disagreed about it: the SQL
+	// statement sets issued_at = NULL explicitly, while the Mongo one
+	// serialises the metadata it is given, old stamp included.
+	t.Run("a replacement built from the fetched document does not carry its stamp", func(t *testing.T) {
+		store := newStore("on_issuance+7D, on_expiry+30D")
+		validity := time.Now().UTC().Add(72 * time.Hour)
+		doc := mkDoc("RET-REFETCH", "refetch-scope", "doc", []string{"ret-id"}, map[string]any{"n": "40"})
+		doc.Meta.ValidNotAfter = &validity
+		require.NoError(t, store.Save(ctx, doc))
+		require.NoError(t, store.MarkIssued(ctx, doc.Meta, Issuance{At: time.Now().UTC()}))
+
+		fetched, err := store.GetByKeyIncludingExpired(ctx, "RET-REFETCH", "refetch-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, fetched.Meta.IssuedAt, "the issuance must be readable, or this proves nothing")
+
+		// What an edit-and-write-back looks like: the document that
+		// goes to Replace is the one that came out of the store.
+		fetched.DocumentData = map[string]any{"n": "41"}
+		require.NoError(t, store.Replace(ctx, fetched))
+
+		reset, err := store.GetByKeyIncludingExpired(ctx, "RET-REFETCH", "refetch-scope", "doc")
+		require.NoError(t, err)
+		assert.Nil(t, reset.Meta.IssuedAt, "the replacement is not the content that was issued")
+		require.NotNil(t, reset.Meta.DeleteAfter)
+		require.WithinDuration(t, validity.AddDate(0, 0, 30), *reset.Meta.DeleteAfter, time.Second,
+			"the replacement is back on the expiry-only deadline")
+
+		// Only a document that has never been issued may have its
+		// deadline shortened, so this lands if and only if the stamp
+		// went with the content.
+		at := time.Now().UTC()
+		require.NoError(t, store.MarkIssued(ctx, reset.Meta, Issuance{At: at}))
+
+		stored, err := store.GetByKeyIncludingExpired(ctx, "RET-REFETCH", "refetch-scope", "doc")
+		require.NoError(t, err)
+		require.NotNil(t, stored.Meta.DeleteAfter)
+		assert.WithinDuration(t, at.AddDate(0, 0, 7), *stored.Meta.DeleteAfter, time.Second,
+			"the replacement's own first issuance must be applied")
+	})
+
+	// Asked of a document that is not there, so the read is the whole
+	// observable: a store that loads before consulting the policy fails,
+	// and one that consults it first has nothing to do and says so.
+	// Under the default - on_expiry - this read is on every successful
+	// credential response.
+	t.Run("an issuance reads nothing when no rule can use it", func(t *testing.T) {
+		missing := &model.MetaData{
+			AuthenticSource: "RET-NOREAD",
+			Scope:           "noread-scope",
+			DocumentID:      "not-in-the-datastore",
+		}
+		at := time.Now().UTC()
+
+		assert.NoError(t, newStore("on_expiry+30D").MarkIssued(ctx, missing, Issuance{At: at}),
+			"on_expiry has no issuance rule, so there is nothing to read the document for")
+		assert.NoError(t, newStore("indefinite").MarkIssued(ctx, missing, Issuance{At: at}),
+			"indefinite schedules nothing at all")
+
+		// The counterpart, so the two cases above cannot pass by the
+		// store simply never reading.
+		assert.Error(t, newStore("on_issuance+7D").MarkIssued(ctx, missing, Issuance{At: at}),
+			"an issuance rule has to read the document, and this one is not there")
+	})
+
 	// A replaced document is new content, so its deadline follows what it
 	// now holds rather than what it used to.
 	t.Run("replacing a document recomputes its deadline", func(t *testing.T) {
@@ -747,6 +815,20 @@ func testDatastoreRetentionContract(t *testing.T, newStore func(retention string
 func TestDatastoreRetention_Postgres(t *testing.T) {
 	sqlDB, dialect := sqltest.StartPostgres(t)
 
+	// The sweep's index is partial on "delete_after IS NOT NULL", which
+	// is exactly the rows the backfill does not want. Without one of its
+	// own the backfill's "delete_after IS NULL ... ORDER BY
+	// valid_not_after" is a sequential scan and a sort of the whole
+	// unstamped backlog, once per 500-row batch.
+	t.Run("the backfill's candidates are indexed", func(t *testing.T) {
+		var def string
+		require.NoError(t, sqlDB.QueryRowContext(t.Context(),
+			`SELECT indexdef FROM pg_indexes WHERE tablename = 'datastore' AND indexname = 'datastore_backfill_pending'`,
+		).Scan(&def), "migration 000012 must create the backfill index")
+		assert.Contains(t, def, "valid_not_after", "the backfill's ORDER BY must be the index's key")
+		assert.Contains(t, def, "delete_after IS NULL", "and it must be partial on the rows the backfill selects")
+	})
+
 	testDatastoreRetentionContract(t, func(retention string) DatastoreStore {
 		svc := newTestService(t)
 		svc.cfg = retentionCfg(retention)
@@ -756,6 +838,30 @@ func TestDatastoreRetention_Postgres(t *testing.T) {
 
 func TestDatastoreRetention_MariaDB(t *testing.T) {
 	sqlDB, dialect := sqltest.StartMariaDB(t)
+
+	// MariaDB has no partial index, so the sweep and the backfill share
+	// one: delete_after leads for the sweep, valid_not_after follows so
+	// the backfill reads its batch in order instead of filesorting the
+	// whole unstamped backlog for each one.
+	t.Run("the backfill's candidates are indexed", func(t *testing.T) {
+		rows, err := sqlDB.QueryContext(t.Context(),
+			`SELECT COLUMN_NAME FROM information_schema.STATISTICS
+			 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'datastore'
+			   AND INDEX_NAME = 'datastore_delete_after'
+			 ORDER BY SEQ_IN_INDEX`)
+		require.NoError(t, err)
+		defer rows.Close()
+
+		var cols []string
+		for rows.Next() {
+			var col string
+			require.NoError(t, rows.Scan(&col))
+			cols = append(cols, col)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{"delete_after", "valid_not_after"}, cols,
+			"the order is the point: the sweep seeks on the first key, the backfill reads the second in order")
+	})
 
 	testDatastoreRetentionContract(t, func(retention string) DatastoreStore {
 		svc := newTestService(t)
@@ -767,6 +873,52 @@ func TestDatastoreRetention_MariaDB(t *testing.T) {
 func TestDatastoreRetention_Mongo(t *testing.T) {
 	client, cleanup := startMongoContainerForTest(t)
 	defer cleanup()
+
+	// The same two keys as the SQL stores carry, for the same reason:
+	// the sweep seeks on the deadline, the backfill reads the documents
+	// that have none in validity order. Without the second key that sort
+	// has no index behind it and each batch sorts the backlog again.
+	t.Run("the backfill's candidates are indexed", func(t *testing.T) {
+		var mongoCfg model.Mongo
+		require.NoError(t, defaults.Set(&mongoCfg))
+		log := testsupport.TestLogger(t)
+		store := &DatastoreColl{
+			Service: &Service{
+				MongoClient: client,
+				cfg:         retentionCfg("on_expiry"),
+				tracer:      tracertest.New(t, nil, log, "apigw-db-retention-index-test"),
+				log:         log,
+			},
+			Coll: client.Database(mongoCfg.APIGWDatabaseName).Collection("datastore"),
+			log:  log,
+		}
+		require.NoError(t, store.createIndex(t.Context()))
+
+		cursor, err := store.Coll.Indexes().List(t.Context())
+		require.NoError(t, err)
+		var indexes []struct {
+			Name string   `bson:"name"`
+			Key  bson.Raw `bson:"key"`
+		}
+		require.NoError(t, cursor.All(t.Context(), &indexes))
+
+		var keys []string
+		found := false
+		for _, idx := range indexes {
+			if idx.Name != "datastore_delete_after" {
+				continue
+			}
+			found = true
+			elems, err := idx.Key.Elements()
+			require.NoError(t, err)
+			for _, e := range elems {
+				keys = append(keys, e.Key())
+			}
+		}
+		require.True(t, found, "createIndex must still declare the deadline index")
+		assert.Equal(t, []string{"meta.delete_after", "meta.valid_not_after"}, keys,
+			"the order is the point: the sweep seeks on the first key, the backfill reads the second in order")
+	})
 
 	testDatastoreRetentionContract(t, func(retention string) DatastoreStore {
 		var mongoCfg model.Mongo

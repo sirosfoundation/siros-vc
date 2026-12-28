@@ -43,6 +43,37 @@ type Issuance struct {
 	Horizon time.Time
 }
 
+// scopeHasIssuanceRule reports whether a scope's retention carries an
+// on_issuance rule, which is the whole of what a completed issuance can
+// answer.
+//
+// It reads the configuration and nothing else, so MarkIssued can ask
+// before it reads the document. Under the default - on_expiry, and under
+// indefinite - the answer is no, and every successful credential response
+// would otherwise load the full document and its identity mappings only
+// for deletionDeadline to reach the same conclusion from the scope it was
+// given at the start. The read is on the issuance path, so it is paid per
+// credential.
+//
+// deletionDeadline makes the same decision for itself; this is that
+// condition asked early, not a second copy of the policy.
+func scopeHasIssuanceRule(cfg *model.Cfg, scope string) (bool, error) {
+	// nil APIGW is no retention configuration at all, for the reason
+	// deletionDeadline gives.
+	if cfg == nil || cfg.APIGW == nil {
+		return false, nil
+	}
+	retention, err := cfg.APIGW.DataSources.Datastore.RetentionForScope(scope)
+	if err != nil {
+		return false, err
+	}
+	if retention.Indefinite() {
+		return false, nil
+	}
+	_, ok := retention.RuleFor(model.RetentionOnIssuance)
+	return ok, nil
+}
+
 func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuance *Issuance) (*time.Time, error) {
 	// cfg.APIGW is nil on the issuer and registry, which share this
 	// package's Service, and in a hand-built test config. No APIGW
@@ -113,6 +144,19 @@ func deletionDeadline(cfg *model.Cfg, meta *model.MetaData, issuance *Issuance) 
 // it a different document, and deriving its retention from what it now
 // holds is the honest reading. Under the default that moves nothing, since
 // the deadline comes from valid_not_after either way.
+//
+// The issuance stamp goes with the deadline, and is cleared here rather
+// than in each store's statement. issued_at exists only to say that the
+// deadline beside it is a promise made to an authorization context, so a
+// stamp that outlives the deadline it ordered describes nothing - and
+// MarkIssued reads it as one, refusing to shorten a deadline the stamp
+// says was already issued. The two stores wrote the field differently: the
+// SQL replacement set issued_at = NULL in its own UPDATE, while the Mongo
+// one serialises meta wholesale, so a caller that passed a document it had
+// just fetched carried the old stamp into the replacement on one backend
+// and not the other. Clearing it alongside the deadline is one answer for
+// both, and leaves the SQL statement's explicit NULL saying the same thing
+// twice rather than disagreeing.
 func stampDeletionDeadline(cfg *model.Cfg, doc *model.CompleteDocument) error {
 	if doc == nil || doc.Meta == nil {
 		return nil
@@ -122,6 +166,7 @@ func stampDeletionDeadline(cfg *model.Cfg, doc *model.CompleteDocument) error {
 		return err
 	}
 	doc.Meta.DeleteAfter = deadline
+	doc.Meta.IssuedAt = nil
 	return nil
 }
 
