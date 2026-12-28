@@ -49,9 +49,6 @@ func TestV2WalletProofsAtVerifier(t *testing.T) {
 				cfg.NymAuth = model.NymAuthVerifier{
 					Enable: true, V2: &model.NymAuthV2{CircuitDir: filepath.Join(os.Getenv("ZKP_GO_BUNDLE"), "artifacts", "longfellow-v2")},
 				}
-				if os.Getenv("NYMV2_BUNDLE") == "1" {
-					cfg.NymAuth.V2.CircuitDir = ""
-				}
 				c.nymAuthCircuits, err = circuits.NewVerifierAllowlist(t.Context(), cfg)
 				require.NoError(t, err)
 				c.registerCircuitBackends()

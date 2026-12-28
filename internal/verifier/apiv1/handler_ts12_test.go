@@ -161,10 +161,10 @@ func TestBuildPaymentTransactionData_RequiresVCTValues(t *testing.T) {
 	client := newSigningTestClient(t)
 	client.cfg.Verifier.TS12.Enable = true
 	dcql := scaDCQL("sca")
-	_, err := client.buildPaymentTransactionData(testPayment(), dcql)
+	_, err := client.buildTransactionData(&UIInteractionRequest{Payment: testPayment(), DCQLQuery: dcql})
 	require.NoError(t, err)
 	dcql.Credentials[0].Meta.VCTValues = nil
-	_, err = client.buildPaymentTransactionData(testPayment(), dcql)
+	_, err = client.buildTransactionData(&UIInteractionRequest{Payment: testPayment(), DCQLQuery: dcql})
 	require.Error(t, err)
 }
 
@@ -201,4 +201,23 @@ func TestPaymentAmount_DecodesNumbersAndStringsWithoutJudging(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(`{"amount":`+in+`}`), &p), in)
 		assert.Equal(t, PaymentAmount(want), p.Amount, in)
 	}
+}
+
+func TestLoginRiskRequiresAFreshUnambiguousAction(t *testing.T) {
+	client := newSigningTestClient(t)
+	client.cfg.Verifier.TS12.Enable = true
+	risk := &UILoginRiskRequest{}
+	req := &UIInteractionRequest{DCQLQuery: scaDCQL("user"), LoginRisk: risk}
+	_, err := client.UIInteraction(t.Context(), req)
+	require.Error(t, err)
+	risk.Action = "Update postal address"
+	first, err := client.UIInteraction(t.Context(), req)
+	require.NoError(t, err)
+	req.SessionID = first.SessionID
+	second, err := client.UIInteraction(t.Context(), req)
+	require.NoError(t, err)
+	require.NotEqual(t, first.SessionID, second.SessionID)
+	req.Payment = testPayment()
+	_, err = client.UIInteraction(t.Context(), req)
+	require.Error(t, err)
 }

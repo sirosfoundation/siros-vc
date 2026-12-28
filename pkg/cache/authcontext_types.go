@@ -381,6 +381,10 @@ type AuthorizationContext struct {
 	// never minted a DC API object, and falls back to the configuration.
 	ZkDCAPIOrigin string `json:"zk_dc_api_origin,omitempty" bson:"zk_dc_api_origin,omitempty"`
 
+	// DCAPIRefusalToken binds a plain refusal to the initiating page.
+	// It never appears in the QR, the request object or the wallet response.
+	DCAPIRefusalToken string `json:"dc_api_refusal_token,omitempty" bson:"dc_api_refusal_token,omitempty"`
+
 	// DCQLQueryExact carries the same query as JSON text, which is the
 	// only representation that keeps its numbers.
 	//

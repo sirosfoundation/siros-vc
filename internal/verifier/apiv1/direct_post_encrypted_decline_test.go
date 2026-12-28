@@ -66,3 +66,30 @@ func TestVerificationDirectPostRecordsAnEncryptedDecline(t *testing.T) {
 	assert.Equal(t, "access_denied", stored.Error)
 	assert.Equal(t, "the user declined to present", stored.ErrorDescription)
 }
+
+func TestDCAPIEncryptedDeclineMatchesTheResponseKey(t *testing.T) {
+	ctx := t.Context()
+	client, session := declineClient(t, "link-state")
+	client.cfg.Verifier.DigitalCredentials.Enable = true
+	session.ZkDCAPIOrigin = "https://shop.example.org"
+	session.EphemeralEncryptionKeyID = "dc-response-key"
+	require.NoError(t, client.cacheService.AuthContext.Save(ctx, session))
+	_, pub, err := client.ephemeralEncryptionKey(ctx, session.EphemeralEncryptionKeyID)
+	require.NoError(t, err)
+	send := func(dc bool, body string) (*VerificationDirectPostResponse, error) {
+		response, err := jwe.Encrypt([]byte(body), jwe.WithKey(jwa.ECDH_ES(), pub),
+			jwe.WithContentEncryption(jwa.A256GCM()))
+		require.NoError(t, err)
+		return client.VerificationDirectPost(ctx, &VerificationDirectPostRequest{Response: string(response), DCAPI: dc})
+	}
+
+	const refusal = `{"error":"access_denied"}`
+	_, err = send(false, refusal)
+	require.Error(t, err)
+	_, err = send(true, `{"error":"access_denied","state":"another-session"}`)
+	require.Error(t, err)
+	reply, err := send(true, refusal)
+	require.NoError(t, err)
+	require.True(t, reply.Declined)
+	require.Equal(t, "access_denied", reply.Error)
+}

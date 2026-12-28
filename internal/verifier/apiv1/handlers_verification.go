@@ -3,6 +3,7 @@ package apiv1
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -110,8 +111,9 @@ type VerificationDirectPostRequest struct {
 	// the transcript comes from configuration, never from the caller, so a
 	// caller that sets this wrongly only fails its own verification. It
 	// cannot choose what the presentation is checked against.
-	DCAPI     bool   `json:"dc_api" form:"dc_api"`
-	SessionID string `json:"-"` // Set by HTTP layer if same-device flow
+	DCAPI             bool   `json:"dc_api" form:"dc_api"`
+	SessionID         string `json:"-" form:"-"` // Set by the HTTP layer.
+	DCAPIRefusalToken string `json:"-" form:"-"`
 }
 
 func (v *VerificationDirectPostRequest) GetKID() (string, error) {
@@ -163,9 +165,7 @@ type VerificationDirectPostResponse struct {
 // end a session they know nothing about, and silently ignoring one
 // would leave the real session pending while answering 200.
 //
-// Nothing of the wallet's text is echoed back to the caller: the reply
-// carries only the redirect, and the error reaches the operator through
-// the session, not through this response body.
+// Same-device wallets can return to the stored session after a refusal.
 func (c *Client) directPostError(ctx context.Context, code, description, state string) (*VerificationDirectPostResponse, error) {
 	if state == "" {
 		return nil, helpers.NewErrorDetailsWithStatus("invalid_request",
@@ -192,6 +192,11 @@ func (c *Client) directPostError(ctx context.Context, code, description, state s
 			"the session could not be looked up; retry", http.StatusServiceUnavailable)
 	}
 
+	return c.recordWalletError(ctx, authCtx, code, description)
+}
+
+func (c *Client) recordWalletError(ctx context.Context, authCtx *cache.AuthorizationContext, code, description string) (*VerificationDirectPostResponse, error) {
+	state := authCtx.State
 	if sessionExpired(authCtx) {
 		c.log.Info("direct_post error response for an expired session", "state", state, "error", code)
 		return nil, ErrSessionExpired
@@ -244,17 +249,14 @@ func (c *Client) directPostError(ctx context.Context, code, description, state s
 	// the wallet's prose.
 	c.notify.Submit(authCtx.SessionID, map[string]string{"error": code})
 
-	// OpenID4VP 1.0 section 8.2 allows the Response URI to return
-	// redirect_uri for an error response, and the engine reads it back
-	// (go-wallet-backend internal/engine/oid4vp.go submitErrorResponse),
-	// so a same-device decline can still land the user somewhere.
-	// Omitted here: where a declined flow should send the browser is a
-	// verifier UX decision, and inventing one would send users to a page
-	// nobody designed. 200 is what the engine already tolerates.
-	//
-	// The body says declined, for the DC API caller that reads this reply
-	// instead of waiting on SSE; see the type's comment.
+	// The same tab can resume its stored session at the verifier home
+	// page. A refusal has no response code or credential result.
+	var redirect string
+	if authCtx.WalletFollowsRedirect {
+		redirect = c.cfg.Verifier.PublicURL
+	}
 	return &VerificationDirectPostResponse{
+		RedirectURI:      redirect,
 		Declined:         true,
 		Error:            code,
 		ErrorDescription: description,
@@ -269,6 +271,21 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	// ephemeral key, the decryption - is looking for something that was
 	// never sent.
 	if req.Error != "" && req.Response == "" {
+		if req.DCAPI {
+			if req.Error != "access_denied" || !c.cfg.Verifier.DigitalCredentials.Enable || req.SessionID == "" {
+				return nil, vpResponseParseError(errors.New("unexpected DC API refusal"))
+			}
+			session, err := c.cacheService.AuthContext.GetSnapshot(ctx, &cache.AuthorizationContext{SessionID: req.SessionID})
+			if err != nil && !errors.Is(err, cache.ErrNoDocuments) {
+				return nil, helpers.NewErrorDetailsWithStatus("temporarily_unavailable", "could not load the DC API session", http.StatusServiceUnavailable)
+			}
+			if session == nil || session.ZkDCAPIOrigin == "" || session.DCAPIRefusalToken == "" ||
+				subtle.ConstantTimeCompare([]byte(req.DCAPIRefusalToken), []byte(session.DCAPIRefusalToken)) != 1 ||
+				(req.State != "" && req.State != session.State) {
+				return nil, vpResponseParseError(errors.New("DC API session mismatch"))
+			}
+			return c.recordWalletError(ctx, session, req.Error, req.ErrorDescription)
+		}
 		return c.directPostError(ctx, req.Error, req.ErrorDescription, req.State)
 	}
 
@@ -316,24 +333,48 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 		ErrorDescription string `json:"error_description"`
 		State            string `json:"state"`
 	}
-	if err := json.Unmarshal(decryptedJWE, &encryptedError); err == nil && encryptedError.Error != "" {
-		return c.directPostError(ctx, encryptedError.Error, encryptedError.ErrorDescription, encryptedError.State)
-	}
-
-	// Parse response parameters using openid4vp
-	vpResponse := openid4vp.VPResponse{}
-	if err := json.Unmarshal(decryptedJWE, &vpResponse); err != nil {
-		c.log.Warn("the wallet's Authorization Response could not be parsed", "error", err.Error())
+	if err := json.Unmarshal(decryptedJWE, &encryptedError); err != nil {
 		return nil, vpResponseParseError(err)
 	}
 
-	c.log.Debug("directPost", "state", vpResponse.State, "credential_count", len(vpResponse.VPToken))
+	// Appendix A does not require the wallet to echo state. Only the DC
+	// API path can use the session indexed by the key that decrypted this
+	// response. Reject conflicting state even for encrypted refusals.
+	var authCtx *cache.AuthorizationContext
+	if req.DCAPI {
+		if !c.cfg.Verifier.DigitalCredentials.Enable || kid == "" {
+			return nil, vpResponseParseError(errors.New("unexpected DC API response"))
+		}
+		authCtx, err = c.cacheService.AuthContext.GetSnapshot(ctx, &cache.AuthorizationContext{EphemeralEncryptionKeyID: kid})
+		if err != nil {
+			return nil, err
+		}
+		if authCtx.EphemeralEncryptionKeyID != kid || authCtx.ZkDCAPIOrigin == "" ||
+			(encryptedError.State != "" && encryptedError.State != authCtx.State) {
+			return nil, vpResponseParseError(errors.New("DC API session mismatch"))
+		}
+	}
+	if encryptedError.Error != "" {
+		if req.DCAPI {
+			return c.recordWalletError(ctx, authCtx, encryptedError.Error, encryptedError.ErrorDescription)
+		}
+		return c.directPostError(ctx, encryptedError.Error, encryptedError.ErrorDescription, encryptedError.State)
+	}
 
-	// Get authorization context by state
-	authCtx, err := c.cacheService.AuthContext.Get(ctx, &cache.AuthorizationContext{State: vpResponse.State})
+	var vpResponse openid4vp.VPResponse
+	if req.DCAPI {
+		err = vpResponse.UnmarshalDCAPI(decryptedJWE)
+	} else {
+		err = json.Unmarshal(decryptedJWE, &vpResponse)
+	}
 	if err != nil {
-		c.log.Error(err, "failed to get authorization context")
-		return nil, err
+		return nil, vpResponseParseError(err)
+	}
+	if !req.DCAPI {
+		authCtx, err = c.cacheService.AuthContext.Get(ctx, &cache.AuthorizationContext{State: vpResponse.State})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// The presentation deadline. Nothing on this path checked it: the
@@ -341,7 +382,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	// auth-context cache kept the session, whatever openid4vp
 	// presentation_timeout said.
 	if sessionExpired(authCtx) {
-		c.log.Info("Verification direct post for an expired session", "state", vpResponse.State)
+		c.log.Info("Verification direct post for an expired session", "state", authCtx.State)
 		return nil, ErrSessionExpired
 	}
 
@@ -354,7 +395,7 @@ func (c *Client) VerificationDirectPost(ctx context.Context, req *VerificationDi
 	// credentials, and a 200 would say they were accepted.
 	if authSessionIsTerminal(authCtx) {
 		c.log.Info("Verification direct post for a session that already reached an outcome",
-			"state", vpResponse.State, "status", authCtx.Status)
+			"state", authCtx.State, "status", authCtx.Status)
 		return nil, ErrSessionAlreadyAnswered
 	}
 
@@ -1219,6 +1260,11 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 				c.log.Error(err, "cannot bind the presentation to this session's request object", "scope", scope)
 				return nil, nil, nil, err
 			}
+			// Appendix A.2 binds the KB-JWT to the invoking origin even
+			// when the request was signed with an X.509 client identifier.
+			if dcapi {
+				boundClientID = "origin:" + authCtx.ZkDCAPIOrigin
+			}
 			validator := &openid4vp.VPTokenValidator{
 				Nonce:           boundNonce,
 				ClientID:        boundClientID,
@@ -1306,7 +1352,11 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 				return nil, nil, nil, fmt.Errorf("failed to create mDOC handler for scope %s: %w", scope, err)
 			}
 
-			mdocResult, err := mdocHandler.VerifyAndExtract(ctx, vpToken)
+			sessionTranscript, err := c.mdocSessionTranscript(ctx, authCtx, scope, dcapi)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			mdocResult, err := mdocHandler.VerifyAndExtractBound(ctx, vpToken, sessionTranscript)
 			if err != nil {
 				c.log.Error(err, "mDOC verification failed", "scope", scope)
 				return nil, nil, nil, fmt.Errorf("mDOC verification failed for scope %s: %w", scope, err)
@@ -1419,83 +1469,9 @@ func (c *Client) verifyPresentedScopes(ctx context.Context, authCtx *cache.Autho
 				}
 			}
 
-			// SessionTranscript for the OpenID4VP redirect flow. CONFIRMED
-			// LIVE as the exact cause of a real "InvalidSumcheckProof"
-			// rejection of a genuinely valid proof: this endpoint path MUST
-			// match the responseURI actually sent to the wallet as
-			// requestObject.ResponseURI (see UIInteraction/CreateRequestObject,
-			// which use "direct_post", not "oidc-direct_post" - the latter
-			// belongs to a wholly separate OIDC RP flow with its own
-			// session/state cache namespace, see _submitDCAPIResponse's
-			// identical distinction in presentation-definition.js). Any
-			// difference here changes handoverInfo's encoded bytes, which
-			// changes its SHA-256 digest, which changes the whole
-			// SessionTranscript the ZK proof's Fiat-Shamir transcript was
-			// built against - a wallet-side proof built over the real
-			// "direct_post" responseURI can never verify against a
-			// recomputed transcript using a different one, regardless of
-			// whether the underlying disclosed claims are correct.
-			responseURI, err := c.zkResponseURI(authCtx, scope)
+			sessionTranscript, err := c.mdocSessionTranscript(ctx, authCtx, scope, dcapi)
 			if err != nil {
 				return nil, nil, nil, err
-			}
-			// BuildOID4VPSessionTranscript's own doc comment: the JWK
-			// thumbprint is nil "unless the request advertised an
-			// encryption key for the response". Every request that reaches
-			// this handler advertised one, so passing nil unconditionally
-			// contradicted the documented condition and silently left the ZK
-			// proof's Fiat-Shamir transcript unbound from the encryption key
-			// the wallet actually saw and included in its own transcript.
-			//
-			// The writer is UIInteraction: it sets EphemeralEncryptionKeyID
-			// for every session and caches the key under it, and both request
-			// objects it builds carry a ".jwt" response mode, so the key is
-			// advertised on both delivery channels.
-			//
-			// Not CreateRequestObject, which an earlier version of this
-			// comment cited as the proof - it attaches ClientMetadata.JWKS
-			// only when its response mode requires encryption, and
-			// OIDCRelyingPartyResponseMode can return plain direct_post. It
-			// also serves a different flow, which answers on
-			// oidc-direct_post and never arrives here, so it could not have
-			// established anything about this request either way. The guard
-			// below is still on the key ID rather than on the response mode,
-			// so a future caller that leaves it unset gets a nil thumbprint
-			// rather than a wrong one.
-			readerPubKeyThumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			// The handover follows how the response arrived, because the two
-			// hash different things and a wallet only ever produced one of
-			// them (SUNET/vc#652, SUNET/vc#655). A request_uri response binds
-			// to the response URI and client_id; a DC API response binds to
-			// the calling origin instead.
-			//
-			// Both carry the reader-key thumbprint, for the reason given
-			// above: a dc_api.jwt response is always encrypted, so leaving it
-			// out of that branch would reintroduce exactly the unbinding the
-			// block above fixes.
-			var origin string
-			if dcapi {
-				origin, err = c.dcAPIOriginFor(authCtx)
-				if err != nil {
-					c.log.Error(err, "cannot determine the DC API origin for the session transcript", "scope", scope)
-					return nil, nil, nil, err
-				}
-			}
-			// Same binding question as the SD-JWT branch above: the wallet
-			// hashed what the request object carried, so the transcript has
-			// to be rebuilt from that and not from the OIDC pair.
-			zkClientID, zkNonce, err := c.requestObjectBinding(authCtx)
-			if err != nil {
-				c.log.Error(err, "cannot bind the ZK session transcript to this session's request object", "scope", scope)
-				return nil, nil, nil, err
-			}
-			sessionTranscript, err := zkSessionTranscript(dcapi, origin, zkClientID, zkNonce, responseURI, readerPubKeyThumbprint)
-			if err != nil {
-				c.log.Error(err, "failed to build ZK session transcript", "scope", scope, "dc_api", dcapi)
-				return nil, nil, nil, fmt.Errorf("failed to build ZK session transcript for scope %s: %w", scope, err)
 			}
 			zkResult, err := zkHandler.VerifyAndExtract(ctx, vpToken, mdoc.ZkPresentationContext{
 				SessionID:          authCtx.SessionID,

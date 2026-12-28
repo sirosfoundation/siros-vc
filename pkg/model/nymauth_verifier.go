@@ -72,7 +72,7 @@ type NymAuthVerifier struct {
 // NymAuthV2 selects the source for the pinned Longfellow v2 circuits.
 type NymAuthV2 struct {
 	// CircuitDir is a local directory containing the compressed LFC3 archives.
-	// An empty directory name selects the nymv2bundle build's embedded archives.
+	// Defaults to /etc/vc/nym-v2 in the verifier image and standalone binary.
 	CircuitDir string `yaml:"circuit_dir,omitempty" doc_example:"/etc/vc/nym-v2"`
 }
 

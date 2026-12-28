@@ -66,17 +66,17 @@ func TestV2RequestDispatchAndOIDCMapping(t *testing.T) {
 		return nymv2.Result{System: nymv2.ItemAge, ProofTime: time.Now(), Satisfied: []string{"age_check"}, ReqSet: new(0)}
 	})
 	c.zkBackends = map[string]circuitZkBackend{nymv2.ItemAge: {FormatZkpReq, verifier.NewLongfellowV2(probe, "", time.Minute, 5*time.Minute, c.authorizeDocumentSigner)}}
-	_, err = c.zkOIDCSession(rp, false)
+	_, err = c.oidcWalletSession(ctx, rp, false)
 	require.Error(t, err)
 	missing := *rp
 	missing.RequestObjectClientID = ""
-	_, err = c.zkOIDCSession(&missing, true)
+	_, err = c.oidcWalletSession(ctx, &missing, true)
 	require.Error(t, err)
 	missing = *rp
 	missing.RequestObjectNonce = ""
-	_, err = c.zkOIDCSession(&missing, true)
+	_, err = c.oidcWalletSession(ctx, &missing, true)
 	require.Error(t, err)
-	wallet, err := c.zkOIDCSession(rp, true)
+	wallet, err := c.oidcWalletSession(ctx, rp, true)
 	require.NoError(t, err)
 	require.Equal(t, "rp", rp.ClientID)
 	require.Equal(t, "oidc-nonce", rp.Nonce)

@@ -233,6 +233,7 @@ const presentationDefinitionSchema = v.object({
     // here or v.object() strips it before anything can read it - absent
     // whenever the DC API is disabled server-side, hence optional.
     dc_api_authorization_request: v.optional(v.string(), ""),
+    dc_api_refusal_token: v.optional(v.string()),
 });
 
 /**
@@ -360,6 +361,9 @@ function cleanUnresolvedMarkers(value) {
 // localStorage) so it is tab-scoped and cleared on tab close, matching the
 // lifetime of an in-flight wallet interaction.
 const SESSION_STORAGE_KEY = "vc.verifier.session_id";
+// Once a wallet answers, its session can recover an outcome but cannot
+// be reused for another interaction or offered as a QR code.
+const ANSWERED_SESSION_KEY = "vc.verifier.answered_session_id";
 // RESPONSE_CODE_STORAGE_KEY carries the response_code of the last completed
 // verification across F5 reloads so the result stays on screen instead of
 // snapping back to the preset menu. The server's credential cache is the
@@ -367,19 +371,20 @@ const SESSION_STORAGE_KEY = "vc.verifier.session_id";
 const RESPONSE_CODE_STORAGE_KEY = "vc.verifier.response_code";
 
 /** @returns {string} */
-function loadStoredSessionID() {
+function loadStoredSessionID(key = SESSION_STORAGE_KEY) {
     try {
-        return window.sessionStorage.getItem(SESSION_STORAGE_KEY) ?? "";
+        return window.sessionStorage.getItem(key) ?? "";
     } catch {
         return "";
     }
 }
 
 /** @param {string} id */
-function storeSessionID(id) {
+function storeSessionID(id, key = SESSION_STORAGE_KEY) {
     try {
         if (id) {
-            window.sessionStorage.setItem(SESSION_STORAGE_KEY, id);
+            clearStoredSessionID();
+            window.sessionStorage.setItem(key, id);
         }
     } catch {
         // sessionStorage may be blocked (private mode, disabled by policy).
@@ -392,6 +397,7 @@ function storeSessionID(id) {
 function clearStoredSessionID() {
     try {
         window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        window.sessionStorage.removeItem(ANSWERED_SESSION_KEY);
     } catch {
         // Same as storeSessionID.
     }
@@ -563,14 +569,13 @@ Alpine.data("app", () => ({
     /** @type {PresentationDefinition | null} */
     presentationDefinition: null,
 
-    /** @type {Record<string, string> | null} */
-    redirectUris: null,
+    /** @type {Record<string, string>} */
+    redirectUris: {},
 
     /** @type {EventSource | null} */
     notifyEventSource: null,
 
     /** @type {boolean} Set once a native DC API presentation has been submitted and accepted. */
-    dcApiVerified: false,
 
     /** @type {{credential_data: Array<{scope: string, credential: Record<string, any>, claims: any}>} | null}
      * The last completed verification's result, shown inline so the verifier
@@ -632,7 +637,7 @@ Alpine.data("app", () => ({
         // Resume a mid-flow session: either the QR screen the user left
         // behind, or the already-complete response_code if the wallet
         // answered while we were reloading.
-        const storedSessionID = loadStoredSessionID();
+        const storedSessionID = loadStoredSessionID(ANSWERED_SESSION_KEY) || loadStoredSessionID();
         if (storedSessionID) {
             await this.resumeFromSessionID(storedSessionID);
         }
@@ -645,7 +650,7 @@ Alpine.data("app", () => ({
             await this.loadVerificationResult(storedCode);
             return;
         }
-        const storedSessionID = loadStoredSessionID();
+        const storedSessionID = loadStoredSessionID(ANSWERED_SESSION_KEY) || loadStoredSessionID();
         if (!storedSessionID) return;
         // Close the SSE connection that outlived the navigation but may be
         // in an inconsistent state; resumeFromSessionID / _setupFallbackFlow
@@ -711,7 +716,6 @@ Alpine.data("app", () => ({
 
         // @ts-ignore
         this.credentialAttributes = {};
-        this.credentialsList = {};
 
         this.dcqlQuery = result.output;
 
@@ -806,11 +810,16 @@ Alpine.data("app", () => ({
         }
     },
 
-    handleResetCancel() {
+    _clearRequest() {
+        this.validations = null;
+        this.redirectUris = {};
         this.credentialAttributes = null;
         this.dcqlQuery = null;
         this.presentationDefinition = null;
-        this.dcApiVerified = false;
+    },
+
+    handleResetCancel() {
+        this._clearRequest();
         this.verificationResult = null;
         this.verificationExpired = false;
         this.sessionExpired = false;
@@ -931,7 +940,6 @@ Alpine.data("app", () => ({
             return;
         }
 
-        this.dcApiVerified = false;
 
         try {
             const storedSessionID = loadStoredSessionID();
@@ -951,6 +959,7 @@ Alpine.data("app", () => ({
             );
 
             this.presentationDefinition = v.parse(presentationDefinitionSchema, res);
+            clearStoredResponseCode();
             storeSessionID(this.presentationDefinition.session_id);
 
             // Configure the DC API polyfill with server-side session info
@@ -989,10 +998,12 @@ Alpine.data("app", () => ({
         if (!this.dcApiAutoAttempt) return false;
         if (!isNativeDCAPIAvailable() || !getBestSupportedProtocol()) return false;
 
+        let received = false;
         try {
             const abortController = new AbortController();
             this._dcAbort = abortController;
 
+            const { session_id: sessionID, dc_api_refusal_token: refusalToken } = this.presentationDefinition;
             // The DC API request, not the link one: response_mode has to
             // follow the delivery channel, and this call is the only channel
             // a dc_api mode is defined for (SUNET/vc#652). Falls back to the
@@ -1005,6 +1016,17 @@ Alpine.data("app", () => ({
                 { signal: abortController.signal },
             );
             if (!result) return false;
+            received = true;
+            storeSessionID(sessionID, ANSWERED_SESSION_KEY);
+            this._clearRequest();
+            // OpenID4VP A.4 returns protocol errors in a fulfilled credential.
+            // Persist access_denied just like an encrypted refusal so a
+            // reload can recover the same outcome through /ui/resume.
+            if (result.data?.error && result.data.error !== "access_denied") {
+                this.handleResetCancel();
+                this.error = result.data.error;
+                return true;
+            }
 
             // result.data is the WALLET's own DC API response payload
             // (returned directly to this page by navigator.credentials.get(),
@@ -1015,7 +1037,7 @@ Alpine.data("app", () => ({
             // network on its own), this page is the only thing that has the
             // response in hand, so it must forward it itself before the
             // verifier's backend ever learns the presentation happened.
-            const submission = await this._submitDCAPIResponse(result.data);
+            const submission = await this._submitDCAPIResponse(result.data, sessionID, refusalToken);
             if (submission?.declined) {
                 // A refusal reaches this page as a 200, because forwarding
                 // the wallet's error response SUCCEEDED - the request was
@@ -1030,14 +1052,20 @@ Alpine.data("app", () => ({
                 this.handleDeclined(submission.error, submission.error_description);
                 return true;
             }
-            if (submission?.redirect_uri) {
-                await this.handleRedirectURI(submission.redirect_uri);
-            } else {
-                this.dcApiVerified = true;
-            }
+            if (!submission?.redirect_uri) throw new Error("Missing verifier result");
+            await this.handleRedirectURI(submission.redirect_uri);
             return true;
         } catch (err) {
-            if (err.name === 'AbortError') return true;
+            if (received) {
+                // The server may have committed the result before the reply
+                // was lost. Keep the tab's ID for /ui/resume. Never resubmit.
+                this.error = err.message;
+                return true;
+            }
+            if (err.name === 'AbortError' || err.name === 'NotAllowedError') {
+                this.handleResetCancel();
+                return true;
+            }
             console.log("DC API not available or failed, falling back to QR/links:", err.message);
             return false;
         }
@@ -1056,25 +1084,31 @@ Alpine.data("app", () => ({
      * session/state cache namespace; submitting there for a session created
      * via `/ui/interaction` fails with "session not found".
      *
-     * This endpoint only ever accepts one shape: `{ response: "<jwe-compact>" }`
-     * (`UIInteraction` always requests an encrypted response - see its
-     * `response_mode` doc comment, which now mints `dc_api.jwt` whenever DC
-     * API is enabled so the wallet actually encrypts). `state` is never
-     * submitted alongside the ciphertext; the server recovers it by
-     * decrypting the JWE and reading the `state` claim from the plaintext,
-     * which is where the session lookup actually happens
-     * (`VerificationDirectPost`) - there is no unencrypted `vp_token`/
-     * `presentation_submission` fallback shape on this endpoint to forward.
+     * A presentation is encrypted. The server finds its session by the
+     * response key. For a plain refusal the server checks the initiating
+     * tab's ID and per-interaction token independently of the shared cookie.
      *
-     * @param {{response?: string}} data
-     * @returns {Promise<{redirect_uri?: string} | null>}
+     * @param {{response?: string, error?: string}} data
+     * @param {string} sessionID
+     * @param {string} [refusalToken]
+     * @returns {Promise<{redirect_uri?: string, declined?: boolean, error?: string, error_description?: string} | null>}
      */
-    async _submitDCAPIResponse(data) {
-        if (!data.response) {
+    async _submitDCAPIResponse(data, sessionID, refusalToken) {
+        const body = new URLSearchParams();
+        if (data.response) {
+            body.set("response", data.response);
+        } else if (data.error === "access_denied" && sessionID && refusalToken) {
+            body.set("error", data.error);
+            if (typeof data.state === "string") body.set("state", data.state);
+            // An optional explanation beyond the session limit must not prevent a refusal.
+            if (typeof data.error_description === "string" && data.error_description.length <= 512) {
+                body.set("error_description", data.error_description);
+            }
+            body.set("session_id", sessionID);
+            body.set("dc_api_refusal_token", refusalToken);
+        } else {
             throw new Error("DC API response is missing the encrypted 'response' payload");
         }
-        const body = new URLSearchParams();
-        body.set("response", data.response);
         // Tells the verifier this came back inside a
         // navigator.credentials.get call, so it recomputes the mdoc session
         // transcript with the DC API handover (origin-bound) rather than the
@@ -1127,7 +1161,6 @@ Alpine.data("app", () => ({
             uri.search = presDefURI.search;
             uri.hash = presDefURI.hash;
 
-            if (!this.redirectUris) this.redirectUris = {};
             this.redirectUris[`Open with ${label}`] = uri.toString();
         }
     },
@@ -1227,6 +1260,11 @@ Alpine.data("app", () => ({
      * @param {string} responseCode
      */
     async loadVerificationResult(responseCode) {
+        this._clearRequest();
+        if (this.notifyEventSource) {
+            this.notifyEventSource.close();
+            this.notifyEventSource = null;
+        }
         const url = new URL("/ui/result", baseUrl);
         url.searchParams.set("response_code", responseCode);
         let res;
@@ -1261,10 +1299,6 @@ Alpine.data("app", () => ({
             return;
         }
         this.loading = false;
-        if (this.notifyEventSource) {
-            this.notifyEventSource.close();
-            this.notifyEventSource = null;
-        }
     },
 
     /**
@@ -1322,6 +1356,10 @@ Alpine.data("app", () => ({
             return;
         }
         if (data.status === "pending" && typeof data.authorization_request === "string" && data.authorization_request) {
+            if (sessionID === loadStoredSessionID(ANSWERED_SESSION_KEY)) {
+                this.error = "The verifier has not confirmed the wallet response. Reload to check again.";
+                return;
+            }
             this.restorePendingQRScreen(data);
             return;
         }
@@ -1339,8 +1377,7 @@ Alpine.data("app", () => ({
     handleSessionExpired() {
         this.notifyEventSource = null;
         clearStoredSessionID();
-        this.presentationDefinition = null;
-        this.redirectUris = null;
+        this._clearRequest();
         this.sessionExpired = true;
     },
 
@@ -1357,7 +1394,7 @@ Alpine.data("app", () => ({
      * as the refusal having been withdrawn.
      *
      * It is cleared by the two things that end the session for this
-     * browser instead: "Back to menu" (handleResetCancel) and the
+     * browser instead: "Back to menu" (handleBackToMenu) and the
      * expiry branch of resumeFromSessionID, which runs once the verifier
      * stops answering for the session at all.
      *
@@ -1366,23 +1403,19 @@ Alpine.data("app", () => ({
      */
     handleDeclined(error, description) {
         this.notifyEventSource = null;
-        this.presentationDefinition = null;
-        this.redirectUris = null;
+        this._clearRequest();
         this.declinedError = error || "access_denied";
         this.declinedDescription = description || "";
     },
 
     /**
      * Re-materialize the QR / wallet-link screen from a /ui/resume reply.
-     * credentialsList and credentialAttributes are set to the sentinel
-     * empty objects handleSelectPredefinedPresentationDefinition uses, so
-     * the template's x-if chain picks the QR view - full menu state
-     * repopulation happens later when the user presses "Back to menu".
+     * As for a preset, use an empty attribute selection for the QR view.
+     * Keep the credential list loaded at init for the custom request menu.
      *
      * @param {any} data
      */
     restorePendingQRScreen(data) {
-        this.credentialsList = {};
         // @ts-ignore - sentinel, matches handleSelectPredefinedPresentationDefinition
         this.credentialAttributes = {};
         this.dcqlQuery = data.dcql_query || null;
@@ -1410,25 +1443,10 @@ Alpine.data("app", () => ({
 
     /**
      * Return to the preset menu after a completed (or expired) verification.
-     * Clears all flow-specific state and re-fetches metadata so the preset
-     * buttons and credential dropdown repopulate - handleSelectPredefinedPresentationDefinition
-     * clears credentialsList and the custom-credential select would otherwise
-     * come up empty.
+     * Refresh the available presets and credentials.
      */
     async handleBackToMenu() {
-        clearStoredResponseCode();
-        clearStoredSessionID();
-        this.verificationResult = null;
-        this.verificationExpired = false;
-        this.sessionExpired = false;
-        this.declinedError = "";
-        this.declinedDescription = "";
-        this.dcApiVerified = false;
-        this.credentialAttributes = null;
-        this.dcqlQuery = null;
-        this.presentationDefinition = null;
-        this.redirectUris = null;
-        this.validations = null;
+        this.handleResetCancel();
         this.error = null;
         if (this.notifyEventSource) {
             this.notifyEventSource.close();
@@ -1488,9 +1506,7 @@ Alpine.data("app", () => ({
             throw new Error(`HTTP error! status: ${response.status}, url: ${url}`);
         }
 
-        const data = await response.json();
-        console.debug(JSON.stringify(data, null, 2));
-        return data;
+        return response.json();
     },
 }));
 

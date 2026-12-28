@@ -10,6 +10,30 @@ import (
 	"github.com/sirosfoundation/siros-vc/pkg/mdoc"
 )
 
+// Both an mdoc device signature and a ZK presentation are bound to the
+// request the wallet saw. The DC API handover uses the saved origin. A
+// link instead uses the signed request's exact response URI.
+func (c *Client) mdocSessionTranscript(ctx context.Context, authCtx *cache.AuthorizationContext, scope string, dcapi bool) ([]byte, error) {
+	clientID, nonce, err := c.requestObjectBinding(authCtx)
+	if err != nil {
+		return nil, err
+	}
+	thumbprint, err := c.readerKeyThumbprint(ctx, authCtx, scope)
+	if err != nil {
+		return nil, err
+	}
+	var origin, responseURI string
+	if dcapi {
+		origin, err = c.dcAPIOriginFor(authCtx)
+	} else {
+		responseURI, err = c.zkResponseURI(authCtx, scope)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return zkSessionTranscript(dcapi, origin, clientID, nonce, responseURI, thumbprint)
+}
+
 // zkSessionTranscript builds the SessionTranscript a ZK proof must be
 // verified against, choosing the handover by how the response arrived.
 //

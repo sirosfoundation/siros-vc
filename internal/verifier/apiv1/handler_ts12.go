@@ -17,7 +17,7 @@ import (
 // UIPaymentRequest asks /ui/interaction to attach an EC TS12 payment
 // transaction_data entry (urn:eudi:sca:payment:1) to the request. It is the
 // operator-facing shape; the wire entry is built from it by
-// buildPaymentTransactionData, never the other way round.
+// buildTransactionData, never the other way round.
 type UIPaymentRequest struct {
 	// Amount is the payment amount in major currency units, as a JSON number or a numeric string ("49.99"). Must be greater than zero.
 	Amount PaymentAmount `json:"amount" validate:"required"`
@@ -35,7 +35,7 @@ type UIPaymentRequest struct {
 
 // PaymentAmount is the amount as the caller wrote it: a JSON number or a
 // string. Decoding keeps the literal text and judges nothing, so that a bad
-// amount ("token", true, {}) is refused by buildPaymentTransactionData as a
+// amount ("token", true, {}) is refused by buildTransactionData as a
 // 400 invalid_request with a description, instead of failing inside the JSON
 // decoder as an error the status mapper cannot classify.
 type PaymentAmount string
@@ -60,7 +60,7 @@ func (a *PaymentAmount) UnmarshalJSON(b []byte) error {
 
 // invalidInteraction refuses an interaction request with a structured
 // 400, carrying the payment prefix when the request WAS a payment one so
-// that a payment refused before buildPaymentTransactionData runs reads
+// that a payment refused before buildTransactionData runs reads
 // like every other payment refusal rather than like a different class of
 // failure.
 func invalidInteraction(payment bool, format string, args ...any) error {
@@ -96,63 +96,83 @@ func invalidInteractionRequest(format string, args ...any) error {
 	}
 }
 
-// buildPaymentTransactionData validates a payment request against the DCQL
-// query and returns the base64url transaction_data strings to send. It fails
-// closed: TS12 v1.0.1 covers SD-JWT VC only, so anything that cannot be bound
-// to a holder-bound SD-JWT VC credential query is refused rather than sent.
-func (c *Client) buildPaymentTransactionData(p *UIPaymentRequest, dcql *openid4vp.DCQL) ([]string, error) {
+// UILoginRiskRequest identifies the user credential and the action to display.
+type UILoginRiskRequest struct {
+	openid4vp.TS12LoginRiskPayload
+	CredentialID string `json:"credential_id,omitempty" validate:"omitempty,max=128"`
+}
+
+// Both transaction types must target one holder-bound SD-JWT VC query.
+func (c *Client) buildTransactionData(req *UIInteractionRequest) ([]string, error) {
+	dcql := req.DCQLQuery
+	var credentialID, txID string
+	invalid := invalidInteractionRequest
+	if p := req.Payment; p != nil {
+		credentialID, txID = p.CredentialID, p.TransactionID
+		invalid = invalidPayment
+	} else {
+		credentialID, txID = req.LoginRisk.CredentialID, req.LoginRisk.TransactionID
+	}
 	if !c.cfg.Verifier.TS12.Enable {
-		return nil, invalidPayment("TS12 payment requests are not enabled on this verifier (verifier.ts12.enable)")
+		return nil, invalid("TS12 requests are not enabled on this verifier (verifier.ts12.enable)")
 	}
 	if dcql == nil || len(dcql.Credentials) == 0 {
-		return nil, invalidPayment("a DCQL query with the SCA attestation is required")
+		return nil, invalid("a DCQL query with the SCA attestation is required")
 	}
 
 	var target *openid4vp.CredentialQuery
-	if p.CredentialID == "" {
+	if credentialID == "" {
 		if len(dcql.Credentials) != 1 {
-			return nil, invalidPayment("credential_id is required when the DCQL query has more than one credential query")
+			return nil, invalid("credential_id is required when the DCQL query has more than one credential query")
 		}
 		target = &dcql.Credentials[0]
 	} else {
 		for i := range dcql.Credentials {
-			if dcql.Credentials[i].ID == p.CredentialID {
+			if dcql.Credentials[i].ID == credentialID {
 				if target != nil {
 					// DCQL requires unique ids; two matches leave it unclear which query's format and holder binding apply.
-					return nil, invalidPayment("credential_id %q names more than one credential query", p.CredentialID)
+					return nil, invalid("credential_id %q names more than one credential query", credentialID)
 				}
 				target = &dcql.Credentials[i]
 			}
 		}
 		if target == nil {
-			return nil, invalidPayment("credential_id %q does not name a credential query", p.CredentialID)
+			return nil, invalid("credential_id %q does not name a credential query", credentialID)
 		}
 	}
 	if target.Format != openid4vp.FormatSDJWTVC {
-		return nil, invalidPayment("credential query %q has format %q; TS12 payment SCA requires %q", target.ID, target.Format, openid4vp.FormatSDJWTVC)
+		return nil, invalid("credential query %q has format %q; TS12 SCA requires %q", target.ID, target.Format, openid4vp.FormatSDJWTVC)
 	}
 	if len(target.Meta.VCTValues) == 0 {
 		// Without a vct constraint any credential the trust policy accepts
-		// could authorize the payment: the response check compares the
+		// could authorize the transaction: the response check compares the
 		// presented credential's vct against these values.
-		return nil, invalidPayment("credential query %q must name the SCA attestation with meta.vct_values", target.ID)
+		return nil, invalid("credential query %q must name the SCA attestation with meta.vct_values", target.ID)
 	}
 	if !target.RequiresCryptographicHolderBinding() {
-		return nil, invalidPayment("credential query %q disables cryptographic holder binding, which transaction_data requires", target.ID)
+		return nil, invalid("credential query %q disables cryptographic holder binding, which transaction_data requires", target.ID)
 	}
 
-	txID := p.TransactionID
 	if txID == "" {
 		txID = uuid.NewString()
 	}
-	td, err := openid4vp.NewTS12PaymentTransactionData(openid4vp.TS12PaymentPayload{
-		TransactionID: txID,
-		Payee:         openid4vp.TS12Payee{Name: p.PayeeName, ID: p.PayeeID, Website: p.PayeeWebsite},
-		Currency:      p.Currency,
-		Amount:        openid4vp.RawNumber(p.Amount),
-	}, []string{target.ID}, c.cfg.Verifier.TS12.HashAlgs)
+	ids, algs := []string{target.ID}, c.cfg.Verifier.TS12.HashAlgs
+	var td *openid4vp.TransactionData
+	var err error
+	if p := req.Payment; p != nil {
+		td, err = openid4vp.NewTS12PaymentTransactionData(openid4vp.TS12PaymentPayload{
+			TransactionID: txID,
+			Payee:         openid4vp.TS12Payee{Name: p.PayeeName, ID: p.PayeeID, Website: p.PayeeWebsite},
+			Currency:      p.Currency,
+			Amount:        openid4vp.RawNumber(p.Amount),
+		}, ids, algs)
+	} else {
+		payload := req.LoginRisk.TS12LoginRiskPayload
+		payload.TransactionID = txID
+		td, err = openid4vp.NewTS12LoginRiskTransactionData(payload, ids, algs)
+	}
 	if err != nil {
-		return nil, invalidPayment("%v", err)
+		return nil, invalid("%v", err)
 	}
 	encoded, err := td.Base64Encode()
 	if err != nil {

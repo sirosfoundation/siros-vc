@@ -977,9 +977,9 @@ func (c *Client) ProcessDirectPost(ctx context.Context, req *DirectPostRequest) 
 	if vpResponse.VPToken == nil && vpToken != "" {
 		vpResponse.VPToken = map[string][]string{"_default": {vpToken}}
 	}
-	walletSession, err := c.zkOIDCSession(session, encryptedVPToken != "")
+	walletSession, err := c.oidcWalletSession(ctx, session, encryptedVPToken != "")
 	if err != nil {
-		c.log.Error(err, "cannot resolve zkp_req wallet session")
+		c.log.Error(err, "cannot resolve wallet request for OIDC")
 		return nil, ErrInvalidVP
 	}
 	scopeCredentials, scopeFormats, presentedJTIs, err := c.verifyPresentedScopes(ctx, walletSession, vpResponse, false)
@@ -1460,31 +1460,41 @@ func buildOpenID4VPAuthzRequest(publicURL, sessionID, clientID string) (string, 
 // The RP's OAuth client_id and nonce are unrelated to the wallet challenge.
 // The OIDC endpoint caches its encryption key by session ID. Only the local
 // verification copy uses the wallet-facing inputs.
-func (c *Client) zkOIDCSession(session *cache.AuthorizationContext, encrypted bool) (*cache.AuthorizationContext, error) {
-	if len(c.zkBackends) == 0 || session.DCQLQuery == nil {
+func (c *Client) oidcWalletSession(ctx context.Context, session *cache.AuthorizationContext, encrypted bool) (*cache.AuthorizationContext, error) {
+	if session.DCQLQuery == nil {
 		return session, nil
 	}
+	var mdoc, proof bool
 	for _, query := range session.DCQLQuery.Credentials {
-		if !openid4vp.IsZkpReqFormat(query.Format) {
-			continue
-		}
-		if !encrypted || c.cfg.Verifier.OIDCRelyingPartyResponseMode() != openid4vp.ResponseModeDirectPostJWT {
-			return nil, errors.New("zkp_req requires the encrypted OIDC request-object session")
-		}
-		clientID, nonce, err := c.requestObjectBinding(session)
-		if err != nil {
-			return nil, err
-		}
-		responseURI, err := url.JoinPath(c.cfg.Verifier.PublicURL, "/verification/oidc-direct_post")
-		if err != nil {
-			return nil, err
-		}
-		wallet := *session
-		wallet.ResponseMode = openid4vp.ResponseModeDirectPostJWT
-		wallet.Nonce, wallet.ClientID = nonce, clientID
-		wallet.EphemeralEncryptionKeyID = session.SessionID
-		wallet.ZkResponseURI = responseURI
-		return &wallet, nil
+		mdoc = mdoc || query.Format == openid4vp.FormatMsoMdoc
+		proof = proof || openid4vp.IsZkpReqFormat(query.Format)
 	}
-	return session, nil
+	if !mdoc && !proof {
+		return session, nil
+	}
+
+	// Prefer the actual request. A replica without the cached object uses
+	// the same endpoint and response mode as CreateRequestObject.
+	wallet := *session
+	if issued, ok := c.cacheService.RequestObject.Get(ctx, session.SessionID); ok {
+		wallet.ZkResponseURI, wallet.ResponseMode = issued.ResponseURI, issued.ResponseMode
+	} else {
+		uri, err := c.oidcResponseURI()
+		if err != nil {
+			return nil, err
+		}
+		wallet.ZkResponseURI, wallet.ResponseMode = uri, c.cfg.Verifier.OIDCRelyingPartyResponseMode()
+	}
+	if proof && (!encrypted || wallet.ResponseMode != openid4vp.ResponseModeDirectPostJWT) {
+		return nil, errors.New("zkp_req requires the encrypted OIDC request-object session")
+	}
+	clientID, nonce, err := c.requestObjectBinding(session)
+	if err != nil {
+		return nil, err
+	}
+	wallet.Nonce, wallet.ClientID = nonce, clientID
+	if responseModeRequiresEncryption(wallet.ResponseMode) {
+		wallet.EphemeralEncryptionKeyID = session.SessionID
+	}
+	return &wallet, nil
 }

@@ -86,7 +86,7 @@ jobs:
     permissions:
       contents: read
     with:
-      revision: 53d8e48e841d02a02b34db6a6a918d0c891e38ca
+      revision: 835799d638bdc75baa492911876bcdfaaf582a57
 
   build:
     needs: [resolve-refs, wallet-core]
