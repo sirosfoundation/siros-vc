@@ -17,8 +17,8 @@ require (
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/gin-contrib/cors v1.7.11
 	github.com/gin-contrib/gzip v1.2.11
-	github.com/gin-contrib/sessions v1.1.4
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-contrib/sessions v1.1.7
+	github.com/gin-gonic/gin v1.13.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-json-experiment/json v1.27.2
 	github.com/go-logr/logr v1.4.4
